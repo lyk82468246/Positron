@@ -2510,6 +2510,26 @@ typedef struct PBrowserScriptNavigationInfo {
 } PBrowserScriptNavigationInfo;
 typedef int (*PBrowserScriptNavigateFn)(void *pw,
         const PBrowserScriptNavigationInfo *info, int *out_value);
+/* Optional document.cookie adapter to the HTTP-owned profile jar.
+ * Host read/write callbacks must use the committed document URL, trusted
+ * site context and UTC clock with PHttpCookieContext.script=1. No raw jar,
+ * Cookie header or HttpOnly value is exposed to script. Fixed 8192-byte
+ * output (JSON encoding may reject its upper edge), set <=4096 ASCII bytes.
+ * Callbacks return 0 success, nonzero reject. Owner thread; targets live
+ * through unregister/destroy; no reentry/teardown inside callbacks.
+ * Register before bootstrap. Existing sessions without an adapter retain
+ * legacy in-memory cookies. A registered adapter never falls back on error.
+ * Consumes one existing native-function slot, keeps original heap budgets. */
+typedef struct PBrowserScriptCookieCallbacks {
+    unsigned long size, version;
+    void* user_data;
+    int (*read)(void*, char*, unsigned int);
+    int (*write)(void*, const char*, unsigned int);
+} PBrowserScriptCookieCallbacks;
+PBROWSER_API int PBrowser_ScriptSessionRegisterCookieCallbacks(HANDLE session,
+        const PBrowserScriptCookieCallbacks* callbacks);
+PBROWSER_API int PBrowser_ScriptSessionUnregisterCookieCallbacks(HANDLE session);
+
 typedef struct PBrowserScriptNavigationCallbacks {
     unsigned long size;
     void *pw;

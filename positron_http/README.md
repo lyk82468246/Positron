@@ -6,6 +6,14 @@
 
 URL-aware GET/POST 会在响应对象之外保留最后一个实际请求 URL。通过新增的 `PHttp_ResponseGetFinalUrl()` 查询它，不要读取或扩展 `PHttpResponse` 结构；旧结构和旧入口的 ABI 不变。应用可以用这个 URL 作为 CSS、图片和 `@import` 相对资源的解析基准。fragment 始终被剥离，因为它属于浏览器 history，不会发送到网络。
 
+
+## Cookie 会话
+
+显式 `PHttpCookieJarHandle` 由应用持有，通过 `PHttp_GetSessionUrl/PostSessionUrl`
+在完整正文请求中接收及发送 Cookie。HTTP 拥有 Domain、Path、过期、Secure、HttpOnly、
+SameSite 与重定向匹配。Browser 可以通过原生适配器共享同一个 jar。
+生命周期、预算、公共后缀和接线示例见 [Cookie 合同](../docs/HTTP_COOKIES.md)。
+
 ## 输出与依赖
 
 - 工程：`positron_http.vcproj`

@@ -59,6 +59,8 @@
  * libs, exactly as a real Positron app would consume it. */
 #include "positron_core.h"
 
+extern BOOL test1390_cookie_contract(void (*progress)(const char*));
+extern const char* test1390_cookie_error(void);
 extern BOOL test1312_media_wav_callback_contract(void);
 extern BOOL test1331_media_io_pcm_contract(void (*progress)(const char *));
 extern const char *test1331_media_last_error(void);
@@ -1360,6 +1362,11 @@ static BOOL test1388_script_bytecode_cache_guarded(void)
     return ok;
 }
 
+static void test1390_log_progress(const char* phase)
+{
+    testbench_log_message("INFO", L"Cookie1390 phase", phase);
+}
+
 static void test1389_log_progress(const char *phase)
 {
     testbench_log_message("INFO", L"Media1389 phase", phase);
@@ -1377,7 +1384,7 @@ static BOOL test1389_media_contract_guarded(void)
     return ok;
 }
 
-#define TEST_MAX_NUMBER 1389
+#define TEST_MAX_NUMBER 1390
 #define TEST_COMPLETION_BEEP_NUMBER 999
 
 /* The Browser native-EDIT transaction stores input data in a bounded
@@ -118625,6 +118632,11 @@ static int run_configured_tests(const unsigned char *selected,
             break;
         case 1388:
             ok = test1388_script_bytecode_cache_guarded();
+            break;
+        case 1390:
+            ok = test1390_cookie_contract(test1390_log_progress);
+            if (ok) show_info(L"TEST 1390 OK", "HTTP cookie policy, login redirect, HttpOnly and logout contract passed.");
+            else show_error(L"TEST 1390 FAIL", test1390_cookie_error());
             break;
         case 1389:
             ok = test1389_media_contract_guarded();

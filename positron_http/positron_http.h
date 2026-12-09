@@ -436,6 +436,64 @@ PHTTP_API PHttpResponse* PHttp_GetUrlEx2(
     const PHttpObserver*  observer
 );
 
+/* Explicit per-profile cookie jar, v1. Independent of Init/Cleanup.
+ * Fixed 64 entries, 4096-byte Set-Cookie, name 127/value 2047/domain 255/
+ * path 1023 bytes; Cookie output <=8192 bytes including NUL.
+ * No implicit process jar or WinInet cookies. All text is bounded ASCII.
+ * now is trusted UTC Unix seconds, 0..253402300799. One jar may be shared
+ * across workers. Close requires externally quiescent users; refuses a live
+ * request. Callbacks must not reenter the jar or HTTP/TLS.
+ * Domain attributes require the trusted is_public_suffix callback (1 suffix,
+ * 0 registrable domain, any other value unknown). Without it Domain is denied.
+ * SameSite uses scheme + exact host as a conservative site boundary; ports
+ * ignored, sibling subdomains are cross-site. No PSL site inference.
+ * No disk persistence, CHIPS, IDNA conversion or browser grant in this v1. */
+#define PHTTP_COOKIE_OK 0
+#define PHTTP_COOKIE_ARGUMENT -1
+#define PHTTP_COOKIE_LIMIT -2
+#define PHTTP_COOKIE_DENIED -3
+#define PHTTP_COOKIE_STATE -4
+#define PHTTP_COOKIE_MEMORY -5
+#define PHTTP_COOKIE_HEADER_CAPACITY 8192
+typedef struct PHttpCookieJar* PHttpCookieJarHandle;
+typedef struct PHttpCookieJarOptions {
+    unsigned long size, version;
+    int (*is_public_suffix)(void* user_data, const char* domain);
+    void* user_data;
+} PHttpCookieJarOptions;
+typedef struct PHttpCookieContext {
+    unsigned long size, version;
+    const char* url; /* absolute HTTP(S); query/fragment do not affect path scope */
+    const char* site_url; /* trusted top-level/initiator URL, NULL opaque/cross-site */
+    __int64 now;
+    unsigned int top_level_navigation; /* exactly 0/1 */
+    unsigned int safe_method; /* exactly 0/1, GET or HEAD only */
+    unsigned int script; /* 0 network, 1 document.cookie */
+    unsigned int redirect_cross_site; /* trusted chain taint, exactly 0/1 */
+} PHttpCookieContext;
+PHTTP_API int PHttp_CookieJarCreate(const PHttpCookieJarOptions* options,
+        PHttpCookieJarHandle* output);
+PHTTP_API int PHttp_CookieJarSet(PHttpCookieJarHandle jar,
+        const PHttpCookieContext* context, const char* value, unsigned int bytes);
+PHTTP_API int PHttp_CookieJarGet(PHttpCookieJarHandle jar,
+        const PHttpCookieContext* context, char* output, unsigned int capacity);
+PHTTP_API int PHttp_CookieJarClear(PHttpCookieJarHandle jar);
+PHTTP_API int PHttp_CookieJarClose(PHttpCookieJarHandle* jar);
+
+/* Explicit session request. now is sampled once for this call. site_url and
+ * navigation are fixed across redirects. Custom Cookie/Host/framing headers
+ * denied. GET follows up to five redirects; POST follows 303 as GET only.
+ * Authorization may not cross origins. HTTPS never downgrades. Response
+ * Set-Cookie is processed before redirect/body. Rejected cookies are ignored.
+ * old entry points retain their behavior and PHttpResponse layout.
+ * Session APIs use normal response ownership and synchronous observer rules. */
+PHTTP_API PHttpResponse* PHttp_GetSessionUrl(PHttpCookieJarHandle jar,
+        const PHttpCookieContext* context, const char** headers,
+        const PHttpObserver* observer);
+PHTTP_API PHttpResponse* PHttp_PostSessionUrl(PHttpCookieJarHandle jar,
+        const PHttpCookieContext* context, const char** headers,
+        const char* body, int body_bytes, const PHttpObserver* observer);
+
 /*
  * Perform a POST using the legacy host/port ABI.  Same conventions as
  * PHttp_Get.  Use PHttp_PostUrl/PHttp_PostUrlEx for an explicit scheme and a

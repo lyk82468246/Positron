@@ -430,6 +430,6 @@ WMDC 连接由用户手动完成，只使用当前唯一目标；新部署不覆
 
 ## 路线图复核与唯一下一步
 
-路线图已复核。本轮三项纵切全部验收并推送：1) Debug 增量时间头与 EXE 自检修复（TEST1345 双配置 2/2、`app_settings`/`app_downloads` 通过）；2) PXI 安全回收（租约、逆序逐项删除、`.reclaim` 续删与 `positron://apps` 入口，`20261127-150337-app-pxi-update` 6/6 PASS）；3) Media MP4 音视频坏 NAL/截断/损坏帧与音频负/回退 PTS 边界（双配置 25/25 PASS，含 TEST1387/1389，并补齐 `schedule_av` `AVDISCARD_ALL`）；4) Script 进程内精确匹配可信字节码缓存加固与冷热实测（Release 12/12、Debug 10/10 PASS，含 TEST1388）。下一步按 [ROADMAP](ROADMAP.md) 推进 DB 宿主同步 worker、剩余 Media 格式边界或真实站点兼容/人工 backlog。
+路线图已复核。HTTP Cookie jar、逐跳会话请求及 Browser Cookie adapter 通过双配置定向门，证据见 [Cookie 验收](../docs/history/HTTP_COOKIE_ACCEPTANCE.md)。下一步由 EXE 共享同一 jar，接入导航、子资源和 document.cookie；PSL 数据与持久化仍未完成。
 
 全栈性能（Waves 1–3、P4–6 与方案 A：HTTP gzip/Keep-Alive + App 3并发抓取，已修 CE 栈帧/TLS并发锁/WaitForSingleObject）过双配置真机门与实机浏览：Rel 21/21+10/10、Dbg 10/10、用户实测无FC且提速，0 dump。

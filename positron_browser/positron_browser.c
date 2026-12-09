@@ -5696,7 +5696,7 @@ static const char P_BROWSER_SCRIPT_BOOTSTRAP_PART1[] =
      * DOM bootstrap.  The arrays remain private to this script session. */
     static const char P_BROWSER_SCRIPT_BOOTSTRAP_COOKIE[] =
         "(function(g){var d=g.document;if(!d){return;}"
-        "var keys=[];var values=[];var total=0;"
+        "var keys=[];var values=[];var total=0;var external=false;"
         "function trim(value){var s=String(value);var a=0;var b=s.length;var c;"
         "while(a<b){c=s.charCodeAt(a);if(c!==32&&c!==9){break;}a++;}"
         "while(b>a){c=s.charCodeAt(b-1);if(c!==32&&c!==9){break;}b--;}"
@@ -5719,9 +5719,13 @@ static const char P_BROWSER_SCRIPT_BOOTSTRAP_PART1[] =
         "key=trim(token.substring(0,eq)).toLowerCase();value=trim(token.substring(eq+1));"
         "if(key==='max-age'&&value!==''&&/^[+-]?[0-9]+$/.test(value)){n=Number(value);"
         "if(isFinite(n)&&n<=0){return true;}}}if(end===s.length){break;}p=end+1;}return false;}"
-        "function get(){var s='';var i;for(i=0;i<keys.length;i++){if(i>0){s+='; ';}"
+        "function get(){if(typeof g.__pcoreCookieStore==='function'){external=true;"
+        "return g.__pcoreCookieStore({op:'get'});}if(external){return '';}"
+        "var s='';var i;for(i=0;i<keys.length;i++){if(i>0){s+='; ';}"
         "s+=keys[i]+'='+values[i];}return s;}"
-        "function set(value){var s=String(value);var semi=s.indexOf(';');var first;var eq;"
+        "function set(value){var s=String(value);if(typeof g.__pcoreCookieStore==='function'){"
+        "external=true;if(s.length<=4096&&/^[ -~]*$/.test(s)){g.__pcoreCookieStore({op:'set',value:s});}return;}"
+        "if(external){return;}var semi=s.indexOf(';');var first;var eq;"
         "var name;var val;var i;var old;var next;var remove;"
         "if(s.length>4096){return;}first=semi<0?s:s.substring(0,semi);eq=first.indexOf('=');"
         "if(eq<=0){return;}name=trim(first.substring(0,eq));val=trim(first.substring(eq+1));"
@@ -8887,6 +8891,8 @@ typedef struct p_browser_script_session {
     p_browser_services *services;
     int services_teardown;
     int bootstrap_ready;
+    int cookie_registered, cookie_busy;
+    PBrowserScriptCookieCallbacks cookies;
     p_browser_script_dom_read_binding *dom_read;
     p_browser_script_active_element_binding *active_element;
     p_browser_script_interaction_binding *interaction_element;
@@ -8956,7 +8962,7 @@ static int p_script_session_valid(
 {
     return session != NULL && session->runtime != NULL &&
             session->owner_thread == GetCurrentThreadId() &&
-            !session->bootstrap_busy && !p_services_busy(session->services) &&
+            !session->bootstrap_busy && !session->cookie_busy && !p_services_busy(session->services) &&
             (!session->bootstrap_guarded ||
             session->bootstrap_info.state == PBROWSER_BOOTSTRAP_COMPLETE);
 }
@@ -9072,7 +9078,7 @@ PBROWSER_API int PBrowser_ScriptSessionGetBootstrapPerformanceInfo(
     session = p_script_session(hSession);
     if (session == NULL || session->runtime == NULL ||
             session->owner_thread != GetCurrentThreadId() ||
-            session->bootstrap_busy || p_services_busy(session->services) || out_info == NULL ||
+            session->bootstrap_busy || session->cookie_busy || p_services_busy(session->services) || out_info == NULL ||
             out_info->size < sizeof(*out_info) ||
             out_info->version != PBROWSER_SCRIPT_BOOTSTRAP_PERFORMANCE_VERSION) {
         return PSCRIPT_ERROR_ARGUMENT;
@@ -9147,7 +9153,7 @@ static int p_browser_bootstrap_idle(p_browser_script_session *session)
 {
     return session != NULL && session->runtime != NULL &&
             session->owner_thread == GetCurrentThreadId() &&
-            !session->bootstrap_busy && !p_services_busy(session->services);
+            !session->bootstrap_busy && !session->cookie_busy && !p_services_busy(session->services);
 }
 
 static int p_browser_bootstrap_output_valid(
@@ -12446,6 +12452,8 @@ PBROWSER_API HANDLE PBrowser_ScriptSessionCreateEx(unsigned long budget_ms,
         return NULL;
     }
     session->bootstrap_ready = 0;
+    session->cookie_registered = session->cookie_busy = 0;
+    memset(&session->cookies, 0, sizeof(session->cookies));
     session->services = NULL;
     session->services_teardown = 0;
     session->owner_thread = GetCurrentThreadId();
@@ -12524,7 +12532,7 @@ PBROWSER_API void PBrowser_ScriptSessionDestroy(HANDLE hSession)
 
     session = p_script_session(hSession);
     if (session == NULL || session->owner_thread != GetCurrentThreadId() ||
-            session->bootstrap_busy || p_services_busy(session->services)) {
+            session->bootstrap_busy || session->cookie_busy || p_services_busy(session->services)) {
         return;
     }
     session->bootstrap_busy = 1;
@@ -12735,6 +12743,8 @@ PBROWSER_API void PBrowser_ScriptSessionDestroy(HANDLE hSession)
         free(session->event);
         session->event = NULL;
     }
+    if (session->cookie_registered)
+        PScript_UnregisterGlobalJsonFunction(session->runtime, "__pcoreCookieStore", -1);
     PScript_Destroy(session->runtime);
     session->runtime = NULL;
     /* Disabled service bindings must outlive engine finalizer unwinding. */
@@ -18696,6 +18706,75 @@ PBROWSER_API int PBrowser_ScriptSessionDispatchInvalidEvent(HANDLE hSession,
     }
     *out_default_allowed = default_allowed ? 1 : 0;
     return PSCRIPT_OK;
+}
+
+static int p_browser_cookie_store(void* user, const char* args, int bytes,
+        char* output, int capacity, int* written)
+{
+    p_browser_script_session* session = (p_browser_script_session*)user;
+    HANDLE root = NULL, object = NULL;
+    PJsonParseLimits limits;
+    const char *op, *value;
+    char* text = NULL;
+    unsigned int length;
+    int rc = 1;
+    if (!p_script_session_valid(session) || !session->cookie_registered) return 1;
+    memset(&limits, 0, sizeof(limits)); limits.size = sizeof(limits);
+    limits.version = PJSON_PARSE_VERSION; limits.max_bytes = 32768;
+    limits.max_depth = 4; limits.max_tokens = 8;
+    if (bytes <= 0 || PJson_ParseEx(args, (unsigned int)bytes, &limits, &root) != PJSON_PARSE_OK)
+        return 1;
+    if (PJson_GetArraySize(root) == 1) object = PJson_GetArrayItem(root, 0);
+    op = object ? PJson_GetString(object, "op") : NULL;
+    session->cookie_busy = 1;
+    if (op && !strcmp(op, "get")) {
+        text = (char*)calloc(8192, 1);
+        if (text) {
+            rc = session->cookies.read(session->cookies.user_data, text, 8192);
+            if (!rc && memchr(text, 0, 8192))
+                rc = p_browser_script_write_string(text, output, capacity, written);
+            else rc = 1;
+            free(text);
+        }
+    } else if (op && !strcmp(op, "set")) {
+        value = PJson_GetString(object, "value");
+        if (value && strlen(value) <= 4096) {
+            length = (unsigned int)strlen(value);
+            session->cookies.write(session->cookies.user_data, value, length);
+            rc = p_browser_script_write_bool(1, output, capacity, written);
+        }
+    }
+    session->cookie_busy = 0; PJson_Free(root); return rc;
+}
+
+PBROWSER_API int PBrowser_ScriptSessionRegisterCookieCallbacks(HANDLE handle,
+        const PBrowserScriptCookieCallbacks* callbacks)
+{
+    p_browser_script_session* session = p_script_session(handle);
+    PScriptJsonFunctionOptions options;
+    int rc;
+    if (!p_script_session_valid(session) || !callbacks ||
+            callbacks->size != sizeof(*callbacks) || callbacks->version != 1 ||
+            !callbacks->read || !callbacks->write) return PSCRIPT_ERROR_ARGUMENT;
+    if (session->cookie_registered || session->bootstrap_ready) return PSCRIPT_ERROR_GLOBAL;
+    options.size = sizeof(options); options.version = PSCRIPT_JSON_FUNCTION_VERSION;
+    options.result_capacity = 8192;
+    rc = PScript_RegisterGlobalJsonFunctionEx(session->runtime, "__pcoreCookieStore",
+            -1, p_browser_cookie_store, session, &options);
+    if (rc == PSCRIPT_OK) { session->cookies = *callbacks; session->cookie_registered = 1; }
+    return rc;
+}
+PBROWSER_API int PBrowser_ScriptSessionUnregisterCookieCallbacks(HANDLE handle)
+{
+    p_browser_script_session* session = p_script_session(handle);
+    int rc;
+    if (!p_script_session_valid(session)) return PSCRIPT_ERROR_ARGUMENT;
+    if (!session->cookie_registered) return PSCRIPT_OK;
+    rc = PScript_UnregisterGlobalJsonFunction(session->runtime, "__pcoreCookieStore", -1);
+    if (rc == PSCRIPT_OK) {
+        session->cookie_registered = 0; memset(&session->cookies, 0, sizeof(session->cookies));
+    }
+    return rc;
 }
 
 PBROWSER_API int PBrowser_ScriptSessionRegisterNavigationCallbacks(

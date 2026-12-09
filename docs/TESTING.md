@@ -406,6 +406,14 @@ helper 的成功摘要，不用固定短延迟推断进程已经退出，并在�
 
 WM6 镜像时间经常过旧。证书测试前校准时间，并把失败区分为 DNS、TCP、TLS handshake、证书/hostname、HTTP status、redirect、资源获取、页面解析和最终提交。离线 fixture 用于稳定合同，真实端点只作集成哨兵；暂时不可达不能通过放宽离线断言解决。
 
+### Cookie 会话回归
+
+TEST1390 使用设备回环服务验证 POST 登录、303 GET、逐跳 Set-Cookie、Cookie 请求头、
+HttpOnly 的脚本隔离、Browser 写回和退出删除。策略断言覆盖属性、Domain 公共后缀拒绝、
+跨站发送限制、过期、容量和配置隔离。用 `1390,999` 定向运行；
+相邻 `3,4,1255,1342,1350` 分别保护原 HTTP、旧 Cookie、流式与预检合同。
+真实站点登录和 EXE 接线仍需对应消费者门。
+
 ### HTTP 阶段 observer 回归
 
 需要向消费者展示网络加载状态时，测试 `PHttp_GetEx2`、`PHttp_GetUrlEx2`、

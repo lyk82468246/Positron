@@ -17,6 +17,7 @@
 #include "positron_tls.h"
 #include "positron_http.h"
 #include "miniz_tinfl.h"
+#include "p_http_cookie.h"
 
 #define MAX_RESP_BODY    (1 * 1024 * 1024)   /* 1 MB cap */
 #define INITIAL_BUFCAP   8192
@@ -2044,7 +2045,8 @@ static int wininet_fetch(const char* method, const char* host, int port,
                          int* out_status, char* out_loc, int loc_cap,
                          bytebuf* outbody, PHttpResponse* resp,
                          PHttpProgressCallback progress, void* user_data,
-                         phttp_observer_state* observer)
+                         phttp_observer_state* observer, PHttpCookieJarHandle jar,
+                         const PHttpCookieContext* cookie_context)
 {
     HINTERNET hInet = NULL;
     HINTERNET hConn = NULL;
@@ -2066,7 +2068,7 @@ static int wininet_fetch(const char* method, const char* host, int port,
     MultiByteToWideChar(CP_UTF8, 0, path, -1, wpath, 1024);
     MultiByteToWideChar(CP_UTF8, 0, method, -1, wmethod, 8);
 
-    hInet = InternetOpenW(L"Positron", INTERNET_OPEN_TYPE_PRECONFIG,
+    hInet = InternetOpenW(L"Positron", jar ? INTERNET_OPEN_TYPE_DIRECT : INTERNET_OPEN_TYPE_PRECONFIG,
                           NULL, NULL, 0);
     if (hInet == NULL) {
         resp_set_error(resp, "InternetOpen failed");
@@ -2093,6 +2095,13 @@ static int wininet_fetch(const char* method, const char* host, int port,
 
     flags = INTERNET_FLAG_NO_AUTO_REDIRECT | INTERNET_FLAG_NO_CACHE_WRITE |
             INTERNET_FLAG_RELOAD;
+    if (jar) {
+        DWORD timeout = 30000;
+        flags |= INTERNET_FLAG_NO_COOKIES | INTERNET_FLAG_NO_AUTH | INTERNET_FLAG_NO_UI;
+        InternetSetOption(hInet, INTERNET_OPTION_CONNECT_TIMEOUT, &timeout, sizeof(timeout));
+        InternetSetOption(hInet, INTERNET_OPTION_SEND_TIMEOUT, &timeout, sizeof(timeout));
+        InternetSetOption(hInet, INTERNET_OPTION_RECEIVE_TIMEOUT, &timeout, sizeof(timeout));
+    }
     hReq = HttpOpenRequestW(hConn, wmethod, wpath, NULL, NULL, NULL, flags, 0);
     if (hReq == NULL) {
         resp_set_error(resp, "HttpOpenRequest failed");
@@ -2104,6 +2113,27 @@ static int wininet_fetch(const char* method, const char* host, int port,
         int i;
         for (i = 0; headers[i] != NULL; i++) {
             WCHAR wh[512];
+            int wlen;
+            if (jar) {
+                WCHAR* wh;
+                int added;
+                unsigned int capacity = (unsigned int)strlen(headers[i]) + 1;
+                if (capacity > PHTTP_COOKIE_HEADER_CAPACITY + 8) {
+                    resp_set_error(resp, "request header too large"); goto wdone;
+                }
+                wh = (WCHAR*)HeapAlloc(GetProcessHeap(), 0, capacity * sizeof(WCHAR));
+                if (!wh) { resp_set_error(resp, "header allocation failed"); goto wdone; }
+                wlen = MultiByteToWideChar(CP_UTF8, 0, headers[i], -1, wh, capacity);
+                added = wlen > 0 && HttpAddRequestHeadersW(hReq, wh, (DWORD)-1,
+                        HTTP_ADDREQ_FLAG_ADD | HTTP_ADDREQ_FLAG_REPLACE);
+                HeapFree(GetProcessHeap(), 0, wh);
+                if (!added) {
+                    resp_set_error(resp, "invalid request header");
+                    phttp_observer_note_failure(observer, "INVALID_ARGUMENT");
+                    goto wdone;
+                }
+                continue;
+            }
             MultiByteToWideChar(CP_UTF8, 0, headers[i], -1, wh, 512);
             HttpAddRequestHeadersW(hReq, wh, (DWORD)-1,
                     HTTP_ADDREQ_FLAG_ADD | HTTP_ADDREQ_FLAG_REPLACE);
@@ -2152,6 +2182,28 @@ static int wininet_fetch(const char* method, const char* host, int port,
         }
     }
 
+    if (jar && code >= 200) {
+        WCHAR* wide_cookie = (WCHAR*)HeapAlloc(GetProcessHeap(), 0, 4097 * sizeof(WCHAR));
+        char* cookie = (char*)HeapAlloc(GetProcessHeap(), 0, 4097);
+        DWORD index = 0, length;
+        unsigned int count;
+        if (!wide_cookie || !cookie) {
+            if (wide_cookie) HeapFree(GetProcessHeap(), 0, wide_cookie);
+            if (cookie) HeapFree(GetProcessHeap(), 0, cookie);
+            resp_set_error(resp, "cookie header allocation failed"); goto wdone;
+        }
+        for (count = 0; count < 64; ++count) {
+            int bytes;
+            length = 4097 * sizeof(WCHAR);
+            if (!HttpQueryInfoW(hReq, HTTP_QUERY_SET_COOKIE, wide_cookie, &length, &index)) break;
+            if (length >= 4097 * sizeof(WCHAR) || length % sizeof(WCHAR)) continue;
+            wide_cookie[length / sizeof(WCHAR)] = 0;
+            bytes = WideCharToMultiByte(CP_UTF8, 0, wide_cookie, -1, cookie, 4097, NULL, NULL);
+            if (bytes > 1) PHttp_CookieJarSet(jar, cookie_context, cookie, (unsigned int)bytes - 1);
+        }
+        HeapFree(GetProcessHeap(), 0, wide_cookie);
+        HeapFree(GetProcessHeap(), 0, cookie);
+    }
     content_length = 0;
     sz = sizeof(content_length);
     total = -1;
@@ -2235,14 +2287,36 @@ typedef struct phttp_req_scratch {
     char location[1024];
     char next_url[2048];
     char read_tmp[8192];
+    char cookie_header[PHTTP_COOKIE_HEADER_CAPACITY + 8];
+    const char* cookie_headers[34];
 } phttp_req_scratch;
+
+static int phttp_cookie_same_site(const char* before, const char* after)
+{
+    char a[256], b[256], path[1024];
+    int ap, bp, as, bs;
+    if (phttp_parse_resolved_url(before, a, sizeof(a), path, sizeof(path), &ap, &as) ||
+            phttp_parse_resolved_url(after, b, sizeof(b), path, sizeof(path), &bp, &bs)) return 0;
+    return strlen(a) == strlen(b) && ci_memcmp(a, b, strlen(a)) == 0 && as == bs;
+}
+
+static int phttp_cookie_redirect_headers(const char** headers, const char* before, const char* after)
+{
+    char a[256], b[256], path[1024];
+    int ap, bp, as, bs;
+    if (!phttp_headers_have(headers, "Authorization")) return 1;
+    if (phttp_parse_resolved_url(before, a, sizeof(a), path, sizeof(path), &ap, &as) ||
+            phttp_parse_resolved_url(after, b, sizeof(b), path, sizeof(path), &bp, &bs)) return 0;
+    return !strcmp(a, b) && ap == bp && as == bs;
+}
 
 static PHttpResponse* http_request_url(const char* method, const char* url,
                                        const char** headers,
                                        const char* body, int body_len,
                                        PHttpProgressCallback progress,
                                        void* user_data,
-                                       const PHttpObserver* observer_config)
+                                       const PHttpObserver* observer_config,
+                                       PHttpCookieJarHandle jar, const PHttpCookieContext* cookie_context)
 {
     PHttpResponse* resp;
     phttp_observer_state observer;
@@ -2257,6 +2331,8 @@ static PHttpResponse* http_request_url(const char* method, const char* url,
     int            cl;
     int            redirects;
     int            follow;
+    unsigned int   cookie_taint = cookie_context ? cookie_context->redirect_cross_site : 0;
+    BOOL           request_insecure = jar ? FALSE : g_insecure;
 
     scratch = NULL;
     conn = NULL;
@@ -2328,6 +2404,9 @@ static PHttpResponse* http_request_url(const char* method, const char* url,
         int         status;
         PTlsConnectObserver tls_observer;
         const PTlsConnectObserver* tls_observer_ptr;
+        const char** hop_headers = headers;
+        PHttpCookieContext hop_cookie;
+        int hi, cookie_rc;
 
         scratch->cur_host[0] = '\0';
         scratch->cur_path[0] = '\0';
@@ -2340,6 +2419,22 @@ static PHttpResponse* http_request_url(const char* method, const char* url,
             resp_set_error(resp, "invalid resolved URL");
             phttp_observer_note_failure(&observer, "INVALID_URL");
             goto done;
+        }
+        if (jar) {
+            hop_cookie = *cookie_context; hop_cookie.url = scratch->cur_url;
+            hop_cookie.redirect_cross_site = cookie_taint;
+            hop_cookie.safe_method = strcmp(method, "GET") == 0;
+            strcpy(scratch->cookie_header, "Cookie: ");
+            cookie_rc = PHttp_CookieJarGet(jar, &hop_cookie, scratch->cookie_header + 8,
+                    PHTTP_COOKIE_HEADER_CAPACITY);
+            if (cookie_rc != PHTTP_COOKIE_OK) {
+                resp_set_error(resp, "cookie selection failed");
+                phttp_observer_note_failure(&observer, "COOKIE_LIMIT");
+                goto done;
+            }
+            for (hi = 0; headers && headers[hi]; ++hi) scratch->cookie_headers[hi] = headers[hi];
+            if (scratch->cookie_header[8]) scratch->cookie_headers[hi++] = scratch->cookie_header;
+            scratch->cookie_headers[hi] = NULL; hop_headers = scratch->cookie_headers;
         }
         resp_set_final_url(resp, scratch->cur_url);
         phttp_observer_set_target(&observer, cur_scheme, scratch->cur_host, cur_port,
@@ -2356,14 +2451,14 @@ static PHttpResponse* http_request_url(const char* method, const char* url,
 
         if (cur_scheme == PHTTP_SCHEME_HTTP) {
             if (wininet_fetch(method, scratch->cur_host, cur_port, scratch->cur_path,
-                    headers, body, body_len, &status, scratch->location,
+                    hop_headers, body, body_len, &status, scratch->location,
                     sizeof(scratch->location), &bodybuf, resp, progress,
-                    user_data, &observer) != 0) {
+                    user_data, &observer, jar, jar ? &hop_cookie : NULL) != 0) {
                 goto done;
             }
             resp->status_code = status;
             observer.status_code = status;
-            if (follow && is_redirect_code(status) &&
+            if ((follow || (jar && status == 303)) && is_redirect_code(status) &&
                     redirects < MAX_REDIRECTS && scratch->location[0] != '\0' &&
                     resolve_redirect_url(scratch->location, strlen(scratch->location), scratch->cur_url,
                     scratch->next_url, sizeof(scratch->next_url))) {
@@ -2374,6 +2469,11 @@ static PHttpResponse* http_request_url(const char* method, const char* url,
                     phttp_observer_note_failure(&observer, "REDIRECT_POLICY");
                     break;
                 }
+                if (jar && !phttp_cookie_redirect_headers(headers, scratch->cur_url, scratch->next_url)) {
+                    resp_set_error(resp, "credential redirect rejected"); goto done;
+                }
+                if (jar && status == 303) { method = "GET"; body = NULL; body_len = 0; follow = 1; }
+                if (jar && !phttp_cookie_same_site(scratch->cur_url, scratch->next_url)) cookie_taint = 1;
                 redirects++;
                 cstrcpy(scratch->cur_url, sizeof(scratch->cur_url), scratch->next_url);
                 bb_free(&bodybuf);
@@ -2404,7 +2504,7 @@ static PHttpResponse* http_request_url(const char* method, const char* url,
             chunk_clean_eof = 0;
             resp_gzip = FALSE;
 
-            request = build_request(method, scratch->cur_host, scratch->cur_path, headers,
+            request = build_request(method, scratch->cur_host, scratch->cur_path, hop_headers,
                                     body, body_len);
             if (request == NULL) {
                 resp_set_error(resp, "OOM building request");
@@ -2416,13 +2516,13 @@ static PHttpResponse* http_request_url(const char* method, const char* url,
             for (attempt = 0; attempt < 2; attempt++) {
                 from_pool = 0;
                 if (attempt == 0 && can_take_pool) {
-                    conn = phttp_pool_take(scratch->cur_host, cur_port, g_insecure);
+                    conn = phttp_pool_take(scratch->cur_host, cur_port, request_insecure);
                     if (conn != NULL) {
                         from_pool = 1;
                     }
                 }
                 if (conn == NULL) {
-                    conn = g_insecure ? PTls_ConnectEx(scratch->cur_host, cur_port,
+                    conn = request_insecure ? PTls_ConnectEx(scratch->cur_host, cur_port,
                                                         tls_observer_ptr)
                                       : PTls_ConnectVerifiedEx(scratch->cur_host,
                                                         cur_port,
@@ -2482,8 +2582,10 @@ static PHttpResponse* http_request_url(const char* method, const char* url,
             phttp_observer_emit(&observer, PHTTP_PHASE_RECEIVING_HEADERS,
                                 -1, -1, 0);
 
+            if (jar && status >= 200)
+                phttp_cookie_receive(jar, &hop_cookie, recvbuf.data, (unsigned int)body_start);
             /* Follow a 3xx Location (GET only) before reading the body. */
-            if (follow && is_redirect_code(status) &&
+            if ((follow || (jar && status == 303)) && is_redirect_code(status) &&
                     redirects < MAX_REDIRECTS) {
                 loc = find_header(recvbuf.data, (size_t)body_start,
                                   "Location", &loclen);
@@ -2497,7 +2599,14 @@ static PHttpResponse* http_request_url(const char* method, const char* url,
                         phttp_observer_note_failure(&observer, "REDIRECT_POLICY");
                         break;
                     }
-                    redirects++;
+                    if (jar && !phttp_cookie_redirect_headers(headers, scratch->cur_url, scratch->next_url)) {
+                        resp_set_error(resp, "credential redirect rejected"); goto done;
+                    }
+                    if (jar && status == 303) {
+                        method = "GET"; body = NULL; body_len = 0; follow = 1;
+                    }
+                    if (jar && !phttp_cookie_same_site(scratch->cur_url, scratch->next_url)) cookie_taint = 1;
+                redirects++;
                     cstrcpy(scratch->cur_url, sizeof(scratch->cur_url), scratch->next_url);
                     HeapFree(GetProcessHeap(), 0, request);
                     request = NULL;
@@ -2719,7 +2828,7 @@ static PHttpResponse* http_request_url(const char* method, const char* url,
 
             if (conn != NULL && can_keep_alive &&
                     resp->status_code > 0 && resp->error_msg[0] == '\0') {
-                phttp_pool_put(scratch->cur_host, cur_port, g_insecure, conn);
+                phttp_pool_put(scratch->cur_host, cur_port, request_insecure, conn);
                 conn = NULL;
             }
         }
@@ -2788,7 +2897,7 @@ static PHttpResponse* http_request(const char* method, const char* host,
         return resp;
     }
     return http_request_url(method, url, headers, body, body_len,
-            progress, user_data, observer);
+            progress, user_data, observer, NULL, NULL);
 }
 
 /* ------------------------------------------------------------------- */
@@ -2835,7 +2944,7 @@ PHTTP_API PHttpResponse* PHttp_GetUrlEx(const char* url,
                                         void* user_data)
 {
     return http_request_url("GET", url, headers, NULL, 0,
-            progress, user_data, NULL);
+            progress, user_data, NULL, NULL, NULL);
 }
 
 PHTTP_API PHttpResponse* PHttp_GetUrlEx2(const char* url,
@@ -2845,7 +2954,7 @@ PHTTP_API PHttpResponse* PHttp_GetUrlEx2(const char* url,
                                          const PHttpObserver* observer)
 {
     return http_request_url("GET", url, headers, NULL, 0,
-            progress, user_data, observer);
+            progress, user_data, observer, NULL, NULL);
 }
 
 PHTTP_API PHttpResponse* PHttp_Post(const char* host, int port,
@@ -2894,7 +3003,7 @@ PHTTP_API PHttpResponse* PHttp_PostUrlEx(const char* url,
                                          void* user_data)
 {
     return http_request_url("POST", url, headers, body, body_len,
-            progress, user_data, NULL);
+            progress, user_data, NULL, NULL, NULL);
 }
 
 PHTTP_API PHttpResponse* PHttp_PostUrlEx2(const char* url,
@@ -2905,7 +3014,7 @@ PHTTP_API PHttpResponse* PHttp_PostUrlEx2(const char* url,
                                           const PHttpObserver* observer)
 {
     return http_request_url("POST", url, headers, body, body_len,
-            progress, user_data, observer);
+            progress, user_data, observer, NULL, NULL);
 }
 
 int phttp_stream_url_parts(const char* url, char* host, char* path,
@@ -2950,4 +3059,58 @@ PHTTP_API void PHttp_FreeResponse(PHttpResponse* resp)
         HeapFree(GetProcessHeap(), 0, resp->body);
     }
     HeapFree(GetProcessHeap(), 0, resp_private(resp));
+}
+
+
+static int phttp_session_headers_valid(const char** headers)
+{
+    unsigned int count, bytes, total = 0;
+    if (!headers) return 1;
+    for (count = 0; count < 32 && headers[count]; ++count) {
+        const char* h = headers[count];
+        const char* cursor = h;
+        if (!*cursor) return 0;
+        while (*cursor && *cursor != ':') {
+            if ((unsigned char)*cursor <= 32 || (unsigned char)*cursor >= 127 ||
+                    strchr("()<>@,;\\\"/[]?={}", *cursor)) return 0;
+            ++cursor;
+        }
+        if (cursor == h || *cursor != ':') return 0;
+        bytes = (unsigned int)strlen(h);
+        if (bytes > 400 || total + bytes > 8192 || !strchr(h, ':') ||
+                strchr(h, '\r') || strchr(h, '\n')) return 0;
+        total += bytes;
+    }
+    if (count == 32 && headers[count]) return 0;
+    return !phttp_headers_have(headers, "Cookie") && !phttp_headers_have(headers, "Host") &&
+        !phttp_headers_have(headers, "Connection") && !phttp_headers_have(headers, "Content-Length") &&
+        !phttp_headers_have(headers, "Transfer-Encoding") && !phttp_headers_have(headers, "Proxy-Authorization");
+}
+static PHttpResponse* phttp_session_request(const char* method, PHttpCookieJarHandle jar,
+        const PHttpCookieContext* context, const char** headers, const char* body, int bytes,
+        const PHttpObserver* observer)
+{
+    PHttpResponse* response;
+    if (g_insecure || !context || context->script || context->safe_method != (unsigned int)(!strcmp(method, "GET")) ||
+            !phttp_session_headers_valid(headers) || bytes < -1 || (!body && bytes > 0) ||
+            phttp_cookie_request_pin(jar, 1) != PHTTP_COOKIE_OK) {
+        response = resp_new();
+        if (response) resp_set_error(response, "invalid cookie session request");
+        return response;
+    }
+    response = http_request_url(method, context->url, headers, body, bytes,
+            NULL, NULL, observer, jar, context);
+    phttp_cookie_request_pin(jar, 0);
+    return response;
+}
+PHTTP_API PHttpResponse* PHttp_GetSessionUrl(PHttpCookieJarHandle jar,
+        const PHttpCookieContext* context, const char** headers, const PHttpObserver* observer)
+{
+    return phttp_session_request("GET", jar, context, headers, NULL, 0, observer);
+}
+PHTTP_API PHttpResponse* PHttp_PostSessionUrl(PHttpCookieJarHandle jar,
+        const PHttpCookieContext* context, const char** headers,
+        const char* body, int bytes, const PHttpObserver* observer)
+{
+    return phttp_session_request("POST", jar, context, headers, body, bytes, observer);
 }

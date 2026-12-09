@@ -2,6 +2,14 @@
 
 `positron_browser.dll` 是 Positron 的页面 session 层。它把 `positron_core.dll` 的文档/布局关系和 `positron_script.dll` 的 Duktape runtime 组合成一个由宿主显式驱动的、有界浏览器对象模型。它不是窗口库、网络库或完整浏览器。
 
+
+## 网络 Cookie 接线
+
+应用可在 bootstrap 前注册 `PBrowser_ScriptSessionRegisterCookieCallbacks`，
+将 `document.cookie` 接入同一 HTTP profile jar。原生 callback 固定使用当前页面的
+可信 URL 和 `script=1`，由 HTTP 排除 HttpOnly 并执行属性规则。
+所有权与注销行为见 [Cookie 合同](../docs/HTTP_COOKIES.md)。
+
 ## 产物与依赖
 
 正式工程输出 `positron_browser.dll` 与对应 import library。调用方只包含 `positron_browser.h`、`positron_core.h` 和需要的 `positron_script.h`，通过公开 callback table 接入 Core 和宿主；不要直接链接 NetSurf/libdom 静态库或引用 Browser 的内部结构。

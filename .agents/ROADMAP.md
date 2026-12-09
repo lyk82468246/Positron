@@ -87,7 +87,7 @@ TLS、JSON、DB、Runtime、Archive、HTTP、Image、Media、Script、Core 和 B
 
 ## 当前短期目标与实现指导
 
-当前短期目标是完成“主干能力覆盖”，而不是按测试编号继续堆叠孤立功能：
+当前短期优先让 EXE 的导航、子资源和 document.cookie 共享 HTTP jar，以受控登录/跳转/退出验收。公共后缀快照与持久化另立有界合同。继续维护主干能力覆盖：
 
 1. 维护 `docs/CAPABILITIES.md`，为十一个顶层 DLL 标注已实现、有界待扩展、宿主职责和暂缓，
    并为每项能力写明入口、预算、失败边界、fixture、设备/人工门和提升条件。
