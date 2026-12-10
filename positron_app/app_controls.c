@@ -3,6 +3,7 @@
  */
 
 #include <windows.h>
+#include <aygshell.h>
 #include <limits.h>
 #include <stdlib.h>
 #include <string.h>
@@ -25,6 +26,7 @@
 #define APP_CONTROLS_FORM_SUBMIT     7
 #define APP_CONTROLS_FORM_RESET      8
 #define APP_CONTROLS_FORM_BUTTON     9
+#define APP_CONTROLS_FORM_FILE       10
 /* WM6 touch reports can land just outside a centered SVG button. Keep Core
  * layout and checkbox/radio hit-testing exact; only the app's ordinary button
  * adapter gets this bounded touch affordance. */
@@ -143,6 +145,8 @@ struct AppControlsContext {
     AppControlsChangedFn changed;
     AppControlsSubmitFn submit;
     AppControlsImplicitSubmitFn implicit_submit;
+    AppControlsFocusMoveFn focus_move;
+    AppControlsFocusedPointFn focused_point;
     HANDLE document;
     AppScriptContext *script;
     AppControlsItem items[APP_CONTROLS_MAX];
@@ -155,6 +159,7 @@ struct AppControlsContext {
     int button_focus_active;
     int button_space_pending;
     int syncing;
+    int sip_auto;
     int dpi;
 };
 
@@ -1056,6 +1061,17 @@ int AppControls_FocusFormControlAt(AppControlsContext *context,
         expected_kind = APP_CONTROLS_KIND_TEXT;
     } else if (control_kind == APP_CONTROLS_FORM_SELECT) {
         expected_kind = APP_CONTROLS_KIND_SELECT;
+    } else if (control_kind == PCORE_FOCUS_TARGET_CONTENTEDITABLE) {
+        expected_kind = APP_CONTROLS_KIND_CONTENTEDITABLE;
+    } else if (control_kind == APP_CONTROLS_FORM_FILE ||
+            app_controls_is_focusable_button(control_kind)) {
+        if (PCore_InteractionSetAt(context->document, document_x, document_y,
+                PCORE_INTERACTION_FOCUS) >= 0 && context->parent != NULL) {
+            SetFocus(context->parent);
+            InvalidateRect(context->parent, NULL, FALSE);
+            return 1;
+        }
+        return 0;
     } else {
         return 0;
     }
@@ -1602,6 +1618,13 @@ static LRESULT CALLBACK app_controls_edit_proc(HWND hwnd, UINT message,
     if (message == WM_SETFOCUS) {
         result = app_controls_call_original(item, hwnd, message,
                 wparam, lparam);
+        if (context->sip_auto && !item->read_only && IsWindowVisible(hwnd)) {
+            SHSipPreference(hwnd, SIP_UP);
+        }
+        if (!context->syncing && context->focused_point != NULL) {
+            context->focused_point(context->pw, item->x + item->width / 2,
+                    item->y + item->height / 2);
+        }
         app_controls_dispatch_focus(context, item, 1);
         if (item->kind == APP_CONTROLS_KIND_CONTENTEDITABLE &&
                 !item->native_selection_syncing) {
@@ -1618,6 +1641,9 @@ static LRESULT CALLBACK app_controls_edit_proc(HWND hwnd, UINT message,
     if (message == WM_KILLFOCUS) {
         result = app_controls_call_original(item, hwnd, message,
                 wparam, lparam);
+        if (context->sip_auto && IsWindowVisible(hwnd)) {
+            SHSipPreference(hwnd, SIP_DOWN);
+        }
         app_controls_dispatch_focus(context, item, 0);
         if (item->kind == APP_CONTROLS_KIND_CONTENTEDITABLE &&
                 !item->native_selection_syncing) {
@@ -1630,6 +1656,24 @@ static LRESULT CALLBACK app_controls_edit_proc(HWND hwnd, UINT message,
             app_controls_selection_changed(context, item, 1);
         }
         return result;
+    }
+    if (message == WM_KEYDOWN && context->focus_move != NULL) {
+        if (wparam == VK_TAB) {
+            int reverse;
+
+            reverse = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
+            if (context->focus_move(context->pw, reverse ? -1 : 1)) {
+                return 0;
+            }
+        } else if (!item->multiline &&
+                (wparam == VK_UP || wparam == VK_DOWN)) {
+            if (context->focus_move(context->pw, wparam == VK_UP ? -1 : 1)) {
+                return 0;
+            }
+        }
+    }
+    if (message == WM_CHAR && wparam == VK_TAB && context->focus_move != NULL) {
+        return 0;
     }
     if (message == WM_CHAR) {
         input_type = NULL;
@@ -1817,6 +1861,10 @@ static LRESULT CALLBACK app_controls_toggle_proc(HWND hwnd, UINT message,
         result = app_controls_call_original(item, hwnd, message,
                 wparam, lparam);
         if (!context->syncing) {
+            if (context->focused_point != NULL) {
+                context->focused_point(context->pw, item->x + item->width / 2,
+                        item->y + item->height / 2);
+            }
             if (app_controls_toggle_focus(context, item, 1) > 0) {
                 app_controls_notify(context);
             }
@@ -1832,6 +1880,19 @@ static LRESULT CALLBACK app_controls_toggle_proc(HWND hwnd, UINT message,
             }
         }
         return result;
+    }
+    if (message == WM_KEYDOWN && context->focus_move != NULL &&
+            (wparam == VK_UP || wparam == VK_DOWN || wparam == VK_TAB)) {
+        int dir;
+
+        if (wparam == VK_TAB) {
+            dir = (GetKeyState(VK_SHIFT) & 0x8000) != 0 ? -1 : 1;
+        } else {
+            dir = wparam == VK_UP ? -1 : 1;
+        }
+        if (context->focus_move(context->pw, dir)) {
+            return 0;
+        }
     }
     if ((message == WM_KEYDOWN || message == WM_SYSKEYDOWN) &&
             (wparam == VK_SPACE || wparam == VK_RETURN)) {
@@ -2246,6 +2307,10 @@ static LRESULT CALLBACK app_controls_select_proc(HWND hwnd, UINT message,
         if (context->syncing) {
             return result;
         }
+        if (context->focused_point != NULL) {
+            context->focused_point(context->pw, item->x + item->width / 2,
+                    item->y + item->height / 2);
+        }
         if (context->script == NULL) {
             app_controls_dispatch_focus(context, item, 1);
         } else if (app_controls_select_focus(context, item, 1) > 0) {
@@ -2265,6 +2330,30 @@ static LRESULT CALLBACK app_controls_select_proc(HWND hwnd, UINT message,
             app_controls_notify(context);
         }
         return result;
+    }
+    if (message == WM_KEYDOWN && context->focus_move != NULL) {
+        if (wparam == VK_TAB) {
+            int reverse;
+
+            reverse = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
+            if (context->focus_move(context->pw, reverse ? -1 : 1)) {
+                return 0;
+            }
+        } else if (!item->multiple && (wparam == VK_UP || wparam == VK_DOWN) &&
+                !SendMessage(hwnd, CB_GETDROPPEDSTATE, 0, 0)) {
+            int cur;
+            int total;
+
+            cur = (int) SendMessage(hwnd, CB_GETCURSEL, 0, 0);
+            total = (int) SendMessage(hwnd, CB_GETCOUNT, 0, 0);
+            if ((wparam == VK_UP && (cur <= 0 || total <= 1)) ||
+                    (wparam == VK_DOWN && (total <= 1 || cur >= total - 1))) {
+                if (context->focus_move(context->pw,
+                        wparam == VK_UP ? -1 : 1)) {
+                    return 0;
+                }
+            }
+        }
     }
     if (message == WM_KEYDOWN || message == WM_SYSKEYDOWN) {
         if (!app_controls_select_key(context, item, "keydown",
@@ -2532,6 +2621,16 @@ int AppControls_HandleButtonPointer(AppControlsContext *context,
     int activate_y;
     int hit_slop;
     int hit;
+    int exact;
+    int best_found;
+    unsigned int best_index;
+    int best_kind;
+    int best_x;
+    int best_y;
+    int best_dist2;
+    int dx;
+    int dy;
+    int dist2;
 
     if (context == NULL || context->document == NULL) {
         return 0;
@@ -2545,6 +2644,12 @@ int AppControls_HandleButtonPointer(AppControlsContext *context,
     if (hit_slop > APP_CONTROLS_BUTTON_HIT_SLOP_MAX) {
         hit_slop = APP_CONTROLS_BUTTON_HIT_SLOP_MAX;
     }
+    best_found = 0;
+    best_index = 0;
+    best_kind = 0;
+    best_x = 0;
+    best_y = 0;
+    best_dist2 = INT_MAX;
     form_index = 0;
     while (PCore_FormControlInfo(context->document, form_index, &x, &y,
             &width, &height, &kind, NULL, &disabled) == 0) {
@@ -2552,6 +2657,9 @@ int AppControls_HandleButtonPointer(AppControlsContext *context,
         hit_top = y;
         hit_right = x + width;
         hit_bottom = y + height;
+        exact = app_controls_is_focusable_button(kind) && width > 0 &&
+                height > 0 && document_x >= x && document_x < x + width &&
+                document_y >= y && document_y < y + height;
         if (app_controls_is_focusable_button(kind) && width > 0 &&
                 height > 0) {
             hit_left -= hit_slop;
@@ -2570,22 +2678,10 @@ int AppControls_HandleButtonPointer(AppControlsContext *context,
                     document_x, document_y, context->dpi, hit_slop, hit);
         }
 #endif
-        if (hit) {
-            activate_x = document_x;
-            activate_y = document_y;
-            if (activate_x < x) {
-                activate_x = x;
-            } else if (activate_x >= x + width) {
-                activate_x = x + width - 1;
-            }
-            if (activate_y < y) {
-                activate_y = y;
-            } else if (activate_y >= y + height) {
-                activate_y = y + height - 1;
-            }
+        if (exact) {
 #ifdef _DEBUG
             app_controls_debug_button("pointer-hit", form_index, kind,
-                    activate_x, activate_y, 0, disabled ? 0 : 1);
+                    document_x, document_y, 0, disabled ? 0 : 1);
 #endif
             if (disabled) {
                 return 1;
@@ -2595,10 +2691,51 @@ int AppControls_HandleButtonPointer(AppControlsContext *context,
              * event delivery fails (for example, on an SVG child hit). */
             (void) app_controls_button_focus(context, form_index);
             (void) app_controls_button_activate(context, form_index,
-                    activate_x, activate_y);
+                    document_x, document_y);
             return 1;
         }
+        if (hit && !disabled) {
+            activate_x = document_x;
+            activate_y = document_y;
+            dx = 0;
+            dy = 0;
+            if (activate_x < x) {
+                dx = x - activate_x;
+                activate_x = x;
+            } else if (activate_x >= x + width) {
+                dx = activate_x - (x + width - 1);
+                activate_x = x + width - 1;
+            }
+            if (activate_y < y) {
+                dy = y - activate_y;
+                activate_y = y;
+            } else if (activate_y >= y + height) {
+                dy = activate_y - (y + height - 1);
+                activate_y = y + height - 1;
+            }
+            dist2 = dx * dx + dy * dy;
+            if (!best_found || dist2 < best_dist2) {
+                best_found = 1;
+                best_index = form_index;
+                best_kind = kind;
+                best_x = activate_x;
+                best_y = activate_y;
+                best_dist2 = dist2;
+            }
+        }
         form_index++;
+    }
+    if (best_found) {
+#ifdef _DEBUG
+        app_controls_debug_button("pointer-hit", best_index, best_kind,
+                best_x, best_y, 0, 1);
+#else
+        (void) best_kind;
+#endif
+        (void) app_controls_button_focus(context, best_index);
+        (void) app_controls_button_activate(context, best_index,
+                best_x, best_y);
+        return 1;
     }
 #ifdef _DEBUG
     app_controls_debug_pointer_scan(document_x, document_y, form_index, 0);
@@ -3075,11 +3212,29 @@ AppControlsContext *AppControls_Create(HWND parent, HINSTANCE instance,
     context->changed = changed;
     context->submit = submit;
     context->implicit_submit = implicit_submit;
+    context->sip_auto = 1;
     context->dpi = 96;
     app_controls_refresh_dpi(context);
     context->next = g_controls_contexts;
     g_controls_contexts = context;
     return context;
+}
+
+void AppControls_SetSipAuto(AppControlsContext *context, int enabled)
+{
+    if (context != NULL) {
+        context->sip_auto = enabled ? 1 : 0;
+    }
+}
+
+void AppControls_SetFocusCallbacks(AppControlsContext *context,
+        AppControlsFocusMoveFn focus_move,
+        AppControlsFocusedPointFn focused_point)
+{
+    if (context != NULL) {
+        context->focus_move = focus_move;
+        context->focused_point = focused_point;
+    }
 }
 
 void AppControls_ClearPage(AppControlsContext *context)
@@ -3235,8 +3390,10 @@ int AppControls_Rebuild(AppControlsContext *context, HANDLE document,
         if (form_kind == PBROWSER_SCRIPT_NATIVE_TOGGLE_CHECKBOX ||
                 form_kind == PBROWSER_SCRIPT_NATIVE_TOGGLE_RADIO) {
             if (toggle_index >= PBROWSER_SCRIPT_NATIVE_TOGGLE_MAX_TARGETS ||
-                    context->count >= APP_CONTROLS_MAX ||
-                    app_controls_rebuild_toggle_item(context,
+                    context->count >= APP_CONTROLS_MAX) {
+                break;
+            }
+            if (app_controls_rebuild_toggle_item(context,
                     &context->items[context->count], toggle_index,
                     form_index, (int) context->count, scroll_x,
                     scroll_y) != 0) {
@@ -3521,29 +3678,19 @@ int AppControls_Reconcile(AppControlsContext *context, HANDLE document,
             PCore_TextInputInfo(document, text_count, NULL, NULL, 0) == 0) {
         text_count++;
     }
-    if (text_count == APP_CONTROLS_MAX &&
-            PCore_TextInputInfo(document, text_count, NULL, NULL, 0) == 0) {
-        return 1;
-    }
     select_count = 0;
-    while (select_count < APP_CONTROLS_MAX &&
+    while (text_count + select_count < APP_CONTROLS_MAX &&
             PCore_SelectInfo(document, select_count, NULL) == 0) {
         select_count++;
-    }
-    if (select_count == APP_CONTROLS_MAX &&
-            PCore_SelectInfo(document, select_count, NULL) == 0) {
-        return 1;
     }
     if (app_controls_toggle_count(document, &toggle_count) != 0) {
         return 1;
     }
     if (toggle_count > PBROWSER_SCRIPT_NATIVE_TOGGLE_MAX_TARGETS) {
-        return AppControls_Rebuild(context, document, script, scroll_x,
-                scroll_y);
+        toggle_count = PBROWSER_SCRIPT_NATIVE_TOGGLE_MAX_TARGETS;
     }
     if (text_count + select_count + toggle_count > APP_CONTROLS_MAX) {
-        return AppControls_Rebuild(context, document, script, scroll_x,
-                scroll_y);
+        toggle_count = APP_CONTROLS_MAX - text_count - select_count;
     }
     contenteditable_capacity = APP_CONTROLS_MAX - text_count -
             select_count - toggle_count;

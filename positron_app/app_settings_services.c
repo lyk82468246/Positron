@@ -25,7 +25,7 @@ static int app_settings_services_json(const AppSettingsValues *values,
     unsigned int byte;
     unsigned long length;
 
-    if (capacity < 128 || AppSettingsValues_Normalize(values, &normalized) !=
+    if (capacity < 192 || AppSettingsValues_Normalize(values, &normalized) !=
             APP_SETTINGS_OK) return 0;
     language = normalized.language == APP_SETTINGS_LANGUAGE_CHINESE ? "zh-CN" :
             (normalized.language == APP_SETTINGS_LANGUAGE_ENGLISH ? "en-US" : "system");
@@ -36,15 +36,18 @@ static int app_settings_services_json(const AppSettingsValues *values,
         byte = *cursor++;
         /* Reserve the entire fixed suffix before admitting any byte. A
          * write that cannot return its snapshot must fail BEFORE enqueue. */
-        if (length + 6 + 128 >= capacity) return 0;
+        if (length + 6 + 192 >= capacity) return 0;
         if (byte < 0x20 || byte == '\\' || byte == '"') {
             _snprintf(output + length, capacity - length, "\\u%04x", byte);
             length += 6;
         } else output[length++] = (char) byte;
     }
     _snprintf(output + length, capacity - length,
-            "\",\"language\":\"%s\",\"javascriptEnabled\":%s}", language,
-            normalized.javascript_enabled ? "true" : "false");
+            "\",\"language\":\"%s\",\"javascriptEnabled\":%s,"
+            "\"sipAutoEnabled\":%s,\"sipAvoidEnabled\":%s}", language,
+            normalized.javascript_enabled ? "true" : "false",
+            normalized.sip_auto_enabled ? "true" : "false",
+            normalized.sip_avoid_enabled ? "true" : "false");
     output[capacity - 1] = '\0';
     return 1;
 }
@@ -99,14 +102,23 @@ static int app_settings_services_params(const PBrowserServiceRequest *request,
                 }
             }
         } else if (strcmp(request->method, "settings.write") == 0 &&
-                PJson_GetObjectSize(root) == 3) {
+                (PJson_GetObjectSize(root) == 3 || PJson_GetObjectSize(root) == 5)) {
+            int sip_auto;
+            int sip_avoid;
+            int has_sip;
+
             value = PJson_GetString(root, "startupPage");
             url = PJson_GetString(root, "language");
             index = PJson_GetBool(root, "javascriptEnabled");
+            has_sip = PJson_GetObjectSize(root) == 5;
+            sip_auto = has_sip ? PJson_GetBool(root, "sipAutoEnabled") : 1;
+            sip_avoid = has_sip ? PJson_GetBool(root, "sipAvoidEnabled") : 1;
             if (value != NULL && strlen(value) < APP_HOST_URL_MAX &&
-                    url != NULL && index >= 0) {
+                    url != NULL && index >= 0 && sip_auto >= 0 && sip_avoid >= 0) {
                 strcpy(values->startup_url, value);
                 values->javascript_enabled = index;
+                values->sip_auto_enabled = sip_auto;
+                values->sip_avoid_enabled = sip_avoid;
                 if (!strcmp(url, "system")) values->language = APP_SETTINGS_LANGUAGE_SYSTEM;
                 else if (!strcmp(url, "en-US")) values->language = APP_SETTINGS_LANGUAGE_ENGLISH;
                 else if (!strcmp(url, "zh-CN")) values->language = APP_SETTINGS_LANGUAGE_CHINESE;

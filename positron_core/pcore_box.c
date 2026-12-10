@@ -5657,8 +5657,8 @@ static int pcore_focus_generic_target(pcore_render *st, dom_node *node,
     return 1;
 }
 
-static int pcore_focus_target_for_element(pcore_render *st,
-        dom_node *node, PCoreFocusTargetInfo *out_info,
+static int pcore_focus_target_for_element_ex(pcore_render *st,
+        dom_node *node, unsigned int flags, PCoreFocusTargetInfo *out_info,
         int *out_tabindex)
 {
     struct box *box;
@@ -5673,6 +5673,7 @@ static int pcore_focus_target_for_element(pcore_render *st,
     int tabindex_present;
     int tabindex_valid;
     int contenteditable_mode;
+    int include_file;
 
     if (out_tabindex != NULL) {
         *out_tabindex = 0;
@@ -5682,6 +5683,7 @@ static int pcore_focus_target_for_element(pcore_render *st,
             &tabindex_valid)) {
         return 0;
     }
+    include_file = (flags & PCORE_FOCUS_FLAG_INCLUDE_FILE) != 0U;
     memset(out_info, 0, sizeof(*out_info));
     box = NULL;
     gadget = NULL;
@@ -5699,8 +5701,8 @@ static int pcore_focus_target_for_element(pcore_render *st,
                     tabindex_valid, tabindex, out_info, out_tabindex);
         }
         effective_disabled = (gadget != NULL) ? gadget->disabled : false;
-        if (kind == 0 || kind == 10 || box == NULL || box->width <= 0 ||
-                box->height <= 0 ||
+        if (kind == 0 || (kind == 10 && !include_file) || box == NULL ||
+                box->width <= 0 || box->height <= 0 ||
                 pcore_node_effectively_disabled(node, NULL,
                 &effective_disabled) != 0 || effective_disabled) {
             return 0;
@@ -5799,6 +5801,14 @@ static int pcore_focus_target_for_element(pcore_render *st,
     }
     return pcore_focus_generic_target(st, node, tabindex_present,
             tabindex_valid, tabindex, out_info, out_tabindex);
+}
+
+static int pcore_focus_target_for_element(pcore_render *st,
+        dom_node *node, PCoreFocusTargetInfo *out_info,
+        int *out_tabindex)
+{
+    return pcore_focus_target_for_element_ex(st, node, 0U, out_info,
+            out_tabindex);
 }
 
 /* Find the first eligible autofocus target in DOM order. The retained box
@@ -6049,10 +6059,29 @@ PCORE_API int PCore_InteractionFocusAutofocus(HANDLE hDoc)
 
 typedef struct pcore_focus_candidate {
     PCoreFocusTargetInfo info;
+    dom_node *node;
     int tabindex;
 } pcore_focus_candidate;
 
-static void pcore_focus_target_collect(pcore_render *st, dom_node *node,
+static void pcore_focus_candidates_release(pcore_focus_candidate *items,
+        unsigned int count)
+{
+    unsigned int i;
+
+    if (items == NULL) {
+        return;
+    }
+    for (i = 0; i < count; i++) {
+        if (items[i].node != NULL) {
+            dom_node_unref(items[i].node);
+            items[i].node = NULL;
+        }
+    }
+    free(items);
+}
+
+static void pcore_focus_target_collect_ex(pcore_render *st, dom_node *node,
+        unsigned int flags, int capture_nodes,
         pcore_focus_candidate *items, unsigned int *count, int *overflow,
         int *failed, unsigned int depth)
 {
@@ -6073,13 +6102,14 @@ static void pcore_focus_target_collect(pcore_render *st, dom_node *node,
         return;
     }
     if (node_type == DOM_ELEMENT_NODE &&
-            pcore_focus_target_for_element(st, node, &candidate,
+            pcore_focus_target_for_element_ex(st, node, flags, &candidate,
             &candidate_tabindex)) {
         if (*count >= PCORE_FOCUS_TARGET_MAX) {
             *overflow = 1;
             return;
         }
         items[*count].info = candidate;
+        items[*count].node = capture_nodes ? dom_node_ref(node) : NULL;
         items[*count].tabindex = candidate_tabindex;
         *count += 1;
     }
@@ -6089,8 +6119,8 @@ static void pcore_focus_target_collect(pcore_render *st, dom_node *node,
         return;
     }
     while (child != NULL) {
-        pcore_focus_target_collect(st, child, items, count, overflow,
-                failed, depth + 1U);
+        pcore_focus_target_collect_ex(st, child, flags, capture_nodes, items,
+                count, overflow, failed, depth + 1U);
         next = NULL;
         if (dom_node_get_next_sibling(child, &next) != DOM_NO_ERR) {
             dom_node_unref(child);
@@ -6139,40 +6169,70 @@ static void pcore_focus_target_sort(pcore_focus_candidate *items,
     }
 }
 
-static int pcore_focus_target_info_from_root(pcore_render *st,
-        dom_node *root, unsigned int index, PCoreFocusTargetInfo *out_info)
+static int pcore_focus_target_info_from_root_ex(pcore_render *st,
+        dom_node *root, unsigned int index, unsigned int flags,
+        int allow_prefix_on_overflow, PCoreFocusTargetInfo *out_info,
+        dom_node **out_node, unsigned int *out_count)
 {
     pcore_focus_candidate *candidates;
     unsigned int count;
     int overflow;
     int failed;
 
-    if (st == NULL || root == NULL || out_info == NULL) {
+    if (out_info != NULL) {
+        memset(out_info, 0, sizeof(*out_info));
+    }
+    if (out_node != NULL) {
+        *out_node = NULL;
+    }
+    if (out_count != NULL) {
+        *out_count = 0;
+    }
+    if (st == NULL || root == NULL) {
         return 1;
     }
-    memset(out_info, 0, sizeof(*out_info));
-    candidates = (pcore_focus_candidate *) malloc(
-            sizeof(*candidates) * PCORE_FOCUS_TARGET_MAX);
+    candidates = (pcore_focus_candidate *) calloc(PCORE_FOCUS_TARGET_MAX,
+            sizeof(*candidates));
     if (candidates == NULL) {
         return 1;
     }
     count = 0;
     overflow = 0;
     failed = 0;
-    pcore_focus_target_collect(st, root, candidates, &count, &overflow,
-            &failed, 0);
-    if (failed || overflow) {
-        free(candidates);
+    pcore_focus_target_collect_ex(st, root, flags, out_node != NULL,
+            candidates, &count, &overflow, &failed, 0);
+    if (failed || (overflow && !allow_prefix_on_overflow)) {
+        pcore_focus_candidates_release(candidates, count);
         return 1;
     }
     pcore_focus_target_sort(candidates, count);
+    if (out_count != NULL) {
+        *out_count = count;
+        pcore_focus_candidates_release(candidates, count);
+        return 0;
+    }
     if (index >= count) {
-        free(candidates);
+        pcore_focus_candidates_release(candidates, count);
         return 1;
     }
-    *out_info = candidates[index].info;
-    free(candidates);
+    if (out_info != NULL) {
+        *out_info = candidates[index].info;
+    }
+    if (out_node != NULL && candidates[index].node != NULL) {
+        *out_node = dom_node_ref(candidates[index].node);
+    }
+    pcore_focus_candidates_release(candidates, count);
     return 0;
+}
+
+static int pcore_focus_target_info_from_root(pcore_render *st,
+        dom_node *root, unsigned int index, PCoreFocusTargetInfo *out_info)
+{
+    if (out_info == NULL) {
+        return 1;
+    }
+    return pcore_focus_target_info_from_root_ex(st, root, index, 0U, 0,
+            out_info, NULL, NULL);
 }
 
 PCORE_API int PCore_FocusTargetInfo(HANDLE hDoc, unsigned int index,
@@ -6204,6 +6264,120 @@ PCORE_API int PCore_FocusTargetInfo(HANDLE hDoc, unsigned int index,
             index, out_info);
     dom_node_unref((dom_node *) root);
     return result;
+}
+
+PCORE_API int PCore_FocusTargetCountEx(HANDLE hDoc, unsigned int flags,
+        unsigned int *out_count)
+{
+    dom_document *doc;
+    dom_element *root;
+    pcore_render *st;
+    int allow_prefix;
+    int result;
+
+    if (out_count == NULL) {
+        return 1;
+    }
+    *out_count = 0;
+    if ((flags & ~PCORE_FOCUS_FLAG_INCLUDE_FILE) != 0U) {
+        return 1;
+    }
+    doc = (dom_document *) hDoc;
+    st = pcore_get_render(doc);
+    if (st == NULL || doc == NULL) {
+        return 1;
+    }
+    root = NULL;
+    if (dom_document_get_document_element(doc, &root) != DOM_NO_ERR ||
+            root == NULL) {
+        if (root != NULL) {
+            dom_node_unref((dom_node *) root);
+        }
+        return 1;
+    }
+    allow_prefix = (flags & PCORE_FOCUS_FLAG_INCLUDE_FILE) != 0U;
+    result = pcore_focus_target_info_from_root_ex(st, (dom_node *) root, 0U,
+            flags, allow_prefix, NULL, NULL, out_count);
+    dom_node_unref((dom_node *) root);
+    return result;
+}
+
+PCORE_API int PCore_FocusTargetInfoEx(HANDLE hDoc, unsigned int index,
+        unsigned int flags, PCoreFocusTargetInfo *out_info)
+{
+    dom_document *doc;
+    dom_element *root;
+    pcore_render *st;
+    int allow_prefix;
+    int result;
+
+    if (out_info == NULL) {
+        return 1;
+    }
+    memset(out_info, 0, sizeof(*out_info));
+    if ((flags & ~PCORE_FOCUS_FLAG_INCLUDE_FILE) != 0U) {
+        return 1;
+    }
+    doc = (dom_document *) hDoc;
+    st = pcore_get_render(doc);
+    if (st == NULL || doc == NULL) {
+        return 1;
+    }
+    root = NULL;
+    if (dom_document_get_document_element(doc, &root) != DOM_NO_ERR ||
+            root == NULL) {
+        if (root != NULL) {
+            dom_node_unref((dom_node *) root);
+        }
+        return 1;
+    }
+    allow_prefix = (flags & PCORE_FOCUS_FLAG_INCLUDE_FILE) != 0U;
+    result = pcore_focus_target_info_from_root_ex(st, (dom_node *) root,
+            index, flags, allow_prefix, out_info, NULL, NULL);
+    dom_node_unref((dom_node *) root);
+    return result;
+}
+
+PCORE_API int PCore_InteractionFocusTargetEx(HANDLE hDoc, unsigned int index,
+        unsigned int flags)
+{
+    dom_document *doc;
+    dom_element *root;
+    dom_node *target;
+    pcore_render *st;
+    int allow_prefix;
+    int result;
+
+    doc = (dom_document *) hDoc;
+    if (doc == NULL || (flags & ~PCORE_FOCUS_FLAG_INCLUDE_FILE) != 0U) {
+        return -1;
+    }
+    st = pcore_get_render(doc);
+    if (st == NULL) {
+        return 0;
+    }
+    root = NULL;
+    if (dom_document_get_document_element(doc, &root) != DOM_NO_ERR ||
+            root == NULL) {
+        if (root != NULL) {
+            dom_node_unref((dom_node *) root);
+        }
+        return -1;
+    }
+    target = NULL;
+    allow_prefix = (flags & PCORE_FOCUS_FLAG_INCLUDE_FILE) != 0U;
+    result = pcore_focus_target_info_from_root_ex(st, (dom_node *) root,
+            index, flags, allow_prefix, NULL, &target, NULL);
+    dom_node_unref((dom_node *) root);
+    if (result != 0 || target == NULL) {
+        if (target != NULL) {
+            dom_node_unref(target);
+        }
+        return 0;
+    }
+    result = pcore_interaction_set_node(doc, PCORE_INTERACTION_FOCUS, target);
+    dom_node_unref(target);
+    return result < 0 ? -1 : result;
 }
 
 PCORE_API int PCore_FocusTargetInfoWithin(HANDLE hDoc,

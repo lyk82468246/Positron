@@ -2,11 +2,13 @@
 <body class="internal">
 <h1>Settings</h1><p>Preferences are saved in positron.db beside this application. Language changes take effect after restart. JavaScript changes affect later web navigations.</p><!--APP_CONTENT-->
 <p><label for="settings-startup">Startup page / Home</label></p>
-<p><input id="settings-startup" type="text" size="18" maxlength="1023" style="font-size:inherit; line-height:1; padding:2px 0.3em" disabled></p>
+<p><input id="settings-startup" type="text" size="18" maxlength="1023" style="font-size:inherit; line-height:normal; padding:2px 0.3em" disabled></p>
 <p>Enter an HTTP(S) URL or positron://newtab, positron://welcome, positron://controls.</p>
 <p><label for="settings-language">UI language</label></p>
 <p><select id="settings-language" disabled><option id="settings-language-system" value="system">Follow system</option><option id="settings-language-en" value="en-US">English</option><option id="settings-language-zh" value="zh-CN">Simplified Chinese</option></select></p>
 <p><input id="settings-javascript" type="checkbox" disabled><label for="settings-javascript">Enable JavaScript on web pages</label></p>
+<p><input id="settings-sip-auto" type="checkbox" disabled><label for="settings-sip-auto">Auto-show/hide on-screen keyboard (SIP)</label></p>
+<p><input id="settings-sip-avoid" type="checkbox" disabled><label for="settings-sip-avoid">Scroll focused input above keyboard</label></p>
 <p><button id="settings-save" type="button" disabled>Save</button></p>
 <p id="settings-status">Storage unavailable. No preferences will be saved.</p>
 <h2>Internal pages</h2>
@@ -23,6 +25,8 @@
     var button = document.getElementById('settings-save');
     var language = document.getElementById('settings-language');
     var javascript = document.getElementById('settings-javascript');
+    var sipAuto = document.getElementById('settings-sip-auto');
+    var sipAvoid = document.getElementById('settings-sip-avoid');
     var status = document.getElementById('settings-status');
     var busy = true;
     function enable() {
@@ -30,6 +34,8 @@
         choice.removeAttribute('disabled');
         language.removeAttribute('disabled');
         javascript.removeAttribute('disabled');
+        sipAuto.removeAttribute('disabled');
+        sipAvoid.removeAttribute('disabled');
         button.removeAttribute('disabled');
     }
     button.addEventListener('click', function () {
@@ -38,12 +44,18 @@
         choice.setAttribute('disabled', '');
         language.setAttribute('disabled', '');
         javascript.setAttribute('disabled', '');
+        sipAuto.setAttribute('disabled', '');
+        sipAvoid.setAttribute('disabled', '');
         button.setAttribute('disabled', '');
         status.textContent = 'Saving...';
         try {
-            PositronServices.request('settings.write', {startupPage: choice.value, language: language.value, javascriptEnabled: javascript.checked}, function (ok, value) {
-                if (ok) choice.value = value.startupPage;
-                status.textContent = ok ? 'Saved. Home applies now; language after restart; JavaScript on later web navigations.' : 'Save failed. Previous preferences retained.';
+            PositronServices.request('settings.write', {startupPage: choice.value, language: language.value, javascriptEnabled: javascript.checked, sipAutoEnabled: sipAuto.checked, sipAvoidEnabled: sipAvoid.checked}, function (ok, value) {
+                if (ok) {
+                    choice.value = value.startupPage;
+                    sipAuto.checked = value.sipAutoEnabled;
+                    sipAvoid.checked = value.sipAvoidEnabled;
+                }
+                status.textContent = ok ? 'Saved. Home and keyboard options apply now; language after restart; JavaScript on later web navigations.' : 'Save failed. Previous preferences retained.';
                 enable();
             });
         } catch (error) { status.textContent = 'Invalid settings or storage unavailable. Previous preferences retained.'; enable(); }
@@ -54,6 +66,8 @@
             choice.value = value.startupPage;
             language.selectedIndex = value.language === 'zh-CN' ? 2 : (value.language === 'en-US' ? 1 : 0);
             javascript.checked = value.javascriptEnabled;
+            sipAuto.checked = value.sipAutoEnabled;
+            sipAvoid.checked = value.sipAvoidEnabled;
             status.textContent = 'Edit preferences, then Save.';
             enable();
         });

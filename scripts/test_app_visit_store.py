@@ -292,8 +292,8 @@ class SourceContractTests(unittest.TestCase):
     def test_single_public_migration_target_no_private_metadata(self):
         self.assertEqual(SOURCE.count("api->migration(db,"), 1)
         # The SQL model above isolates the original v2 visit schema; the
-        # production worker now includes the v5 installed-app registry.
-        self.assertIn("api->migration(db, 6, script)", SOURCE)
+        # production worker now includes the v7 UI SIP preference table.
+        self.assertIn("api->migration(db, 7, script)", SOURCE)
         self.assertNotRegex(SOURCE, r'"[^"\n]*__(?:pdb|sqlite)')
         self.assertNotIn("sqlite3_", SOURCE)
         self.assertIn('TEXT("PDb_BindInt64")', SOURCE)

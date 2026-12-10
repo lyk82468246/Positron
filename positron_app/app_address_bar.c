@@ -1,4 +1,5 @@
 #include <windows.h>
+#include <aygshell.h>
 #include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
@@ -19,6 +20,7 @@ struct AppAddressBar {
     WCHAR title[APP_ADDRESS_TEXT_MAX];
     int loading;
     int editing;
+    int sip_auto;
     int dpi;
     int text_width;
     int text_height;
@@ -305,6 +307,7 @@ AppAddressBar *AppAddressBar_Create(HINSTANCE instance, HWND parent, int id)
     bar = (AppAddressBar *) calloc(1, sizeof(*bar));
     if (bar == NULL) return NULL;
     bar->dpi = 96;
+    bar->sip_auto = 1;
     bar->font = (HFONT) GetStockObject(SYSTEM_FONT);
     bar->edit = CreateWindowW(L"EDIT", L"", WS_CHILD | WS_BORDER |
             WS_TABSTOP | ES_LEFT | ES_AUTOHSCROLL, 0, 0, 1, 1,
@@ -395,6 +398,16 @@ void AppAddressBar_BeginEdit(AppAddressBar *bar)
     }
     SetFocus(bar->edit);
     SendMessage(bar->edit, EM_SETSEL, 0, -1);
+    if (bar->sip_auto && IsWindowVisible(GetParent(bar->edit))) {
+        SHSipPreference(bar->edit, SIP_UP);
+    }
+}
+
+void AppAddressBar_SetSipAuto(AppAddressBar *bar, int enabled)
+{
+    if (bar != NULL) {
+        bar->sip_auto = enabled ? 1 : 0;
+    }
 }
 
 int AppAddressBar_IsEditing(AppAddressBar *bar)
@@ -404,11 +417,17 @@ int AppAddressBar_IsEditing(AppAddressBar *bar)
 
 void AppAddressBar_EndEdit(AppAddressBar *bar)
 {
+    HWND parent;
+
     if (bar == NULL || !bar->editing) return;
     bar->editing = 0;
     SetWindowTextW(bar->edit, bar->url);
     ShowWindow(bar->view, SW_SHOW);
     ShowWindow(bar->edit, SW_HIDE);
+    parent = GetParent(bar->edit);
+    if (bar->sip_auto && parent != NULL && IsWindowVisible(parent)) {
+        SHSipPreference(parent, SIP_DOWN);
+    }
     app_address_changed(bar);
 }
 

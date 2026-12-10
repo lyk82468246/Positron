@@ -1205,14 +1205,20 @@ int AppInternalPages_Build(int page_kind, const AppInternalPageData *data,
 int AppInternalPages_FocusIds(HANDLE document,
         char ids[APP_INTERNAL_FOCUS_MAX][128])
 {
-    static const char *navigation_ids[] = {
-        "nav-version", "nav-system", "nav-newtab", "nav-about", "nav-history",
-        "nav-downloads", "nav-settings", "nav-welcome", "nav-controls", "nav-apps",
-        "apps-reclaim",
-        "visits-latest", "visits-older", "visits-clear", "visits-search", "visits-reset",
+    /* Match top-to-bottom visual order: page action bar first, dynamic list
+     * items in the middle, and bottom action/internal-page directory last. */
+    static const char *top_action_ids[] = {
+        "nav-version", "nav-system",
+        "visits-search", "visits-reset", "visits-latest", "visits-clear",
+        "visits-older",
         "download-start", "download-probe-cancel",
         "download-cancel-0", "download-cancel-1",
-        "downloads-latest", "downloads-older", "downloads-clear"
+        "downloads-latest", "downloads-clear", "downloads-older"
+    };
+    static const char *bottom_navigation_ids[] = {
+        "apps-reclaim",
+        "nav-newtab", "nav-about", "nav-history", "nav-downloads",
+        "nav-settings", "nav-welcome", "nav-controls", "nav-apps"
     };
     PCoreFocusTargetInfo info;
     char candidate[32];
@@ -1221,12 +1227,21 @@ int AppInternalPages_FocusIds(HANDLE document,
     int count;
 
     count = 0;
-    for (history_index=0;history_index<APP_INSTALLED_LIST_MAX;++history_index) {
+    for (i = 0; i < sizeof(top_action_ids) / sizeof(top_action_ids[0]) &&
+            count < APP_INTERNAL_FOCUS_MAX; i++) {
+        if (PCore_FocusTargetInfoById(document, top_action_ids[i],
+                &info) == 0 && info.kind == PCORE_FOCUS_TARGET_LINK) {
+            strcpy(ids[count++], top_action_ids[i]);
+        }
+    }
+    for (history_index=0;history_index<APP_INSTALLED_LIST_MAX &&
+            count < APP_INTERNAL_FOCUS_MAX;++history_index) {
         sprintf(candidate,"installed-%d",history_index);
         if (PCore_FocusTargetInfoById(document,candidate,&info)==0 &&
                 info.kind==PCORE_FOCUS_TARGET_LINK) strcpy(ids[count++],candidate);
         sprintf(candidate,"uninstall-%d",history_index);
-        if (PCore_FocusTargetInfoById(document,candidate,&info)==0 &&
+        if (count < APP_INTERNAL_FOCUS_MAX &&
+                PCore_FocusTargetInfoById(document,candidate,&info)==0 &&
                 info.kind==PCORE_FOCUS_TARGET_LINK) strcpy(ids[count++],candidate);
     }
     /* Sixteen rows have two actions plus seven commands and seven directory links (46).
@@ -1262,11 +1277,12 @@ int AppInternalPages_FocusIds(HANDLE document,
                 info.kind == PCORE_FOCUS_TARGET_LINK) strcpy(ids[count++],
                 candidate);
     }
-    for (i = 0; i < sizeof(navigation_ids) / sizeof(navigation_ids[0]) &&
+    for (i = 0; i < sizeof(bottom_navigation_ids) /
+            sizeof(bottom_navigation_ids[0]) &&
             count < APP_INTERNAL_FOCUS_MAX; i++) {
-        if (PCore_FocusTargetInfoById(document, navigation_ids[i],
+        if (PCore_FocusTargetInfoById(document, bottom_navigation_ids[i],
                 &info) == 0 && info.kind == PCORE_FOCUS_TARGET_LINK) {
-            strcpy(ids[count++], navigation_ids[i]);
+            strcpy(ids[count++], bottom_navigation_ids[i]);
         }
     }
     return count;
@@ -1572,7 +1588,9 @@ static int app_internal_records_debug_check(HANDLE stylesheet)
     if (document == NULL || PCore_StyleDocument(document, stylesheet) != 0 ||
             PCore_LayoutDocument(document, 240, 268) != 0 ||
             AppInternalPages_FocusIds(document, focus_ids) != 46 ||
-            strcmp(focus_ids[31], "download-delete-15")) goto done;
+            strcmp(focus_ids[0], "download-start") ||
+            strcmp(focus_ids[7], "download-retry-0") ||
+            strcmp(focus_ids[38], "download-delete-15")) goto done;
     AppDebug_Log("download-record-focus selftest OK terminal_rows=16 actions=32 total=46\r\n");
     result = 0;
 done:
@@ -1774,7 +1792,8 @@ int AppInternalPages_DebugCheck(const char *css)
     if (document == NULL || PCore_StyleDocument(document, stylesheet) != 0 ||
             PCore_LayoutDocument(document, 240, 268) != 0 ||
             AppInternalPages_FocusIds(document, focus_ids) != 44 ||
-            strcmp(focus_ids[0], "visit-0") != 0) goto done;
+            strcmp(focus_ids[0], "visits-search") != 0 ||
+            strcmp(focus_ids[5], "visit-0") != 0) goto done;
     if (app_internal_wrap_debug_check(document, stylesheet, "visit-0",
             visits->entries[0].url, visits->entries[0].title) != 0) goto done;
     AppDebug_Log("positron history-wrap selftest OK dpi=96,128,192 widths=240,480,240 text=exact href=exact\r\n");

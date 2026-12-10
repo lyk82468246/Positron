@@ -24,6 +24,9 @@ typedef void (*AppControlsSubmitFn)(void *pw, int document_x,
         int document_y, int validation_valid);
 typedef void (*AppControlsImplicitSubmitFn)(void *pw,
         unsigned int text_index);
+typedef int (*AppControlsFocusMoveFn)(void *pw, int direction);
+typedef void (*AppControlsFocusedPointFn)(void *pw, int document_x,
+        int document_y);
 
 AppControlsContext *AppControls_Create(HWND parent, HINSTANCE instance,
         void *pw, AppControlsChangedFn changed,
@@ -60,6 +63,10 @@ int AppControls_HandleTogglePointer(AppControlsContext *context,
 int AppControls_HandleButtonKey(AppControlsContext *context, UINT message,
         WPARAM key, LPARAM flags);
 void AppControls_ClearButtonFocus(AppControlsContext *context);
+void AppControls_SetSipAuto(AppControlsContext *context, int enabled);
+void AppControls_SetFocusCallbacks(AppControlsContext *context,
+        AppControlsFocusMoveFn focus_move,
+        AppControlsFocusedPointFn focused_point);
 /* Focus the native EDIT/SELECT/toggle that owns the Core validation point. */
 int AppControls_FocusFormControlAt(AppControlsContext *context,
         int control_kind, int document_x, int document_y);

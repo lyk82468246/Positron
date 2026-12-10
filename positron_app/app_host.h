@@ -109,6 +109,7 @@ typedef struct AppHostContext {
     int scroll_x;
     int scroll_y;
     int dpi;
+    int nav_focus_index;
     int focus_index;
     int focus_count;
     const char *focus_ids[APP_HOST_FOCUS_MAX];

@@ -4,7 +4,7 @@
 
 ## 使命与当前目标
 
-Positron 为 WM6 / CE 5.2 ARMV4I 提供十一个资源有界、稳定 C ABI 的公共 DLL 及独立消费者 positron.exe。Runtime 已具备元数据/app 引用、开发目录/只读资源及受限开发存储，JSON 提供严格解析/有界标量编码；产品语义属于 DLL，test_host 只拥有 fixture/接线/断言。旧ABI/消费者及应用v1–v4表保留，EXE 主库 v5 引入安装表，v6 引入更新登记；EXE 目录空资源、SQL 页面队列与 SDK 已通过自动门，Notes Debug 交互人工基本通过。
+Positron 为 WM6 / CE 5.2 ARMV4I 提供十一个资源有界、稳定 C ABI 的公共 DLL 及独立消费者 positron.exe。Runtime 已具备元数据/app 引用、开发目录/只读资源及受限开发存储，JSON 提供严格解析/有界标量编码；产品语义属于 DLL，test_host 只拥有 fixture/接线/断言。旧ABI/消费者及应用v1–v4表保留，EXE 主库 v5 引入安装表，v6 引入更新登记，v7 引入 `app_preferences_ui`（SIP 自动升降与键盘避让独立开关）；EXE 目录空资源、SQL 页面队列与 SDK 已通过自动门，Notes Debug 交互人工基本通过。
 
 Media 的 WAV PCM8/16 与 IMA、短小 H.264/AAC/MJPEG/MP3、TS/PS MPEG/MP2 与 AMR-NB/WB、MPEG-4 Part 2、AVI H.263、FLV H.264/AAC 和 H.264 Annex-B 解码/守卫合同已有双配置设备证据；单流时钟、固定 ADTS 变化拒绝与有界 MP4 混合源时钟保持，实际设备音频时钟同步仍未实现。Fragment CSS 坐标和 DB 契约验收继续有效。既有 EXE 人工门仍为 About 章节位置、Debug 构建时间和 Release CAB 安装版本，分别验收，不改变打包版本规则。
 
@@ -115,13 +115,10 @@ URL/语言/脚本策略、worker 与失败保留合同见应用数据设计及�
 
 升级/恢复、URL 预算和 JS 策略已有独立门；语言用 selectedIndex 初始化，不改 DLL setter。
 Core [输入框请求](../positron_app/CORE_TEXT_INPUT_HEIGHT_REQUEST.md) 已落实，EXE 继承字号、
-line-height:1/上下 2 CSS px 内边距，不设固定高度或偏移。旧客户区度量不能证明格式区完整。
-`tmp/device-runs/20261007-224358-app-settings-live-font-padding/` 四进程 PASS：保存/空值/填值
-均为客户区 197×23、EM_GETRECT (2,2)-(195,21)、字体 19（ascent16/descent3），双语重启、
-JS 关闭保存、单 history、退出/零引用、哈希/crash 通过。用户确认字符基本正常；SIP/保存/
-旋转矩阵仍待门。旧人工 PID1594425138 按用户授权由 Media 清理器终止，不再作为入口。
-padding 高 30、linebox 格式区 17 的失败保留并撤回，不删断言；增量资源/pre-build 失败与
-CabWiz 正式重试边界见 Git/本地日志。两配置/C89/审计/诊断排除通过，Unicode 取证保持。
+`line-height:normal`/上下 2 CSS px 内边距（兼容 96 DPI 下 `EM_GETRECT` 完整容纳字体高度），不设固定高度或偏移。
+v7 `app_preferences_ui` 为 `positron://settings` 增加“自动弹出/收起屏幕键盘 (SIP)”与“输入时自动滚动避让键盘”两个默认开启、可独立关闭且即时生效的设置项；
+同批补齐 P0 UI/UX 改进（启动菜单与语言对齐、移除自定义顶部提示条改为原生 `MessageBoxW` 含网络失败重试、停止加载 `APP_CMD_STOP`/`VK_ESCAPE`、裸域名 `https://` 补全、DPI 滚动条步进与 `SIF_TRACKPOS`、按钮精确命中优先与 16 控件截断保护），并在 `positron_core.dll` 新增 `PCore_FocusTargetCountEx`/`InfoEx`/`InteractionFocusTargetEx`（含 `PCORE_FOCUS_FLAG_INCLUDE_FILE`）统一所有页面及原生控件的方向键/Tab 聚焦顺序。
+自动门全通过：`core-focus-p0`（6/6 PASS）、`app-settings-live-sip5`（4 进程 PASS，v7 迁移 + 3 复选框 + 96 DPI 几何 `146x20`/`format=14px`）、`app-downloads-p0-ok`（`app_downloads_gate` 5 进程 PASS + `app_history_gate` 12 套件 PASS，`binary_roundtrip=11/11`、`crash_check=PASS`）；正式 Debug/Release 与 CAB 均 0 错误、0 警告。真实 SIP/IME/旋转/弱网体验保留人工复核。
 
 ### EXE 下载预检与共享记录通过自动门
 
@@ -430,6 +427,6 @@ WMDC 连接由用户手动完成，只使用当前唯一目标；新部署不覆
 
 ## 路线图复核与唯一下一步
 
-路线图已复核。HTTP Cookie jar、逐跳会话请求及 Browser Cookie adapter 通过双配置定向门，证据见 [Cookie 验收](../docs/history/HTTP_COOKIE_ACCEPTANCE.md)。下一步由 EXE 共享同一 jar，接入导航、子资源和 document.cookie；PSL 数据与持久化仍未完成。
+路线图已复核（含本轮 P0 UI/UX、v7 SIP 独立设置与 Core 统一方向键聚焦验收）。HTTP Cookie jar、逐跳会话请求及 Browser Cookie adapter 通过双配置定向门，证据见 [Cookie 验收](../docs/history/HTTP_COOKIE_ACCEPTANCE.md)。下一步由 EXE 共享同一 jar，接入导航、子资源和 document.cookie；PSL 数据与持久化仍未完成。
 
 全栈性能（Waves 1–3、P4–6 与方案 A：HTTP gzip/Keep-Alive + App 3并发抓取，已修 CE 栈帧/TLS并发锁/WaitForSingleObject）过双配置真机门与实机浏览：Rel 21/21+10/10、Dbg 10/10、用户实测无FC且提速，0 dump。

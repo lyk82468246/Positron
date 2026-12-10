@@ -56,6 +56,7 @@
 #define APP_FOCUS_ID_MAX        APP_HOST_FOCUS_ID_MAX
 #define APP_FOCUS_MAX           APP_HOST_FOCUS_MAX
 #define APP_PAGE_CLASS_NAME     L"PositronBrowserPage"
+#define APP_CORE_FOCUS_FLAGS    PCORE_FOCUS_FLAG_INCLUDE_FILE
 
 #define APP_ADDRESS_PADDING      2
 #define APP_COMMAND_FALLBACK_HEIGHT 26
@@ -177,6 +178,7 @@ static AppAddressBar *g_address_bar;
 #define g_focus_count            (g_app.focus_count)
 #define g_focus_ids              (g_app.focus_ids)
 #define g_focus_id               (g_app.focus_id)
+#define g_nav_focus_index        (g_app.nav_focus_index)
 #define g_current_url            (g_app.current_url)
 
 static int g_file_picker_pending;
@@ -237,6 +239,7 @@ static int g_visits_enabled;
 static int g_visits_redrawing;
 static int g_visits_confirm_open;
 #ifdef _DEBUG
+static int g_ui_selftest_active;
 static int g_settings_live_mode;
 static int g_settings_live_phase;
 static int g_settings_live_write_ok;
@@ -319,6 +322,20 @@ static void app_tabs_handle_done(HWND hwnd, AppNavigationRequest *request,
 static void app_tabs_close_all(HWND hwnd);
 static void app_tabs_shutdown(void);
 static void app_tabs_finish_close(void);
+static int app_can_show_modal(void);
+static int app_show_dialog_wide(HWND owner, const WCHAR *text, UINT flags);
+static int app_show_dialog_text(HWND owner, AppTextId text_id, UINT flags);
+static void app_apply_sip_preferences(void);
+static void app_bind_controls(AppControlsContext *controls);
+static void app_page_click(HWND hwnd, int x, int y);
+static int app_nav_focus_is_native(int kind);
+static int app_nav_focus_set(HWND hwnd, int index);
+static int app_nav_focus_move(HWND hwnd, int direction, int wrap);
+static int app_nav_focus_find_at(int doc_x, int doc_y);
+static int app_nav_focus_activate(HWND hwnd, WPARAM key);
+static int app_nav_focus_move_cb(void *pw, int direction);
+static void app_nav_focus_sync_point(void *pw, int doc_x, int doc_y);
+static void app_stop_navigation(void);
 static void app_controls_changed(void *pw);
 static int app_startup_click_form_selector(const char *selector);
 static void app_handle_form_submit(void *pw, int document_x,
@@ -2383,6 +2400,8 @@ static int app_file_picker_system(HWND owner, WCHAR *file_path,
 {
     OPENFILENAMEEX picker;
     WCHAR title[APP_WIDE_TEXT_MAX];
+    WCHAR filter[128];
+    int filter_length;
 
     if (file_path == NULL || file_path_capacity <= 0 ||
             file_title == NULL || file_title_capacity <= 0) {
@@ -2390,14 +2409,24 @@ static int app_file_picker_system(HWND owner, WCHAR *file_path,
     }
     memset(&picker, 0, sizeof(picker));
     memset(title, 0, sizeof(title));
+    memset(filter, 0, sizeof(filter));
     if (AppI18n_LoadString(APP_TEXT_FILE_PICKER_TITLE, title,
             sizeof(title) / sizeof(title[0])) <= 0) {
         app_utf8_to_wide("Choose a file", title,
                 sizeof(title) / sizeof(title[0]));
     }
+    filter_length = AppI18n_LoadString(APP_TEXT_FILE_FILTER_ALL, filter, 112);
+    if (filter_length > 0 && filter_length + 6 < (int) (sizeof(filter) /
+            sizeof(filter[0]))) {
+        filter[filter_length] = L'\0';
+        wcscpy(filter + filter_length + 1, L"*.*");
+        filter[filter_length + 5] = L'\0';
+        picker.lpstrFilter = filter;
+    } else {
+        picker.lpstrFilter = L"All files (*.*)\0*.*\0\0";
+    }
     picker.lStructSize = sizeof(picker);
     picker.hwndOwner = owner;
-    picker.lpstrFilter = L"All files (*.*)\0*.*\0\0";
     picker.lpstrFile = file_path;
     picker.nMaxFile = (DWORD) file_path_capacity;
     picker.lpstrFileTitle = file_title;
@@ -2552,8 +2581,15 @@ static int app_file_input_open(HWND hwnd, HANDLE document,
                 (unsigned long) file_index + 1UL, x, y,
                 PBROWSER_SCRIPT_NATIVE_FILE_PICKER_CLOSE, &accepted);
     }
-    if (result == 0 && g_script != NULL && g_document == document) {
-        app_script_schedule_refresh(&g_app, g_script, 0);
+    if (result == 0 && g_document == document) {
+        if (g_script != NULL) {
+            app_script_schedule_refresh(&g_app, g_script, 0);
+        } else {
+            (void) app_relayout();
+            if (g_page_window != NULL) {
+                InvalidateRect(g_page_window, NULL, TRUE);
+            }
+        }
     }
     return 1;
 }
@@ -2853,14 +2889,12 @@ static int app_focus_set(HWND hwnd, int index)
     }
     g_focus_index = index;
     app_copy_text(g_focus_id, sizeof(g_focus_id), g_focus_ids[index]);
-    if (g_page_kind > APP_PAGE_CONTROLS) {
+    if (info.width > 0 && info.height > 0) {
         int x;
         int y;
 
-        info.x = app_scale_dpi(info.x);
-        info.y = app_scale_dpi(info.y);
-        info.width = app_scale_dpi(info.width);
-        info.height = app_scale_dpi(info.height);
+        /* PCore_FocusTargetInfoById returns layout device pixels; do not
+         * apply DPI scaling a second time. */
         x = g_scroll_x;
         y = g_scroll_y;
         if (info.y < y) y = info.y;
@@ -2876,32 +2910,193 @@ static int app_focus_set(HWND hwnd, int index)
     return 1;
 }
 
-static void app_focus_move(HWND hwnd, int direction)
+static int app_nav_focus_is_native(int kind)
 {
+    /* PCore_FormControlInfo kinds 1..6 (text, password, textarea, checkbox,
+     * radio, select) and contenteditable (14) are projected to native HWNDs. */
+    return (kind >= 1 && kind <= 6) ||
+            kind == PCORE_FOCUS_TARGET_CONTENTEDITABLE;
+}
+
+static int app_nav_focus_set(HWND hwnd, int index)
+{
+    PCoreFocusTargetInfo info;
+    int cx;
+    int cy;
+
+    if (hwnd == NULL || g_document == NULL || index < 0) return 0;
+    if (PCore_FocusTargetInfoEx(g_document, (unsigned int) index,
+            APP_CORE_FOCUS_FLAGS, &info) != 0) {
+        return 0;
+    }
+    if (info.width <= 0 || info.height <= 0) return 0;
+    AppControls_ClearButtonFocus(g_controls);
+    if (PCore_InteractionFocusTargetEx(g_document, (unsigned int) index,
+            APP_CORE_FOCUS_FLAGS) < 0) {
+        return 0;
+    }
+    g_nav_focus_index = index;
+    g_focus_index = -1;
+    g_focus_id[0] = '\0';
+    {
+        int x;
+        int y;
+        int margin;
+
+        /* PCore_FocusTargetInfoEx returns layout device pixels; do not apply
+         * DPI scaling a second time to info coordinates. */
+        margin = app_scale_dpi(6);
+        x = g_scroll_x;
+        y = g_scroll_y;
+        if (info.y - margin < y) y = info.y - margin;
+        else if (info.y + info.height + margin > y + g_page_height)
+            y = info.y + info.height + margin - g_page_height;
+        if (info.x - margin < x) x = info.x - margin;
+        else if (info.x + info.width + margin > x + g_page_width)
+            x = info.x + info.width + margin - g_page_width;
+        (void) app_scroll_to_position(hwnd, x, y);
+    }
+    cx = info.x + info.width / 2;
+    cy = info.y + info.height / 2;
+    if (app_nav_focus_is_native(info.kind) &&
+            AppControls_FocusFormControlAt(g_controls, info.kind, cx, cy)) {
+        InvalidateRect(hwnd, NULL, FALSE);
+        return 1;
+    }
+    SetFocus(hwnd);
+    InvalidateRect(hwnd, NULL, FALSE);
+    return 1;
+}
+
+static int app_nav_focus_move(HWND hwnd, int direction, int wrap)
+{
+    unsigned int count;
+    int total;
     int i;
     int next;
+    int has_current;
 
-    if (g_focus_count <= 0) {
-        return;
+    if (hwnd == NULL || g_document == NULL) return 0;
+    count = 0;
+    if (PCore_FocusTargetCountEx(g_document, APP_CORE_FOCUS_FLAGS,
+            &count) != 0 || count == 0) {
+        return 0;
     }
-    if (g_focus_index < 0) {
-        next = (direction > 0) ? 0 : g_focus_count - 1;
-    } else {
-        next = g_focus_index;
-    }
-    for (i = 0; i < g_focus_count; i++) {
-        if (g_focus_index >= 0 || i > 0) {
+    total = (int) count;
+    has_current = g_nav_focus_index >= 0 && g_nav_focus_index < total;
+    next = has_current ? g_nav_focus_index : (direction > 0 ? 0 : total - 1);
+    for (i = 0; i < total; ++i) {
+        if (has_current || i > 0) {
             next += direction;
         }
         if (next < 0) {
-            next = g_focus_count - 1;
-        }
-        if (next >= g_focus_count) {
+            if (!wrap) return 0;
+            next = total - 1;
+        } else if (next >= total) {
+            if (!wrap) return 0;
             next = 0;
         }
-        if (app_focus_set(hwnd, next)) {
-            return;
+        if (app_nav_focus_set(hwnd, next)) return 1;
+    }
+    return 0;
+}
+
+static int app_nav_focus_find_at(int doc_x, int doc_y)
+{
+    unsigned int count;
+    unsigned int i;
+    PCoreFocusTargetInfo info;
+    int best_native;
+    int best_dist;
+    int slop;
+
+    if (g_document == NULL) return -1;
+    count = 0;
+    if (PCore_FocusTargetCountEx(g_document, APP_CORE_FOCUS_FLAGS,
+            &count) != 0 || count == 0) {
+        return -1;
+    }
+    best_native = -1;
+    slop = app_scale_dpi(12);
+    if (slop < 12) slop = 12;
+    best_dist = slop + 1;
+    for (i = 0; i < count; ++i) {
+        if (PCore_FocusTargetInfoEx(g_document, i, APP_CORE_FOCUS_FLAGS,
+                &info) != 0 || info.width <= 0 || info.height <= 0) {
+            continue;
         }
+        if (doc_x >= info.x && doc_x < info.x + info.width &&
+                doc_y >= info.y && doc_y < info.y + info.height) {
+            return (int) i;
+        }
+        if (app_nav_focus_is_native(info.kind)) {
+            int dx;
+            int dy;
+            int dist;
+
+            dx = doc_x < info.x ? info.x - doc_x :
+                    (doc_x > info.x + info.width ? doc_x - (info.x + info.width) : 0);
+            dy = doc_y < info.y ? info.y - doc_y :
+                    (doc_y > info.y + info.height ? doc_y - (info.y + info.height) : 0);
+            dist = dx > dy ? dx : dy;
+            if (dist < best_dist) {
+                best_dist = dist;
+                best_native = (int) i;
+            }
+        }
+    }
+    return best_native;
+}
+
+static int app_nav_focus_activate(HWND hwnd, WPARAM key)
+{
+    PCoreFocusTargetInfo info;
+    int cx;
+    int cy;
+
+    if (hwnd == NULL || g_document == NULL || g_nav_focus_index < 0) return 0;
+    if (PCore_FocusTargetInfoEx(g_document, (unsigned int) g_nav_focus_index,
+            APP_CORE_FOCUS_FLAGS, &info) != 0 ||
+            info.width <= 0 || info.height <= 0) {
+        return 0;
+    }
+    if (app_nav_focus_is_native(info.kind)) return 0;
+    if (key == VK_SPACE && info.kind == PCORE_FOCUS_TARGET_LINK) return 0;
+    cx = info.x + info.width / 2;
+    cy = info.y + info.height / 2;
+    app_page_click(hwnd, cx - g_scroll_x, cy - g_scroll_y);
+    return 1;
+}
+
+static int app_nav_focus_move_cb(void *pw, int direction)
+{
+    int is_tab;
+
+    (void) pw;
+    if (g_page_window == NULL || g_document == NULL) return 0;
+    is_tab = (GetKeyState(VK_TAB) & 0x8000) != 0;
+    if (is_tab) {
+        if (!app_nav_focus_move(g_page_window, direction, 0)) {
+            AppAddressBar_BeginEdit(g_address_bar);
+        }
+        return 1;
+    }
+    return app_nav_focus_move(g_page_window, direction, 1);
+}
+
+static void app_nav_focus_sync_point(void *pw, int doc_x, int doc_y)
+{
+    int index;
+
+    (void) pw;
+    if (g_document == NULL) return;
+    index = app_nav_focus_find_at(doc_x, doc_y);
+    if (index >= 0) {
+        g_nav_focus_index = index;
+        g_focus_index = -1;
+        g_focus_id[0] = '\0';
+        (void) PCore_InteractionFocusTargetEx(g_document, (unsigned int) index,
+                APP_CORE_FOCUS_FLAGS);
     }
 }
 
@@ -2948,8 +3143,17 @@ static int app_activate_focus(HWND hwnd)
     target = (g_window != NULL) ? g_window : GetParent(hwnd);
     /* These are trusted document controls, not address-bar submissions.
      * Keep keyboard activation under the same source checks as a tap. */
-    if (g_page_kind == APP_I18N_PAGE_HISTORY && !strncmp(href, "#app-visits-", 12))
-        return app_load_page_from(target, href, APP_HISTORY_NEW, -1, APP_NAV_SOURCE_DOCUMENT);
+    if ((g_page_kind == APP_I18N_PAGE_HISTORY &&
+            !strncmp(href, "#app-visits-", 12)) ||
+            (g_page_kind == APP_I18N_PAGE_DOWNLOADS &&
+            !strncmp(href, "#app-download-", 14)) ||
+            (g_page_kind == APP_I18N_PAGE_APPS &&
+            (!strncmp(href, "#app-open-", 10) ||
+            !strncmp(href, "#app-uninstall-", 15) ||
+            !strcmp(href, "#app-reclaim")))) {
+        return app_load_page_from(target, href, APP_HISTORY_NEW, -1,
+                APP_NAV_SOURCE_DOCUMENT);
+    }
     return (int) SendMessage(target, APP_WM_ADDRESS_GO, g_app.tab_id,
             (LPARAM) href);
 }
@@ -3378,10 +3582,20 @@ static int app_handle_label(HWND hwnd, int x, int y)
     return 1;
 }
 
+static int app_init_shell_dialog(HWND hwnd)
+{
+    SHINITDLGINFO shell_init;
+
+    memset(&shell_init, 0, sizeof(shell_init));
+    shell_init.dwMask = SHIDIM_FLAGS;
+    shell_init.dwFlags = SHIDIF_SIZEDLGFULLSCREEN | SHIDIF_SIPDOWN;
+    shell_init.hDlg = hwnd;
+    return SHInitDialog(&shell_init) ? 0 : 1;
+}
+
 static int app_create_menu_bar(HWND hwnd)
 {
     SHMENUBARINFO menu_info;
-    SHINITDLGINFO shell_init;
 
     memset(&menu_info, 0, sizeof(menu_info));
     menu_info.cbSize = sizeof(menu_info);
@@ -3398,15 +3612,6 @@ static int app_create_menu_bar(HWND hwnd)
         return 1;
     }
     AppHostContext_SetMenuBar(&g_app, menu_info.hwndMB);
-    memset(&shell_init, 0, sizeof(shell_init));
-    shell_init.dwMask = SHIDIM_FLAGS;
-    shell_init.dwFlags = SHIDIF_SIZEDLGFULLSCREEN | SHIDIF_SIPDOWN;
-    shell_init.hDlg = hwnd;
-    if (!SHInitDialog(&shell_init)) {
-        CommandBar_Destroy(menu_info.hwndMB);
-        AppHostContext_SetMenuBar(&g_app, NULL);
-        return 1;
-    }
     return 0;
 }
 
@@ -3866,9 +4071,13 @@ static int app_settings_live_native(const char *url, int language, int javascrip
     HDC dc;
     HFONT font;
     HGDIOBJ previous_font;
+    HWND toggles[3];
+    int toggle_top[3];
+    int toggle_count;
     int seen;
 
     seen = 0;
+    toggle_count = 0;
     for (child = GetWindow(g_page_window, GW_CHILD); child != NULL;
             child = GetWindow(child, GW_HWNDNEXT)) {
         if (!GetClassNameW(child, class_name, 32)) return 0;
@@ -3927,16 +4136,39 @@ static int app_settings_live_native(const char *url, int language, int javascrip
                 return 0;
             seen |= 2;
         } else if (!lstrcmpiW(class_name, L"BUTTON")) {
+            RECT toggle_rect;
+            int pos;
+
+            if (toggle_count >= 3 || !GetWindowRect(child, &toggle_rect)) return 0;
+            pos = toggle_count++;
+            while (pos > 0 && toggle_top[pos - 1] > toggle_rect.top) {
+                toggles[pos] = toggles[pos - 1];
+                toggle_top[pos] = toggle_top[pos - 1];
+                pos--;
+            }
+            toggles[pos] = child;
+            toggle_top[pos] = toggle_rect.top;
+        }
+    }
+    if (toggle_count == 3) {
+        int i;
+
+        for (i = 0; i < toggle_count; ++i) {
+            int expected;
+
+            expected = (i == 0) ? javascript : 1;
             _snprintf(diagnostic, sizeof(diagnostic) - 1,
-                    "settings-native toggle enabled=%d checked=%ld expected=%d phase=%d\r\n",
-                    IsWindowEnabled(child), (long) SendMessage(child, BM_GETCHECK, 0, 0), javascript,
-                    g_settings_live_phase);
+                    "settings-native toggle index=%d enabled=%d checked=%ld expected=%d phase=%d\r\n",
+                    i, IsWindowEnabled(toggles[i]),
+                    (long) SendMessage(toggles[i], BM_GETCHECK, 0, 0),
+                    expected, g_settings_live_phase);
             diagnostic[sizeof(diagnostic) - 1] = 0;
             AppDebug_Log(diagnostic);
-            if (!IsWindowEnabled(child) || SendMessage(child, BM_GETCHECK, 0, 0) !=
-                    (javascript ? BST_CHECKED : BST_UNCHECKED)) return 0;
-            seen |= 4;
+            if (!IsWindowEnabled(toggles[i]) ||
+                    SendMessage(toggles[i], BM_GETCHECK, 0, 0) !=
+                    (expected ? BST_CHECKED : BST_UNCHECKED)) return 0;
         }
+        seen |= 4;
     }
     return seen == 7;
 }
@@ -4948,6 +5180,7 @@ static void app_settings_tick(HWND hwnd)
             g_settings_start_page = result.start_page;
             g_settings_values = result.values;
             g_settings_ready = 1;
+            app_apply_sip_preferences();
             for (i = APP_SETTINGS_START_NEWTAB; i <= APP_SETTINGS_START_CONTROLS; ++i)
                 if (!strcmp(result.values.startup_url,
                         AppSettingsStore_StartPageUrl((AppSettingsStartPage) i)))
@@ -4981,9 +5214,11 @@ static void app_settings_tick(HWND hwnd)
             char message[256];
             _snprintf(message, sizeof(message) - 1,
                     "positron settings-result request=%lu op=%d result=%d "
-                    "page=%d tab=%lu gen=%lu\r\n", result.request_id,
-                    result.operation, result.result, result.start_page,
-                    result.tab_id, result.generation);
+                    "db=%d page=%d tab=%lu gen=%lu err=%.80s\r\n",
+                    result.request_id, result.operation, result.result,
+                    result.db_result, result.start_page,
+                    result.tab_id, result.generation,
+                    result.error.message);
             message[sizeof(message) - 1] = '\0';
             AppDebug_Log(message);
         }
@@ -5409,6 +5644,43 @@ static int app_navigation_cancel_active(void)
     g_navigation_request = NULL;
     KillTimer(g_window, APP_LOADING_TIMER_ID);
     return 0;
+}
+
+static void app_stop_navigation(void)
+{
+    AppNavigationRequest *request;
+    char committed_url[APP_HOST_URL_MAX];
+    WCHAR committed_caption[APP_HOST_TITLE_MAX];
+    int has_snapshot;
+
+    request = g_navigation_request;
+    if (request == NULL || g_navigation_closing) {
+        return;
+    }
+    has_snapshot = request->ui_snapshot_valid;
+    committed_url[0] = '\0';
+    committed_caption[0] = L'\0';
+    if (has_snapshot) {
+        app_copy_text(committed_url, sizeof(committed_url),
+                request->committed_url);
+        wcsncpy(committed_caption, request->committed_caption,
+                APP_HOST_TITLE_MAX - 1);
+        committed_caption[APP_HOST_TITLE_MAX - 1] = L'\0';
+    }
+    if (app_navigation_cancel_active() != 0) {
+        return;
+    }
+    if (has_snapshot) {
+        app_set_address(committed_url);
+        if (g_window != NULL) {
+            SetWindowTextW(g_window, committed_caption);
+        }
+    } else {
+        app_set_address(g_current_url);
+        app_restore_page_status();
+    }
+    app_address_refresh();
+    app_tabs_update_menu();
 }
 
 static void app_navigation_cancel_all(void)
@@ -6043,8 +6315,14 @@ static void app_navigation_finish(AppNavigationRequest *request,
         int committed)
 {
     int current;
+    int show_error;
+    int error_status;
+    char failed_url[APP_URL_MAX];
 
     current = request == g_navigation_request;
+    show_error = 0;
+    error_status = 0;
+    failed_url[0] = '\0';
 #ifdef _DEBUG
     app_navigation_debug_log_request(request,
             committed ? "finish-commit" : "finish-rollback",
@@ -6058,7 +6336,16 @@ static void app_navigation_finish(AppNavigationRequest *request,
     }
     if (!committed) {
         if (current) {
+            int cancelled;
+
+            cancelled = app_navigation_is_cancelled(request);
             app_navigation_restore_ui(request);
+            if (!cancelled && request->url[0] != '\0' &&
+                    app_can_show_modal()) {
+                show_error = 1;
+                error_status = request->worker_status_code;
+                app_copy_text(failed_url, sizeof(failed_url), request->url);
+            }
         }
         if (request->candidate != NULL) {
             (void) PBrowser_NavigationCandidateMarkFailed(
@@ -6069,6 +6356,35 @@ static void app_navigation_finish(AppNavigationRequest *request,
     if (!g_tabs_enabled && g_navigation_closing && g_navigation_request == NULL &&
             g_retired_navigation == NULL) {
         DestroyWindow(g_window);
+        return;
+    }
+    if (show_error && g_window != NULL && IsWindow(g_window)) {
+        WCHAR format[192];
+        WCHAR message[256];
+        int choice;
+
+        choice = IDCANCEL;
+        if (error_status >= 400) {
+            if (AppI18n_LoadString(APP_TEXT_NOTICE_HTTP_ERROR,
+                    format, sizeof(format) / sizeof(format[0])) > 0) {
+                _snwprintf(message,
+                        sizeof(message) / sizeof(message[0]) - 1,
+                        format, error_status);
+                message[sizeof(message) / sizeof(message[0]) - 1] = L'\0';
+                choice = app_show_dialog_wide(g_window, message,
+                        MB_RETRYCANCEL | MB_ICONWARNING);
+            }
+        } else {
+            choice = app_show_dialog_text(g_window,
+                    APP_TEXT_NOTICE_NETWORK_ERROR,
+                    MB_RETRYCANCEL | MB_ICONWARNING);
+        }
+        if (choice == IDRETRY && g_window != NULL && IsWindow(g_window) &&
+                !g_tabs_closing && !g_navigation_closing &&
+                g_navigation_request == NULL && failed_url[0] != '\0') {
+            (void) app_load_page_from(g_window, failed_url, APP_HISTORY_NEW,
+                    -1, APP_NAV_SOURCE_ADDRESS);
+        }
     }
 }
 
@@ -6723,6 +7039,7 @@ static int app_navigation_start(HWND hwnd, const char *url, int method,
         app_navigation_finish(request, 0);
         return 0;
     }
+    app_tabs_update_menu();
     return 1;
 }
 
@@ -6893,7 +7210,11 @@ static int app_load_page_from(HWND hwnd, const char *url, int history_mode,
         int i;
         if (!g_tab->installed_loaded || g_tabs_closing || g_navigation_request) return 0;
         if (g_runtime_app) {
-            app_set_status(APP_TEXT_STATUS_TAB_FAILED);
+            app_set_status(APP_TEXT_STATUS_APP_BUSY);
+            if (app_can_show_modal()) {
+                (void) app_show_dialog_text(g_window, APP_TEXT_STATUS_APP_BUSY,
+                        MB_OK | MB_ICONINFORMATION);
+            }
             return 0;
         }
         for (i=0;i<g_tab->installed.count;++i) {
@@ -7934,8 +8255,47 @@ static int app_script_form_navigation(void *pw, AppScriptContext *context)
             (LPARAM) context) ? 1 : 0;
 }
 
+static int app_looks_like_bare_host(const char *reference)
+{
+    const char *p;
+    const char *host_end;
+    int has_dot;
+    int prev_dot;
+    int host_len;
+
+    if (reference == NULL || reference[0] == '\0') return 0;
+    if (reference[0] == '/' || reference[0] == '?' || reference[0] == '#' ||
+            reference[0] == '.' || reference[0] == ':') return 0;
+    host_end = NULL;
+    has_dot = 0;
+    prev_dot = 0;
+    for (p = reference; *p != '\0'; p++) {
+        unsigned char c;
+
+        c = (unsigned char) *p;
+        if (c <= 32 || c >= 127 || c == '\\') return 0;
+        if (host_end == NULL) {
+            if (c == '/' || c == '?' || c == '#' || c == ':') {
+                host_end = p;
+            } else if (c == '.') {
+                if (prev_dot) return 0;
+                has_dot = 1;
+                prev_dot = 1;
+            } else {
+                prev_dot = 0;
+            }
+        }
+    }
+    if (host_end == NULL) host_end = p;
+    host_len = (int) (host_end - reference);
+    if (host_len <= 0 || reference[host_len - 1] == '.') return 0;
+    if (has_dot) return 1;
+    if (host_len == 9 && _strnicmp(reference, "localhost", 9) == 0) return 1;
+    return 0;
+}
+
 static int app_normalize_address(const char *input, char *output,
-        int output_capacity)
+        int output_capacity, int allow_bare_host)
 {
     const char *start;
     const char *end;
@@ -7972,17 +8332,28 @@ static int app_normalize_address(const char *input, char *output,
     }
     {
         char reference[APP_URL_MAX];
+        AppUrlSchemeKind scheme;
 
         memcpy(reference, start, (size_t) length);
         reference[length] = '\0';
-        if (AppUrlRouter_ClassifyScheme(reference) ==
-                APP_URL_SCHEME_POSITRON) {
+        scheme = AppUrlRouter_ClassifyScheme(reference);
+        if (scheme == APP_URL_SCHEME_POSITRON) {
             AppInternalRoute route;
 
             if (AppInternalPages_Resolve(reference, APP_NAV_SOURCE_ADDRESS,
                     &route) != 0) return 1;
             app_copy_text(output, output_capacity, route.url);
             return 0;
+        }
+        if (allow_bare_host && scheme == APP_URL_SCHEME_RELATIVE &&
+                app_looks_like_bare_host(reference) &&
+                length + 8 < (int) sizeof(reference)) {
+            char prefixed[APP_URL_MAX];
+
+            memcpy(prefixed, "https://", 8);
+            memcpy(prefixed + 8, reference, (size_t) length + 1U);
+            return app_canonicalize_url(NULL, prefixed, output,
+                    output_capacity);
         }
         return app_canonicalize_url(NULL, reference, output,
                 output_capacity);
@@ -7995,10 +8366,16 @@ static void app_go_from_address(HWND hwnd)
     char url[APP_URL_MAX];
 
     if (app_wide_to_utf8(g_address, input, sizeof(input)) != 0 ||
-            app_normalize_address(input, url, sizeof(url)) != 0) {
-        app_set_address(g_navigation_request != NULL ?
-                g_navigation_request->url : g_current_url);
-        SetFocus(g_page_window != NULL ? g_page_window : hwnd);
+            app_normalize_address(input, url, sizeof(url), 1) != 0) {
+        app_set_status(APP_TEXT_STATUS_ADDRESS_INVALID);
+        if (app_can_show_modal()) {
+            (void) app_show_dialog_text(hwnd, APP_TEXT_STATUS_ADDRESS_INVALID,
+                    MB_OK | MB_ICONWARNING);
+        }
+        if (g_address != NULL && IsWindow(g_address)) {
+            SetFocus(g_address);
+            SendMessage(g_address, EM_SETSEL, 0, -1);
+        }
         return;
     }
     app_load_page_from(hwnd, url, APP_HISTORY_NEW, -1,
@@ -8124,7 +8501,13 @@ static LRESULT CALLBACK app_address_proc(HWND hwnd, UINT message,
         return 0;
     }
     if (message == WM_KEYDOWN && wparam == VK_TAB) {
-        SetFocus(g_page_window != NULL ? g_page_window : parent);
+        int reverse;
+
+        reverse = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
+        g_nav_focus_index = -1;
+        if (!app_nav_focus_move(g_page_window, reverse ? -1 : 1, 0)) {
+            SetFocus(g_page_window != NULL ? g_page_window : parent);
+        }
         return 0;
     }
     if (message == WM_CHAR && (wparam == VK_RETURN || wparam == VK_ESCAPE ||
@@ -8212,10 +8595,23 @@ static void app_paint_page_contents(HDC dc, const RECT *client,
             clear->right, clear->bottom);
     FillRect(dc, clear, (HBRUSH) GetStockObject(WHITE_BRUSH));
     if (g_document != NULL) {
+        int draw_focus;
+
+        draw_focus = 0;
         PCore_PaintDocument(g_document, dc, g_scroll_x, g_scroll_y);
-        if (g_focus_index >= 0 && g_focus_id[0] != '\0' &&
+        if (g_nav_focus_index >= 0 &&
+                PCore_FocusTargetInfoEx(g_document,
+                (unsigned int) g_nav_focus_index, APP_CORE_FOCUS_FLAGS,
+                &focus_info) == 0 &&
+                !app_nav_focus_is_native(focus_info.kind) &&
+                focus_info.width > 0 && focus_info.height > 0) {
+            draw_focus = 1;
+        } else if (g_focus_index >= 0 && g_focus_id[0] != '\0' &&
                 PCore_FocusTargetInfoById(g_document, g_focus_id,
                 &focus_info) == 0) {
+            draw_focus = 1;
+        }
+        if (draw_focus) {
             focus_rect.left = focus_info.x - g_scroll_x - 2;
             focus_rect.top = focus_info.y - g_scroll_y - 2;
             focus_rect.right = focus_info.x + focus_info.width -
@@ -8351,9 +8747,15 @@ static void app_page_click(HWND hwnd, int x, int y)
 
     document_x = x + g_scroll_x;
     document_y = y + g_scroll_y;
-    if (g_document != NULL && PCore_InteractionSetAt(g_document,
-            document_x, document_y, PCORE_INTERACTION_FOCUS) > 0) {
-        InvalidateRect(hwnd, NULL, FALSE);
+    if (g_document != NULL) {
+        int nav_index;
+
+        nav_index = app_nav_focus_find_at(document_x, document_y);
+        if (nav_index >= 0) g_nav_focus_index = nav_index;
+        if (PCore_InteractionSetAt(g_document,
+                document_x, document_y, PCORE_INTERACTION_FOCUS) > 0) {
+            InvalidateRect(hwnd, NULL, FALSE);
+        }
     }
     if (AppControls_HandleButtonPointer(g_controls, document_x,
             document_y)) return;
@@ -8803,6 +9205,100 @@ failed:
 }
 #endif
 
+static void app_page_ensure_focus_visible(HWND hwnd)
+{
+    HWND focused;
+    RECT child_rect;
+    RECT client;
+    int margin;
+    int dx;
+    int dy;
+
+    if (!g_settings_values.sip_avoid_enabled) return;
+    if (hwnd == NULL || g_document == NULL) return;
+    focused = GetFocus();
+    if (focused == NULL || !IsChild(hwnd, focused)) return;
+    if (!GetWindowRect(focused, &child_rect) || !GetClientRect(hwnd, &client))
+        return;
+    MapWindowPoints(NULL, hwnd, (LPPOINT) &child_rect, 2);
+    margin = app_scale_dpi(6);
+    dx = 0;
+    dy = 0;
+    if (child_rect.bottom > client.bottom - margin) {
+        dy = child_rect.bottom - (client.bottom - margin);
+    }
+    if (child_rect.top - dy < client.top + margin) {
+        dy = child_rect.top - (client.top + margin);
+    }
+    if (child_rect.right > client.right - margin) {
+        dx = child_rect.right - (client.right - margin);
+    }
+    if (child_rect.left - dx < client.left + margin) {
+        dx = child_rect.left - (client.left + margin);
+    }
+    if (dx != 0 || dy != 0) {
+        app_scroll_by(hwnd, dx, dy);
+    }
+}
+
+static int app_can_show_modal(void)
+{
+    if (g_window == NULL || !IsWindow(g_window) ||
+            g_tabs_closing || g_navigation_closing) return 0;
+#ifdef _DEBUG
+    if (g_ui_selftest_active || g_settings_live_mode ||
+            g_downloads_ui_mode || g_runtime_debug_mode) return 0;
+#endif
+    return 1;
+}
+
+static int app_show_dialog_wide(HWND owner, const WCHAR *text, UINT flags)
+{
+    WCHAR title[128];
+
+    if (text == NULL || text[0] == L'\0') return IDCANCEL;
+    if (AppI18n_LoadString(APP_TEXT_APP_TITLE, title,
+            sizeof(title) / sizeof(title[0])) <= 0) {
+        wcscpy(title, L"Positron");
+    }
+    return MessageBoxW(owner != NULL ? owner : g_window, text, title, flags);
+}
+
+static int app_show_dialog_text(HWND owner, AppTextId text_id, UINT flags)
+{
+    WCHAR wide[256];
+
+    if (AppI18n_LoadString(text_id, wide,
+            sizeof(wide) / sizeof(wide[0])) <= 0) {
+        return IDCANCEL;
+    }
+    return app_show_dialog_wide(owner, wide, flags);
+}
+
+static void app_apply_sip_preferences(void)
+{
+    int i;
+
+    if (g_address_bar != NULL) {
+        AppAddressBar_SetSipAuto(g_address_bar,
+                g_settings_values.sip_auto_enabled);
+    }
+    for (i = 0; i < APP_TAB_MAX; ++i) {
+        if (g_tabs[i].used && g_tabs[i].controls != NULL) {
+            AppControls_SetSipAuto(g_tabs[i].controls,
+                    g_settings_values.sip_auto_enabled);
+        }
+    }
+}
+
+static void app_bind_controls(AppControlsContext *controls)
+{
+    if (controls == NULL) return;
+    AppControls_SetSipAuto(controls, g_settings_values.sip_auto_enabled);
+    AppControls_SetFocusCallbacks(controls, app_nav_focus_move_cb,
+            app_nav_focus_sync_point);
+}
+
 static LRESULT CALLBACK app_page_window_proc(HWND hwnd, UINT message,
         WPARAM wparam, LPARAM lparam)
 {
@@ -8840,6 +9336,7 @@ static LRESULT CALLBACK app_page_window_proc(HWND hwnd, UINT message,
                 (void) AppScript_NotifyResize(g_script, g_page_width,
                         g_page_height, g_dpi);
             }
+            app_page_ensure_focus_visible(hwnd);
             InvalidateRect(hwnd, NULL, TRUE);
         }
         return 0;
@@ -8991,99 +9488,188 @@ static LRESULT CALLBACK app_page_window_proc(HWND hwnd, UINT message,
         break;
     case WM_VSCROLL:
         {
-            int amount;
+            SCROLLINFO info;
+            int line_step;
+            int page_step;
+            int overlap;
 
-            amount = 16;
-            if (LOWORD(wparam) == SB_PAGEUP ||
-                    LOWORD(wparam) == SB_PAGEDOWN) {
-                amount = g_page_height;
-            }
-            if (LOWORD(wparam) == SB_LINEUP ||
-                    LOWORD(wparam) == SB_PAGEUP) {
-                amount = -amount;
-            }
-            if (LOWORD(wparam) == SB_THUMBPOSITION ||
-                    LOWORD(wparam) == SB_THUMBTRACK) {
-                app_scroll_by(hwnd, 0,
-                        (int) HIWORD(wparam) - g_scroll_y);
-            } else {
-                app_scroll_by(hwnd, 0, amount);
+            line_step = app_scale_dpi(24);
+            if (line_step < 16) line_step = 16;
+            overlap = line_step;
+            page_step = g_page_height > overlap * 2 ?
+                    g_page_height - overlap : g_page_height;
+            if (page_step < 16) page_step = 16;
+            switch (LOWORD(wparam)) {
+            case SB_LINEUP:
+                app_scroll_by(hwnd, 0, -line_step);
+                break;
+            case SB_LINEDOWN:
+                app_scroll_by(hwnd, 0, line_step);
+                break;
+            case SB_PAGEUP:
+                app_scroll_by(hwnd, 0, -page_step);
+                break;
+            case SB_PAGEDOWN:
+                app_scroll_by(hwnd, 0, page_step);
+                break;
+            case SB_TOP:
+                app_scroll_to_position(hwnd, g_scroll_x, 0);
+                break;
+            case SB_BOTTOM:
+                app_scroll_to_position(hwnd, g_scroll_x, g_document_height);
+                break;
+            case SB_THUMBPOSITION:
+            case SB_THUMBTRACK:
+                memset(&info, 0, sizeof(info));
+                info.cbSize = sizeof(info);
+                info.fMask = SIF_TRACKPOS;
+                if (GetScrollInfo(hwnd, SB_VERT, &info)) {
+                    app_scroll_by(hwnd, 0, info.nTrackPos - g_scroll_y);
+                } else {
+                    app_scroll_by(hwnd, 0, (int) HIWORD(wparam) - g_scroll_y);
+                }
+                break;
+            case SB_ENDSCROLL:
+            default:
+                break;
             }
         }
         return 0;
     case WM_HSCROLL:
         {
-            int amount;
+            SCROLLINFO info;
+            int line_step;
+            int page_step;
+            int overlap;
 
-            amount = 16;
-            if (LOWORD(wparam) == SB_PAGELEFT ||
-                    LOWORD(wparam) == SB_PAGERIGHT) {
-                amount = g_page_width;
-            }
-            if (LOWORD(wparam) == SB_LINELEFT ||
-                    LOWORD(wparam) == SB_PAGELEFT) {
-                amount = -amount;
-            }
-            if (LOWORD(wparam) == SB_THUMBPOSITION ||
-                    LOWORD(wparam) == SB_THUMBTRACK) {
-                app_scroll_by(hwnd,
-                        (int) HIWORD(wparam) - g_scroll_x, 0);
-            } else {
-                app_scroll_by(hwnd, amount, 0);
+            line_step = app_scale_dpi(24);
+            if (line_step < 16) line_step = 16;
+            overlap = line_step;
+            page_step = g_page_width > overlap * 2 ?
+                    g_page_width - overlap : g_page_width;
+            if (page_step < 16) page_step = 16;
+            switch (LOWORD(wparam)) {
+            case SB_LINELEFT:
+                app_scroll_by(hwnd, -line_step, 0);
+                break;
+            case SB_LINERIGHT:
+                app_scroll_by(hwnd, line_step, 0);
+                break;
+            case SB_PAGELEFT:
+                app_scroll_by(hwnd, -page_step, 0);
+                break;
+            case SB_PAGERIGHT:
+                app_scroll_by(hwnd, page_step, 0);
+                break;
+            case SB_LEFT:
+                app_scroll_to_position(hwnd, 0, g_scroll_y);
+                break;
+            case SB_RIGHT:
+                app_scroll_to_position(hwnd, g_document_width, g_scroll_y);
+                break;
+            case SB_THUMBPOSITION:
+            case SB_THUMBTRACK:
+                memset(&info, 0, sizeof(info));
+                info.cbSize = sizeof(info);
+                info.fMask = SIF_TRACKPOS;
+                if (GetScrollInfo(hwnd, SB_HORZ, &info)) {
+                    app_scroll_by(hwnd, info.nTrackPos - g_scroll_x, 0);
+                } else {
+                    app_scroll_by(hwnd, (int) HIWORD(wparam) - g_scroll_x, 0);
+                }
+                break;
+            case SB_ENDSCROLL:
+            default:
+                break;
             }
         }
         return 0;
     case WM_KEYDOWN:
-        if (GetFocus() != hwnd) {
-            break;
-        }
-        if (AppControls_HandleButtonKey(g_controls, WM_KEYDOWN, wparam,
-                lparam)) {
-            return 0;
-        }
-        if (wparam == VK_UP) {
-            if (g_focus_index >= 0 && g_focus_count > 0) {
-                app_focus_move(hwnd, -1);
-            } else {
-                app_scroll_by(hwnd, 0, -16);
+        {
+            int line_step;
+            int page_step;
+
+            if (GetFocus() != hwnd) {
+                break;
             }
-            return 0;
-        }
-        if (wparam == VK_DOWN) {
-            if (g_focus_count > 0) {
-                app_focus_move(hwnd, 1);
-            } else {
-                app_scroll_by(hwnd, 0, 16);
+            if (AppControls_HandleButtonKey(g_controls, WM_KEYDOWN, wparam,
+                    lparam)) {
+                return 0;
             }
-            return 0;
-        }
-        if (wparam == VK_LEFT) {
-            app_scroll_by(hwnd, -16, 0);
-            return 0;
-        }
-        if (wparam == VK_RIGHT) {
-            app_scroll_by(hwnd, 16, 0);
-            return 0;
-        }
-        if (wparam == VK_PRIOR) {
-            app_scroll_by(hwnd, 0, -g_page_height);
-            return 0;
-        }
-        if (wparam == VK_NEXT) {
-            app_scroll_by(hwnd, 0, g_page_height);
-            return 0;
-        }
-        if (wparam == VK_RETURN) {
-            (void) app_activate_focus(hwnd);
-            return 0;
-        }
-        if (wparam == VK_F5) {
-            app_refresh(g_window);
-            return 0;
-        }
-        if (wparam == VK_TAB) {
-            AppAddressBar_BeginEdit(g_address_bar);
-            return 0;
+            line_step = app_scale_dpi(24);
+            if (line_step < 16) line_step = 16;
+            page_step = g_page_height > line_step * 2 ?
+                    g_page_height - line_step : g_page_height;
+            if (page_step < 16) page_step = 16;
+            if (wparam == VK_ESCAPE) {
+                if (g_navigation_request != NULL && !g_navigation_closing) {
+                    app_stop_navigation();
+                }
+                return 0;
+            }
+            if (wparam == VK_UP) {
+                if (g_nav_focus_index >= 0) {
+                    if (!app_nav_focus_move(hwnd, -1, 1)) {
+                        app_scroll_by(hwnd, 0, -line_step);
+                    }
+                } else if (g_scroll_y > 0) {
+                    app_scroll_by(hwnd, 0, -line_step);
+                } else if (!app_nav_focus_move(hwnd, -1, 1)) {
+                    app_scroll_by(hwnd, 0, -line_step);
+                }
+                return 0;
+            }
+            if (wparam == VK_DOWN) {
+                if (!app_nav_focus_move(hwnd, 1, 1)) {
+                    app_scroll_by(hwnd, 0, line_step);
+                }
+                return 0;
+            }
+            if (wparam == VK_LEFT) {
+                app_scroll_by(hwnd, -line_step, 0);
+                return 0;
+            }
+            if (wparam == VK_RIGHT) {
+                app_scroll_by(hwnd, line_step, 0);
+                return 0;
+            }
+            if (wparam == VK_PRIOR) {
+                app_scroll_by(hwnd, 0, -page_step);
+                return 0;
+            }
+            if (wparam == VK_NEXT) {
+                app_scroll_by(hwnd, 0, page_step);
+                return 0;
+            }
+            if (wparam == VK_SPACE) {
+                if (g_nav_focus_index >= 0 &&
+                        app_nav_focus_activate(hwnd, VK_SPACE)) {
+                    return 0;
+                }
+                app_scroll_by(hwnd, 0, page_step);
+                return 0;
+            }
+            if (wparam == VK_RETURN) {
+                if (g_nav_focus_index >= 0) {
+                    (void) app_nav_focus_activate(hwnd, VK_RETURN);
+                } else {
+                    (void) app_activate_focus(hwnd);
+                }
+                return 0;
+            }
+            if (wparam == VK_F5) {
+                app_refresh(g_window);
+                return 0;
+            }
+            if (wparam == VK_TAB) {
+                int reverse;
+
+                reverse = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
+                if (!app_nav_focus_move(hwnd, reverse ? -1 : 1, 0)) {
+                    AppAddressBar_BeginEdit(g_address_bar);
+                }
+                return 0;
+            }
         }
         return 0;
     case WM_KEYUP:
@@ -9103,7 +9689,7 @@ static LRESULT CALLBACK app_window_proc(HWND hwnd, UINT message,
     case WM_CREATE:
         memset(&g_shell_activate, 0, sizeof(g_shell_activate));
         g_shell_activate.cbSize = sizeof(g_shell_activate);
-        if (app_create_menu_bar(hwnd) != 0) {
+        if (app_init_shell_dialog(hwnd) != 0) {
             return -1;
         }
         SetTimer(hwnd, APP_SCRIPT_TIMER_ID, 250, NULL);
@@ -9135,7 +9721,12 @@ static LRESULT CALLBACK app_window_proc(HWND hwnd, UINT message,
     case WM_PAINT:
         {
             PAINTSTRUCT paint;
-            BeginPaint(hwnd, &paint);
+            HDC dc;
+
+            dc = BeginPaint(hwnd, &paint);
+            if (g_page_window == NULL) {
+                FillRect(dc, &paint.rcPaint, GetSysColorBrush(COLOR_WINDOW));
+            }
             EndPaint(hwnd, &paint);
         }
         return 0;
@@ -9179,6 +9770,9 @@ static LRESULT CALLBACK app_window_proc(HWND hwnd, UINT message,
             return 0;
         case APP_CMD_REFRESH:
             app_refresh(hwnd);
+            return 0;
+        case APP_CMD_STOP:
+            app_stop_navigation();
             return 0;
         case APP_CMD_VISITS_LATEST:
         case APP_CMD_VISITS_OLDER:
@@ -9477,15 +10071,20 @@ static int app_create_controls(HWND hwnd)
     original_proc = (WNDPROC) SetWindowLong(address,
             GWL_WNDPROC, (LONG) app_address_proc);
     AppHostContext_SetAddress(&g_app, address, original_proc);
-    return (original_proc == NULL) ? 1 : 0;
+    if (original_proc == NULL) {
+        return 1;
+    }
+    AppAddressBar_SetSipAuto(g_address_bar,
+            g_settings_values.sip_auto_enabled);
+    return 0;
 }
 
 static void app_dispatch_ui_message(MSG *message)
 {
     int address_message;
 
-    address_message = g_address_bar != NULL && message->hwnd != NULL &&
-            (message->hwnd == g_address ||
+    address_message = message->hwnd != NULL &&
+            g_address_bar != NULL && (message->hwnd == g_address ||
             message->hwnd == AppAddressBar_View(g_address_bar));
     /* These are native EDIT/custom presentation messages, not a dialog or
      * command-bar interaction. Keep pointer/focus/typing and private worker
@@ -9506,7 +10105,7 @@ static int app_create_page_window(HWND hwnd)
 
     /* Match the WM6 SDK PViewCE pattern: the parent owns the command bar,
      * while the same top-level window's content child owns native scrolling. */
-    page_window = CreateWindowExW(0, APP_PAGE_CLASS_NAME, L"",
+    page_window = CreateWindowExW(WS_EX_CONTROLPARENT, APP_PAGE_CLASS_NAME, L"",
             WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_HSCROLL | WS_VSCROLL |
             WS_CLIPCHILDREN,
             0, 0, 1, 1, hwnd, NULL, g_instance, NULL);
@@ -9599,8 +10198,13 @@ static void app_tabs_update_menu(void)
         }
     }
     AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
-    AppI18n_LoadString(APP_TEXT_MENU_REFRESH, text, 160);
-    AppendMenuW(menu, MF_STRING, APP_CMD_REFRESH, text);
+    if (g_navigation_request != NULL && !g_navigation_closing) {
+        AppI18n_LoadString(APP_TEXT_MENU_STOP, text, 160);
+        AppendMenuW(menu, MF_STRING, APP_CMD_STOP, text);
+    } else {
+        AppI18n_LoadString(APP_TEXT_MENU_REFRESH, text, 160);
+        AppendMenuW(menu, MF_STRING, APP_CMD_REFRESH, text);
+    }
     AppI18n_LoadString(APP_TEXT_MENU_CLOSE_TAB, text, 160);
     AppendMenuW(menu, MF_STRING, APP_CMD_CLOSE_TAB, text);
 }
@@ -9838,6 +10442,7 @@ static int app_tabs_new(void)
     g_controls = AppControls_Create(g_page_window, g_instance, &g_app,
             app_controls_changed, app_handle_form_submit, app_handle_form_enter);
     if (g_controls == NULL) goto failed;
+    app_bind_controls(g_controls);
     g_tab = old;
     tab->used = 1;
     g_tab_order[g_tab_count++] = slot;
@@ -10354,6 +10959,7 @@ done:
         g_controls = AppControls_Create(g_page_window, g_instance, &g_app,
                 app_controls_changed, app_handle_form_submit, app_handle_form_enter);
         if (g_controls == NULL) result = 1;
+        else app_bind_controls(g_controls);
         app_reposition_page(g_window);
     }
     AppAddressBar_EndEdit(g_address_bar);
@@ -11089,9 +11695,16 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE previous,
         return 1;
     }
 #ifdef _DEBUG
-    if (startup_ui_selftest && app_history_debug_check(0) != 0) {
-        AppHostContext_Shutdown(&g_app);
-        return 1;
+    if (startup_ui_selftest) {
+        int history_check;
+
+        g_ui_selftest_active = 1;
+        history_check = app_history_debug_check(0);
+        g_ui_selftest_active = 0;
+        if (history_check != 0) {
+            AppHostContext_Shutdown(&g_app);
+            return 1;
+        }
     }
 #endif
     AppHostContext_SetHttpInitialized(&g_app, PHttp_Init() ? 1 : 0);
@@ -11135,6 +11748,7 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE previous,
     (void) SetForegroundWindow(hwnd);
     UpdateWindow(hwnd);
     g_settings_bootstrapping = 1;
+    AppSettingsValues_Default(&g_settings_values);
     g_settings_values.javascript_enabled = 0;
     g_settings_bootstrap_started = GetTickCount();
     if (app_settings_start(hwnd) != APP_SETTINGS_OK)
@@ -11155,6 +11769,10 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE previous,
 #ifdef _DEBUG
     g_settings_live_initial_language = AppI18n_CurrentLanguage();
 #endif
+    if (app_create_menu_bar(hwnd) != 0) {
+        app_abort_startup(hwnd);
+        return 1;
+    }
     if (app_create_controls(hwnd) != 0) {
         app_abort_startup(hwnd);
         return 1;
@@ -11170,6 +11788,8 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE previous,
         app_abort_startup(hwnd);
         return 1;
     }
+    app_bind_controls(g_controls);
+    app_apply_sip_preferences();
     app_reposition_controls(hwnd);
     app_reposition_page(hwnd);
     /* Showing a CE window is not a foreground activation. In particular,
@@ -11187,7 +11807,9 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE previous,
         saved_visits = g_visits_enabled;
         g_settings_values.javascript_enabled = 1;
         g_visits_enabled = 0;
+        g_ui_selftest_active = 1;
         check = app_tabs_debug_check();
+        g_ui_selftest_active = 0;
         g_settings_values.javascript_enabled = saved_javascript;
         g_visits_enabled = saved_visits;
         if (check != 0) {
@@ -11203,7 +11825,7 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE previous,
             strlen(g_settings_values.startup_url) >= sizeof(initial_url);
     if (startup_has_reference &&
             app_normalize_address(g_startup_reference, initial_url,
-            sizeof(initial_url)) != 0) {
+            sizeof(initial_url), 0) != 0) {
         startup_invalid = 1;
     }
     if (!startup_invalid && AppUrlRouter_ClassifyScheme(initial_url) ==

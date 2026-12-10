@@ -124,6 +124,11 @@ BEGIN
     IDS_RECLAIM_PARTIAL_EN "Removed %u folder(s); kept %u unverified or busy folder(s)."
     IDS_RECLAIM_BUSY_EN "Cannot reclaim resources while another application operation is active."
     IDS_RECLAIM_FAILED_EN "Positron could not reclaim unused application resources."
+    IDS_APP_STOP_EN "Stop"
+    IDS_STATUS_APP_BUSY_EN "Close the running application tab first."
+    IDS_FILE_FILTER_ALL_EN "All files (*.*)"
+    IDS_NOTICE_HTTP_ERROR_EN "Page failed to load (HTTP %d)."
+    IDS_NOTICE_NETWORK_ERROR_EN "Page failed to load. Check network or URL."
 END
 
 /* UTF-8 templates are embedded; dynamic sections are filled by the EXE. */
@@ -253,6 +258,11 @@ BEGIN
     IDS_RECLAIM_PARTIAL_ZH "已清理 %u 个目录，保留 %u 个未验证或占用中的目录。"
     IDS_RECLAIM_BUSY_ZH "当前有其他应用操作正在进行，无法清理资源。"
     IDS_RECLAIM_FAILED_ZH "Positron 无法清理未使用的应用资源。"
+    IDS_APP_STOP_ZH "停止"
+    IDS_STATUS_APP_BUSY_ZH "请先关闭当前正在运行的应用标签页。"
+    IDS_FILE_FILTER_ALL_ZH "所有文件 (*.*)"
+    IDS_NOTICE_HTTP_ERROR_ZH "页面加载失败（HTTP %d）。"
+    IDS_NOTICE_NETWORK_ERROR_ZH "页面加载失败，请检查网络或网址。"
 END
 
 IDR_APP_WELCOME_ZH RCDATA "resources/zh-CN/welcome.html"

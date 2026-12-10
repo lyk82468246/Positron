@@ -1187,6 +1187,7 @@ PCORE_API int PCore_FormControlInfoById(HANDLE hDoc, const char *element_id,
 #define PCORE_FOCUS_TARGET_DISCLOSURE 12
 #define PCORE_FOCUS_TARGET_GENERIC    13
 #define PCORE_FOCUS_TARGET_CONTENTEDITABLE 14
+#define PCORE_FOCUS_FLAG_INCLUDE_FILE 0x01u
 typedef struct PCoreFocusTargetInfo {
     int x;
     int y;
@@ -1196,6 +1197,16 @@ typedef struct PCoreFocusTargetInfo {
 } PCoreFocusTargetInfo;
 PCORE_API int PCore_FocusTargetInfo(HANDLE hDoc, unsigned int index,
                                    PCoreFocusTargetInfo *out_info);
+/* Bounded sequential keyboard-focus query with explicit inclusion flags.
+ * When PCORE_FOCUS_FLAG_INCLUDE_FILE is set, laid-out enabled file-picker
+ * controls (kind == 10) participate in the same positive-tabindex/DOM order
+ * and pages exceeding the bounded snapshot cap retain the first bounded prefix
+ * instead of failing closed. Returns 0 on success and non-zero otherwise. */
+PCORE_API int PCore_FocusTargetCountEx(HANDLE hDoc, unsigned int flags,
+                                      unsigned int *out_count);
+PCORE_API int PCore_FocusTargetInfoEx(HANDLE hDoc, unsigned int index,
+                                     unsigned int flags,
+                                     PCoreFocusTargetInfo *out_info);
 /* Query the same bounded sequential-focus snapshot below one element. The
  * element is resolved by its UTF-8 DOM id; the scoped element itself is
  * included when it is focusable, followed by its descendants in the same
@@ -1614,6 +1625,12 @@ PCORE_API int PCore_FocusTargetInfoById(HANDLE hDoc, const char *element_id,
  * Native HWND focus, focus events and repaint scheduling remain host-owned. */
 PCORE_API int PCore_InteractionFocusById(HANDLE hDoc,
         const char *element_id);
+/* Set the Core focus node to the target at `index` in the bounded sequential
+ * order defined by PCore_FocusTargetInfoEx(..., flags, ...). Does not require
+ * a DOM id. Returns 1 when focus changed, 0 when already focused or absent,
+ * and -1 on invalid arguments or DOM error. */
+PCORE_API int PCore_InteractionFocusTargetEx(HANDLE hDoc,
+        unsigned int index, unsigned int flags);
 /* Set the Core focus node to the first eligible laid-out element carrying
  * `autofocus`. This is an explicit host request made after layout; it does
  * not switch native HWND focus, dispatch Browser events, reveal scrolling or

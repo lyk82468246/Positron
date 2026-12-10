@@ -100,6 +100,16 @@ static const char g_preferences_write_sql[] =
 static const char g_preferences_legacy_write_sql[] =
     "UPDATE app_preferences SET startup_url=?1 WHERE id=1";
 
+static const char g_preferences_ui_schema[] =
+    "CREATE TABLE app_preferences_ui (id INTEGER PRIMARY KEY CHECK(id=1),"
+    "sip_auto_enabled INTEGER NOT NULL CHECK(sip_auto_enabled IN (0,1)),"
+    "sip_avoid_enabled INTEGER NOT NULL CHECK(sip_avoid_enabled IN (0,1)));"
+    "INSERT INTO app_preferences_ui VALUES(1,1,1);";
+static const char g_preferences_ui_read_sql[] =
+    "SELECT sip_auto_enabled,sip_avoid_enabled FROM app_preferences_ui WHERE id=1";
+static const char g_preferences_ui_write_sql[] =
+    "UPDATE app_preferences_ui SET sip_auto_enabled=?1,sip_avoid_enabled=?2 WHERE id=1";
+
 static const char g_visits_exists_sql[] =
     "SELECT count(*) FROM sqlite_master WHERE type='table' "
     "AND name='app_visits'";
@@ -213,6 +223,8 @@ void AppSettingsValues_Default(AppSettingsValues *values)
     strcpy(values->startup_url, "positron://newtab");
     values->language = APP_SETTINGS_LANGUAGE_SYSTEM;
     values->javascript_enabled = 1;
+    values->sip_auto_enabled = 1;
+    values->sip_avoid_enabled = 1;
 }
 
 int AppSettingsValues_Normalize(const AppSettingsValues *input,
@@ -228,6 +240,8 @@ int AppSettingsValues_Normalize(const AppSettingsValues *input,
             input->language < APP_SETTINGS_LANGUAGE_SYSTEM ||
             input->language > APP_SETTINGS_LANGUAGE_CHINESE ||
             (input->javascript_enabled != 0 && input->javascript_enabled != 1) ||
+            (input->sip_auto_enabled != 0 && input->sip_auto_enabled != 1) ||
+            (input->sip_avoid_enabled != 0 && input->sip_avoid_enabled != 1) ||
             !app_visits_input(input->startup_url, APP_VISITS_URL_MAX, 1))
         return APP_SETTINGS_INVALID;
     normalized = *input;
@@ -386,6 +400,8 @@ static void app_settings_read(AppSettingsDbApi *api, PDbHandle db,
     const char *text;
     __int64 language;
     __int64 javascript;
+    __int64 sip_auto;
+    __int64 sip_avoid;
     int bytes;
     int rc;
 
@@ -418,6 +434,33 @@ static void app_settings_read(AppSettingsDbApi *api, PDbHandle db,
         values.startup_url[bytes] = '\0';
         values.language = (AppSettingsLanguage) language;
         values.javascript_enabled = (int) javascript;
+    }
+    if (result->result == APP_SETTINGS_OK) {
+        rc = api->step(statement);
+        if (rc == PDB_STEP_ROW) result->result = APP_SETTINGS_BAD_DATA;
+        else if (rc != PDB_STEP_DONE) app_settings_db_failure(api, db, rc, result);
+    }
+    app_settings_finish_statement(api, db, statement, result);
+    if (result->result != APP_SETTINGS_OK) return;
+    statement = NULL;
+    rc = api->prepare(db, g_preferences_ui_read_sql, &statement);
+    if (rc == PDB_OK) rc = api->step(statement);
+    if (rc != PDB_STEP_ROW) {
+        if (rc == PDB_STEP_DONE) result->result = APP_SETTINGS_BAD_DATA;
+        else app_settings_db_failure(api, db, rc, result);
+        app_settings_finish_statement(api, db, statement, result);
+        return;
+    }
+    sip_auto = api->column_int(statement, 0);
+    sip_avoid = api->column_int(statement, 1);
+    if (api->column_type(statement, 0) != PDB_VALUE_INTEGER ||
+            (sip_auto != 0 && sip_auto != 1) ||
+            api->column_type(statement, 1) != PDB_VALUE_INTEGER ||
+            (sip_avoid != 0 && sip_avoid != 1)) {
+        result->result = APP_SETTINGS_BAD_DATA;
+    } else {
+        values.sip_auto_enabled = (int) sip_auto;
+        values.sip_avoid_enabled = (int) sip_avoid;
         if (AppSettingsValues_Normalize(&values, &normalized) != APP_SETTINGS_OK ||
                 strcmp(values.startup_url, normalized.startup_url))
             result->result = APP_SETTINGS_BAD_DATA;
@@ -437,7 +480,8 @@ static unsigned int app_settings_probe_tables(AppSettingsDbApi *api, PDbHandle d
     static const char sql[] =
         "SELECT name FROM sqlite_master WHERE type='table' AND name IN ("
         "'app_settings','app_visits','app_preferences','app_downloads',"
-        "'app_installs','app_update_attempts','app_update_revisions')";
+        "'app_installs','app_update_attempts','app_update_revisions',"
+        "'app_preferences_ui')";
     PDbStmtHandle statement;
     unsigned int mask;
     int rc;
@@ -473,6 +517,7 @@ static unsigned int app_settings_probe_tables(AppSettingsDbApi *api, PDbHandle d
             else if (bytes == 12 && !memcmp(name, "app_installs", 12)) mask |= 16U;
             else if (bytes == 19 && !memcmp(name, "app_update_attempts", 19)) mask |= 32U;
             else if (bytes == 20 && !memcmp(name, "app_update_revisions", 20)) mask |= 64U;
+            else if (bytes == 18 && !memcmp(name, "app_preferences_ui", 18)) mask |= 128U;
         }
     } else {
         app_settings_db_failure(api, db, rc, result);
@@ -493,6 +538,7 @@ static void app_settings_initialize(AppSettingsDbApi *api, PDbHandle db,
     int installs_exist;
     int attempts_exist;
     int revisions_exist;
+    int preferences_ui_exist;
     int rc;
 
     (void) g_settings_exists_sql;
@@ -508,17 +554,20 @@ static void app_settings_initialize(AppSettingsDbApi *api, PDbHandle db,
     installs_exist = (tables & 16U) != 0;
     attempts_exist = (tables & 32U) != 0;
     revisions_exist = (tables & 64U) != 0;
+    preferences_ui_exist = (tables & 128U) != 0;
     if (attempts_exist != revisions_exist || (attempts_exist && !installs_exist)) {
         result->result=APP_SETTINGS_BAD_DATA; return;
     }
     if ((visits_exist && !exists) || (preferences_exist && (!exists || !visits_exist)) ||
             (downloads_exist && (!exists || !visits_exist || !preferences_exist)) ||
-            (installs_exist && (!exists || !visits_exist || !preferences_exist || !downloads_exist))) {
+            (installs_exist && (!exists || !visits_exist || !preferences_exist || !downloads_exist)) ||
+            (preferences_ui_exist && (!exists || !visits_exist || !preferences_exist ||
+             !downloads_exist || !installs_exist || !attempts_exist))) {
         result->result = APP_SETTINGS_BAD_DATA;
         return;
     }
     /* One migration sequence, no private DB metadata access. Legacy row and
-     * visits remain intact; v3 adds the atomic preference snapshot. */
+     * visits remain intact; v3 adds the atomic preference snapshot; v7 adds UI SIP prefs. */
     if (exists) {
         app_settings_read_legacy(api, db, result);
         if (result->result != APP_SETTINGS_OK) return;
@@ -540,14 +589,20 @@ static void app_settings_initialize(AppSettingsDbApi *api, PDbHandle db,
         }
         strcat(script,AppInstallStore_UpdateSchema());
     }
-    rc = api->migration(db, 6, script);
+    if (!preferences_ui_exist) {
+        if (strlen(script)+strlen(g_preferences_ui_schema)>=sizeof(script)) {
+            result->result=APP_SETTINGS_BAD_DATA; return;
+        }
+        strcat(script,g_preferences_ui_schema);
+    }
+    rc = api->migration(db, 7, script);
     if (rc != PDB_OK) {
         app_settings_db_failure(api, db, rc, result);
         return;
     }
     tables = app_settings_probe_tables(api, db, result);
     if (result->result != APP_SETTINGS_OK) return;
-    if ((tables & (16U | 32U | 64U)) != (16U | 32U | 64U)) {
+    if ((tables & (16U | 32U | 64U | 128U)) != (16U | 32U | 64U | 128U)) {
         result->result = APP_SETTINGS_BAD_DATA;
         return;
     }
@@ -867,6 +922,16 @@ static void app_settings_save(AppSettingsDbApi *api, PDbHandle db,
         if (rc == PDB_OK) rc = api->step(statement);
         if (rc != PDB_STEP_DONE) app_settings_db_failure(api, db, rc, result);
         app_settings_finish_statement(api, db, statement, result);
+        statement = NULL;
+    }
+    if (result->result == APP_SETTINGS_OK && job->full_values) {
+        rc = api->prepare(db, g_preferences_ui_write_sql, &statement);
+        if (rc == PDB_OK) rc = api->bind_int(statement, 1, job->values.sip_auto_enabled);
+        if (rc == PDB_OK) rc = api->bind_int(statement, 2, job->values.sip_avoid_enabled);
+        if (rc == PDB_OK) rc = api->step(statement);
+        if (rc != PDB_STEP_DONE) app_settings_db_failure(api, db, rc, result);
+        app_settings_finish_statement(api, db, statement, result);
+        statement = NULL;
     }
     if (result->result == APP_SETTINGS_OK) {
         /* Detect a missing/malformed row or a no-op UPDATE before COMMIT. */
@@ -875,7 +940,9 @@ static void app_settings_save(AppSettingsDbApi *api, PDbHandle db,
                 (strcmp(result->values.startup_url, url) ||
                 (job->full_values &&
                 (result->values.language != job->values.language ||
-                 result->values.javascript_enabled != job->values.javascript_enabled)) ||
+                 result->values.javascript_enabled != job->values.javascript_enabled ||
+                 result->values.sip_auto_enabled != job->values.sip_auto_enabled ||
+                 result->values.sip_avoid_enabled != job->values.sip_avoid_enabled)) ||
                 (!job->full_values && result->start_page != job->start_page)))
             result->result = APP_SETTINGS_BAD_DATA;
     }

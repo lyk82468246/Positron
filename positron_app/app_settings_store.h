@@ -26,6 +26,8 @@ typedef struct AppSettingsValues {
     char startup_url[APP_VISITS_URL_MAX];
     AppSettingsLanguage language;
     int javascript_enabled;
+    int sip_auto_enabled;
+    int sip_avoid_enabled;
 } AppSettingsValues;
 
 typedef struct AppVisitRecord {

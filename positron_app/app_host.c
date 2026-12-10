@@ -42,6 +42,7 @@ void AppHostContext_Init(AppHostContext *context)
     context->document_width = 1;
     context->document_height = 1;
     context->dpi = 96;
+    context->nav_focus_index = -1;
     context->focus_index = -1;
 }
 
@@ -134,6 +135,7 @@ int AppHostContext_ReplacePageWithScript(AppHostContext *context,
     context->document_height = 1;
     context->scroll_x = 0;
     context->scroll_y = 0;
+    context->nav_focus_index = -1;
     context->focus_index = -1;
     context->focus_count = 0;
     context->focus_id[0] = '\0';
@@ -173,6 +175,7 @@ void AppHostContext_ReleasePage(AppHostContext *context)
     context->document_height = 1;
     context->scroll_x = 0;
     context->scroll_y = 0;
+    context->nav_focus_index = -1;
     context->focus_index = -1;
     context->focus_count = 0;
     context->focus_id[0] = '\0';
