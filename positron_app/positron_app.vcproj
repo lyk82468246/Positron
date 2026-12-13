@@ -37,7 +37,7 @@
 				OutputFile="$(OutDir)\positron.exe" LinkIncremental="2"
 				DelayLoadDLLs="$(NOINHERIT)" GenerateDebugInformation="true"
 				ProgramDatabaseFile="$(OutDir)/positron.pdb" SubSystem="0"
-				StackReserveSize="65536" StackCommitSize="4096"
+				StackReserveSize="262144" StackCommitSize="4096"
 				RandomizedBaseAddress="1" DataExecutionPrevention="0" />
 			<Tool Name="VCALinkTool" />
 			<Tool Name="VCXDCMakeTool" />
@@ -78,7 +78,7 @@
 				OutputFile="$(OutDir)\positron.exe" LinkIncremental="1"
 				DelayLoadDLLs="$(NOINHERIT)" GenerateDebugInformation="true"
 				ProgramDatabaseFile="$(OutDir)/positron.pdb" SubSystem="0"
-				StackReserveSize="65536" StackCommitSize="4096"
+				StackReserveSize="262144" StackCommitSize="4096"
 				OptimizeReferences="2" EnableCOMDATFolding="2"
 				RandomizedBaseAddress="1" DataExecutionPrevention="0" />
 			<Tool Name="VCALinkTool" />

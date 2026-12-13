@@ -25,6 +25,7 @@
 
 typedef struct pscript_alloc_header {
     size_t bytes;
+    size_t align_pad; /* keep 8-byte payload alignment for DUK_USE_ALIGN_BY=8 */
 } pscript_alloc_header;
 
 typedef struct pscript_context pscript_context;
@@ -866,7 +867,7 @@ static void *pscript_alloc(void *udata, duk_size_t size)
         return NULL;
     }
     total = sizeof(*header) + bytes;
-    if (!pscript_memory_reserve(ctx, total)) {
+    if (!pscript_memory_reserve(ctx, sizeof(header->bytes) + bytes)) {
         return NULL;
     }
     header = (ctx != NULL && ctx->arena != NULL) ?
@@ -876,7 +877,7 @@ static void *pscript_alloc(void *udata, duk_size_t size)
         return NULL;
     }
     header->bytes = bytes;
-    pscript_add_memory(ctx, total);
+    pscript_add_memory(ctx, sizeof(header->bytes) + bytes);
     return (void *) (header + 1);
 }
 
@@ -900,8 +901,8 @@ static void *pscript_realloc(void *udata, void *ptr, duk_size_t size)
     if (new_bytes > (size_t) -1 - sizeof(*new_header)) {
         return NULL;
     }
-    old_total = sizeof(*old_header) + old_bytes;
-    new_total = sizeof(*new_header) + new_bytes;
+    old_total = sizeof(old_header->bytes) + old_bytes;
+    new_total = sizeof(new_header->bytes) + new_bytes;
     if (new_bytes == 0) {
         if (ctx != NULL && ctx->arena != NULL) {
             pscript_arena_free(ctx->arena, old_header);
@@ -917,8 +918,9 @@ static void *pscript_realloc(void *udata, void *ptr, duk_size_t size)
     }
     new_header = (ctx != NULL && ctx->arena != NULL) ?
             (pscript_alloc_header *) pscript_arena_realloc(ctx->arena,
-                    old_header, new_total) :
-            (pscript_alloc_header *) realloc(old_header, new_total);
+                    old_header, sizeof(*new_header) + new_bytes) :
+            (pscript_alloc_header *) realloc(old_header,
+                    sizeof(*new_header) + new_bytes);
     if (new_header == NULL) {
         return NULL;
     }
@@ -942,7 +944,7 @@ static void pscript_free(void *udata, void *ptr)
         return;
     }
     header = ((pscript_alloc_header *) ptr) - 1;
-    total = sizeof(*header) + header->bytes;
+    total = sizeof(header->bytes) + header->bytes;
     pscript_sub_memory(ctx, total);
     if (ctx != NULL && ctx->arena != NULL) {
         pscript_arena_free(ctx->arena, header);

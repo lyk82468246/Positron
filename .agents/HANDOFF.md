@@ -332,13 +332,7 @@ About 人工复核包的本地证据在 `tmp/device-runs/20261002-103209-fragmen
 
 ### 内部页面自动门
 
-Debug 私有启动自检使用独立 Browser history，不污染实时页面：检查所有来源的 quit 策略、别名只提交一次、16 项及前进栈、反向顺序、HTML 转义、自身过滤、容量拒绝、Core 解析/布局和 history 的 23 个焦点；另读取并解析十份中英文 RCDATA，确认 UTF-8 无 BOM、中文标题非 ASCII。夹具与诊断全部由 _DEBUG 编译隔离。
-
-最终源码的导航门证据在 tmp/device-runs/internal-pages-delivery/navigation/：15/15，通过默认入口、各页面、大小写、末尾斜杠、about 片段与别名章节滚动、旧关键词/controls 查询参数、未知启动地址及启动 quit 拒绝；每次仅一个 history 提交、无脚本，焦点数量符合预期，crash_check=PASS。设备为 480x640、DPI192。包包含最终 Media/TLS ABI 显示；Debug 私有自检在每次启动通过，最终 PID 3811239850 留在 newtab。
-
-外置卡候选 tmp/device-runs/internal-pages-verified/ 曾完整复制 23 文件并启动，但随后同目录文件可枚举却 RAPI 回读返回 device=5，清理工具启动返回 device=2；未归因于页面代码或声称文件已被删除。内部页面原验收使用备用内置目录 \Temp\Positron-device-gate\internal-pages-1002；首次部署前对象存储可用约 23 MiB，最终更新前仍约 8 MiB。最终完整 stage 在 tmp/device-runs/internal-pages-delivery/stage/，23 个文件全部经设备回读 SHA256 核对；旧候选二进制仅在精确清理成功后替换，未变字体因 OS 持有而不删除，直接回读确认匹配。旧性能验收 PID 已被后续清理，不再让用户寻找旧进程。
-
-相邻 test_host 门 tmp/device-runs/20261002-000923-internal-pages-adjacent/ 选择 136,1081,1082,1064,999：预检通过，但 test_host 日志一直为零字节，180 秒超时，清理摘要 failed=0；不是测试 PASS，也没有足够证据归因于特定 DLL。保留诊断目录，不放宽断言。
+Debug 私有启动自检覆盖 quit 策略、别名单次提交、16 项/前进栈、转义、容量、Core 布局、history 23 焦点及 10 份双语 UTF-8 无 BOM RCDATA（全由 `_DEBUG` 隔离）。导航门 `tmp/device-runs/internal-pages-delivery/navigation/` 15/15 PASS（480x640/192 DPI，crash_check=PASS，23 文件回读匹配）；早期外置卡 `device=5` 与相邻 `test_host` 零字节日志失败保留于 Git，不转为通过。
 
 ### 构建与审计边界
 
@@ -409,11 +403,11 @@ profile2 jQuery 超时仍为 FAIL（4649 ms、rc=-4）；隔离
 
 ### 脚本同步阻塞、内部可信字节码缓存与保留的交互基线
 
-有界初始化（Begin/Step/Cancel）与 EXE 16 ms 分批调度保持。`positron_script.dll` 的进程内可信字节码缓存现升级为 ABI 版本 + 全源码逐字节精确 `memcmp` 匹配（48 项 / 单项 384 KiB / 源码+字节码合计 1536 KiB 硬上限，零新增公开 ABI），补充非内存/非超时加载失败时的源码编译回退与可选 dump 失败时 `memory_limited`/`timed_out` 状态恢复，详见 [Script README](../positron_script/README.md#进程内可信字节码缓存)。
+有界初始化（Begin/Step/Cancel）与 EXE 16 ms 分批调度保持。`positron_script.dll` 进程内可信字节码缓存采用 ABI 版本 + 全源码 `memcmp` 精确匹配（48 项 / 384 KiB 单项 / 1536 KiB 合计，零新 ABI），含编译回退与状态恢复，见 [Script README](../positron_script/README.md#进程内可信字节码缓存)。
 
-新增 TEST1388 验证单字节差异零误命中、跨 session 全局/闭包/native 回调隔离、紧堆回退与 OOM 不污染缓存、>48 项 LRU 淘汰及冷热对比：Release `tmp/device-runs/20261127-195540-script-bc-release/`（80–82,86,203,1174,1175,1327,1336,1338,1388,999）12/12 PASS，21.8 KiB 脚本冷/热 317→73 ms（编译 299→48 ms），31 阶段 Browser bootstrap 冷/热 3034→528 ms、最大单步 422→81 ms；Debug `tmp/device-runs/20261127-200044-script-bc-debug-1388/`（不含 203/1338）10/10 PASS，同项脚本 856→186 ms（编译 796→108 ms），bootstrap 9331→1326 ms、最大单步 1279→242 ms。双配置完整日志/Core/crash PASS、holders=0 unavailable=0、0 新增 dump、回收后已删当前远端目录。
+384 KiB 单脚本上限后的三项稳定性加固已落位：`positron_app`/`test_host` ARMV4I 栈预留 64→256 KiB 且 `duk_custom.h` 在 `_WIN32_WCE` 下收紧 Duktape 递归上限（消除 346 KiB `gtag/js` 栈溢出 `Ce121326-01.kdmp`）；`app_script.c` 单脚本错误隔离（仅 `FATAL` 终止，非致命失败即 GC 并续跑，成功过半堆亦 GC）；`duktape.c` `duk__load_func` 省去空 `_Varmap` 与内层模板无用 `.prototype`（热加载省 112 KiB、修 `TEST 1323` OOM），补齐 `positron_script.c` 8 字节 ARM 对齐与 Win32 设置库路径守卫。Win32 Debug/Release 均 37/37 PASS；WM6 Rel `20261213-231609-next222` 9/9 TESTBENCH PASS（15 dump 经核全为仿真器 SD 驱动 `filesys.exe`/`vcefsd.dll`，0 Positron 崩溃）；WM6 实页 `winworldpc.com/home --click "button.navbar-toggler"` 0 新增 dump，jQuery/Bootstrap 正常执行（堆 3.70/峰 4.44 MiB），菜单展开至 `collapse show`（`extent 228x1634→228x2038`）。
 
-冷启动边界诚实保留：Debug `20261127-195701-script-bc-debug` 复现 TEST203 1s 默认预算首步超时（1221 ms，rc=-4）；Debug `20261127-195758-script-bc-debug-pass` 中 TEST1338 分步协议通过、62.6 KiB Bootstrap JS 命中缓存降至 142 ms，仅 89.5 KiB 冷 jQuery 复现既有 profile2 4s 超时（4087 ms，rc=-4）。历史测量与对照见 [脚本阻塞审查](../docs/history/SCRIPT_BLOCKING_REVIEW.md)。
+`TEST 1388` 双配置缓存证据（Rel `20261127-195540` 12/12、Dbg `20261127-200044` 10/10，bootstrap Rel 3034→528 ms、Dbg 9331→1326 ms）及 Debug 冷启动超时基线（`TEST 203`/profile2 jQuery）保留，详见 [脚本阻塞审查](../docs/history/SCRIPT_BLOCKING_REVIEW.md)。
 
 ## 有效边界与设备纪律
 
@@ -423,6 +417,6 @@ WMDC 连接由用户手动完成，只使用当前唯一目标；新部署不覆
 
 ## 路线图复核与唯一下一步
 
-路线图已复核（含 P0 UI/UX、v7 SIP、Core 统一聚焦、`TEST1391` DB 同步、EXE 共享 Cookie Jar、`TEST1392` HTTP 大区缓存、`TEST1393` Core 跨文档 CSS 缓存、`TEST1394` Script Arena、JS 6MiB/384KiB+`WM_HIBERNATE` 回收与 `TEST1395` Image 大区池）。HTTP Cookie 见 [Cookie 验收](../docs/history/HTTP_COOKIE_ACCEPTANCE.md)；EXE 共享 jar Debug `114313` `PASS`。下一步由用户做最新 Release 实机浏览验收并补跑 Debug 门。
+路线图已复核（含 P0 UI/UX、v7 SIP、Core 统一聚焦、`TEST1391` DB 同步、EXE 共享 Cookie Jar、`TEST1392` HTTP 大区缓存、`TEST1393` Core 跨文档 CSS 缓存、`TEST1394` Script Arena、JS 6MiB/384KiB+`WM_HIBERNATE` 回收、`TEST1395` Image 大区池及本批 JS 稳定性加固）。HTTP Cookie 见 [Cookie 验收](../docs/history/HTTP_COOKIE_ACCEPTANCE.md)；EXE 共享 jar Debug `114313` `PASS`。下一步由用户做最新 Release 实机交互验收（含 WinWorldPC 按钮/折叠菜单），验收后推进 P3 工程基建。
 
-全栈性能与 `0x42000000+` 大区（0 dump）：Core CSS 缓存 `TEST1393` 双配置 5/5；Script Arena `TEST1394` 双配置 PASS；JS 堆放宽至 6MiB/上限 8MiB、单脚本 384KiB、EXE 接 `WM_HIBERNATE`（`PHttp_TrimCaches`/`PCore_TrimCaches`/全标签 GC），Rel `\Temp` `153209` 10/10 PASS；Image 大区池（32KiB–8MiB 页池+2M px/2MiB SVG）Rel `\Temp` `20261213-153850` `1314-1319,1392-1395,999` 11/11 PASS（HTTP/Script/Image 三大区共存、已删目录）；Debug 正式编过待清空间补跑设备门。
+全栈性能与 `0x42000000+` 大区（0 dump）：Core CSS 缓存 `TEST1393` 双配置 5/5；Script Arena `TEST1394` 双配置 PASS；JS 堆放宽至 6MiB/上限 8MiB、单脚本 384KiB、EXE 接 `WM_HIBERNATE`（`PHttp_TrimCaches`/`PCore_TrimCaches`/全标签 GC），Rel `\Temp` `153209` 10/10 PASS；Image 大区池（32KiB–8MiB 页池+2M px/2MiB SVG）Rel `\Temp` `20261213-153850` `1314-1319,1392-1395,999` 11/11 PASS（HTTP/Script/Image 三大区共存、已删目录）；JS 稳定性加固已过四配置全编（Win32/WM6 Debug+Release 0 错误）、Win32 37/37 与 WM6 Release 9/9 及 WinWorldPC 实页点按 0 新增 dump。

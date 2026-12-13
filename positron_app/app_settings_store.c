@@ -1135,10 +1135,16 @@ int AppSettingsStore_Create(const WCHAR *dll_path, const char *database_path,
     size_t dll_length;
     size_t path_length;
 
-    if (dll_path == NULL || database_path == NULL || out_store == NULL ||
-            dll_path[0] != L'\\' ||
+    if (dll_path == NULL || database_path == NULL || out_store == NULL)
+        return APP_SETTINGS_INVALID;
+#ifdef _WIN32_WCE
+    if (dll_path[0] != L'\\' ||
             (database_path[0] != '\\' && strcmp(database_path, ":memory:") != 0))
         return APP_SETTINGS_INVALID;
+#else
+    if (dll_path[0] == L'\0' || database_path[0] == '\0')
+        return APP_SETTINGS_INVALID;
+#endif
     for (dll_length = 0; dll_length < APP_SETTINGS_PATH_MAX &&
             dll_path[dll_length] != L'\0'; ++dll_length) { }
     for (path_length = 0; path_length < APP_SETTINGS_PATH_MAX &&

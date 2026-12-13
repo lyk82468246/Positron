@@ -214,7 +214,7 @@ Browser 的默认页面 JS 预算维持 `1.5 MiB`，应用级/上限已借 `0x42
 
 #### Performance. 全栈性能改进纵切
 
-**状态：Waves 1–3、Phase 4–6、方案 A、Core 跨文档 CSS 缓存（`TEST 1393`）、HTTP/Script/Image 三大 `0x42000000+` 大内存区池（`TEST 1392`/`1394`/`1395`）、JS 6 MiB/384 KiB 放宽与 EXE `WM_HIBERNATE` 低内存回收（`PHttp_TrimCaches`/`PCore_TrimCaches`/全标签 GC）均已通过 Release 真机门（10/10、11/11 PASS）。** 下一步做最新 Release 实机浏览体验验收，按需补跑 Debug 门或将 Media 大缓冲迁入大区；详见 [性能改进路线图](../docs/PERFORMANCE_PLAN.md) 与 [性能堵点审计](../docs/history/PERFORMANCE_BOTTLENECK_AUDIT.md)。
+**状态：Waves 1–3、Phase 4–6、方案 A、Core 跨文档 CSS 缓存（`TEST 1393`）、HTTP/Script/Image 三大 `0x42000000+` 大内存区池（`TEST 1392`/`1394`/`1395`）、JS 6 MiB/384 KiB 放宽、EXE `WM_HIBERNATE` 低内存回收与随后的 JS 稳定性加固（ARMV4I 256 KiB 栈 + Duktape WinCE 递归上限 + 单脚本错误隔离/脚本间 GC + 字节码加载器 `_Varmap`/inner `.prototype` 去膨胀 + 8 字节对齐）均已完成并通过 Win32 Debug/Release（37/37）与 WM6 Release 回归及 WinWorldPC 实页点击验证。** 下一步由用户做最新 Release 实机浏览体验验收，随后推进 P3 工程基建；详见 [性能改进路线图](../docs/PERFORMANCE_PLAN.md) 与 [性能堵点审计](../docs/history/PERFORMANCE_BOTTLENECK_AUDIT.md)。
 
 #### Engineering. WM/CE 工程基建与 VS2008 Win32 双目标敏捷迭代
 

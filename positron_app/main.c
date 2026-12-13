@@ -4122,8 +4122,13 @@ static int app_settings_start(HWND hwnd)
     int rc;
 
     count = GetModuleFileNameW(NULL, executable, APP_SETTINGS_PATH_MAX);
+#ifdef _WIN32_WCE
     if (!count || count >= APP_SETTINGS_PATH_MAX || executable[0] != L'\\')
         return APP_SETTINGS_PLATFORM_FAILED;
+#else
+    if (!count || count >= APP_SETTINGS_PATH_MAX)
+        return APP_SETTINGS_PLATFORM_FAILED;
+#endif
     slash = wcsrchr(executable, L'\\');
     if (slash == NULL) return APP_SETTINGS_PLATFORM_FAILED;
     directory_length = (int) (slash - executable) + 1;

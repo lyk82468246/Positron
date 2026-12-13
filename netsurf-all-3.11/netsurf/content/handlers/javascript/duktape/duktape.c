@@ -14808,7 +14808,7 @@ static duk_uint8_t *duk__dump_func(duk_hthread *thr, duk_hcompfunc *func, duk_bu
 		DUK_ASSERT((duk_size_t) (p_end - p) >= (duk_size_t) (n)); \
 	} while (0)
 
-static const duk_uint8_t *duk__load_func(duk_hthread *thr, const duk_uint8_t *p, const duk_uint8_t *p_end) {
+static const duk_uint8_t *duk__load_func(duk_hthread *thr, const duk_uint8_t *p, const duk_uint8_t *p_end, duk_bool_t is_inner) {
 	duk_hcompfunc *h_fun;
 	duk_hbuffer *h_data;
 	duk_size_t data_size;
@@ -14943,7 +14943,7 @@ static const duk_uint8_t *duk__load_func(duk_hthread *thr, const duk_uint8_t *p,
 
 	/* Load inner functions to value stack, but don't yet copy to buffer. */
 	for (n = count_funcs; n > 0; n--) {
-		p = duk__load_func(thr, p, p_end);
+		p = duk__load_func(thr, p, p_end, 1);
 		if (p == NULL) {
 			goto format_error;
 		}
@@ -15050,7 +15050,7 @@ static const duk_uint8_t *duk__load_func(duk_hthread *thr, const duk_uint8_t *p,
 	duk_xdef_prop_stridx_short(thr, -2, DUK_STRIDX_FILE_NAME, DUK_PROPDESC_FLAGS_C);
 #endif /* DUK_USE_FUNC_FILENAME_PROPERTY */
 
-	if (DUK_HOBJECT_HAS_CONSTRUCTABLE((duk_hobject *) h_fun)) {
+	if (!is_inner && DUK_HOBJECT_HAS_CONSTRUCTABLE((duk_hobject *) h_fun)) {
 		/* Restore empty external .prototype only for constructable
 		 * functions.  The prototype object should inherit from
 		 * Object.prototype.
@@ -15071,7 +15071,9 @@ static const duk_uint8_t *duk__load_func(duk_hthread *thr, const duk_uint8_t *p,
 	duk_xdef_prop_stridx_short(thr, -2, DUK_STRIDX_INT_PC2LINE, DUK_PROPDESC_FLAGS_WC);
 #endif /* DUK_USE_PC2LINE */
 
-	duk_push_bare_object(thr); /* _Varmap */
+	/* Omit empty _Varmap to match duk_js_compiler.c and avoid heap bloat
+	 * when loading cached bytecode functions. */
+	n = 0;
 	for (;;) {
 		/* XXX: awkward */
 		p = duk__load_string_raw(thr, p);
@@ -15079,12 +15081,19 @@ static const duk_uint8_t *duk__load_func(duk_hthread *thr, const duk_uint8_t *p,
 			duk_pop(thr);
 			break;
 		}
+		if (n == 0) {
+			duk_push_bare_object(thr); /* _Varmap */
+			duk_insert(thr, -2);
+		}
 		tmp32 = DUK_RAW_READINC_U32_BE(p);
 		duk_push_u32(thr, tmp32);
 		duk_put_prop(thr, -3);
+		n++;
 	}
-	duk_compact_m1(thr);
-	duk_xdef_prop_stridx_short(thr, -2, DUK_STRIDX_INT_VARMAP, DUK_PROPDESC_FLAGS_NONE);
+	if (n > 0) {
+		duk_compact_m1(thr);
+		duk_xdef_prop_stridx_short(thr, -2, DUK_STRIDX_INT_VARMAP, DUK_PROPDESC_FLAGS_NONE);
+	}
 
 	/* _Formals may have been missing in the original function, which is
 	 * handled using a marker length.
@@ -15167,7 +15176,7 @@ DUK_EXTERNAL void duk_load_function(duk_hthread *thr) {
 	}
 	p++;
 
-	p = duk__load_func(thr, p, p_end);
+	p = duk__load_func(thr, p, p_end, 0);
 	if (p == NULL) {
 		goto format_error;
 	}

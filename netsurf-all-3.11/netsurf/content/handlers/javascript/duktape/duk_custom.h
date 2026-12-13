@@ -28,6 +28,21 @@
  * timezone-aware formatting is not part of this first standalone ABI. */
 #undef DUK_USE_DATE_TZO_WINDOWS
 #define DUK_USE_DATE_TZO_WINDOWS_NO_DST
+
+/* Bound C-stack recursion safely inside WinCE's 256 KiB thread stack so
+ * deeply nested scripts throw RangeError instead of STATUS_STACK_OVERFLOW. */
+#undef DUK_USE_COMPILER_RECLIMIT
+#define DUK_USE_COMPILER_RECLIMIT 200
+#undef DUK_USE_NATIVE_CALL_RECLIMIT
+#define DUK_USE_NATIVE_CALL_RECLIMIT 128
+#undef DUK_USE_JSON_DEC_RECLIMIT
+#define DUK_USE_JSON_DEC_RECLIMIT 128
+#undef DUK_USE_JSON_ENC_RECLIMIT
+#define DUK_USE_JSON_ENC_RECLIMIT 128
+#undef DUK_USE_REGEXP_COMPILER_RECLIMIT
+#define DUK_USE_REGEXP_COMPILER_RECLIMIT 256
+#undef DUK_USE_REGEXP_EXECUTOR_RECLIMIT
+#define DUK_USE_REGEXP_EXECUTOR_RECLIMIT 256
 #endif
 
 #ifndef HAVE_STRPTIME

@@ -2499,9 +2499,18 @@ int AppScript_ExecuteStep(AppScriptContext *context, int allow_external,
                             type, "runtime-error", result);
 #endif
                     errors++;
-                    if (result == PSCRIPT_ERROR_TIMEOUT ||
-                            result == PSCRIPT_ERROR_MEMORY_LIMIT ||
-                            result == PSCRIPT_ERROR_FATAL) {
+                    if (result == PSCRIPT_ERROR_FATAL) {
+                        free(source);
+                        free(type);
+                        (void) PBrowser_ScriptSessionSetCurrentScriptIndex(
+                                context->session, -1);
+                        return -1;
+                    }
+                    /* Isolate per-script timeout/OOM/eval errors: reclaim any
+                     * garbage left by the failed script and keep running later
+                     * scripts (e.g. jQuery/Bootstrap after an ad/tag failure). */
+                    if (PBrowser_ScriptSessionCollectGarbage(
+                            context->session) != PSCRIPT_OK) {
                         free(source);
                         free(type);
                         (void) PBrowser_ScriptSessionSetCurrentScriptIndex(
@@ -2514,6 +2523,22 @@ int AppScript_ExecuteStep(AppScriptContext *context, int allow_external,
                             type, "executed", result);
 #endif
                     executed++;
+                    {
+                        unsigned long used = PBrowser_ScriptSessionMemoryUsed(
+                                context->session);
+                        unsigned long limit = PBrowser_ScriptSessionMemoryLimit(
+                                context->session);
+                        if (limit > 0 && used >= (limit >> 1)) {
+                            if (PBrowser_ScriptSessionCollectGarbage(
+                                    context->session) != PSCRIPT_OK) {
+                                free(source);
+                                free(type);
+                                (void) PBrowser_ScriptSessionSetCurrentScriptIndex(
+                                        context->session, -1);
+                                return -1;
+                            }
+                        }
+                    }
                 }
             }
         }
