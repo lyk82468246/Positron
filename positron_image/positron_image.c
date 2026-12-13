@@ -14,6 +14,7 @@
 #endif
 #include "positron_image.h"
 #include "pimage_raster.h"
+#include "pimage_arena.h"
 
 typedef struct pimage_svg {
     struct svgtiny_diagram *diagram;
@@ -979,8 +980,9 @@ static int pimage_svg_viewbox_dimension(double value)
 BOOL WINAPI DllMain(HANDLE instance, DWORD reason, LPVOID reserved)
 {
     (void) instance;
-    (void) reason;
-    (void) reserved;
+    if (reason == DLL_PROCESS_DETACH && reserved == NULL) {
+        pimage_large_shutdown();
+    }
     return TRUE;
 }
 

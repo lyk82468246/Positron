@@ -116,6 +116,8 @@
 		</File>
 		<File RelativePath=".\pimage_raster.h" />
 		<File RelativePath=".\pimage_jpeg.h" />
+		<File RelativePath=".\pimage_arena.h" />
+		<File RelativePath=".\pimage_arena.c" />
 		<File RelativePath=".\positron_image.c" />
 		<File RelativePath=".\positron_image.h" />
 	</Files>

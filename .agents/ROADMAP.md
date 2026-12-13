@@ -239,7 +239,7 @@ Browser 的旧 ABI/1.5 MiB 默认和应用 3 MiB 上限保持不变。菜单作�
 
 #### Performance. 全栈性能改进纵切
 
-**状态：Waves 1–3、Phase 4–6、方案 A、`positron_core` 跨文档 CSS 缓存（`TEST 1393`）、`positron_script` `0x42000000+` Arena（`TEST 1394`）及 `positron_http` `0x42000000+` 4 KiB 页池缓存（64 槽/512 KiB/4 MiB，按需 `MEM_COMMIT`/`MEM_DECOMMIT`，`TEST 1392` Release 7/7 PASS，零新 ABI）均已落地。** 下一步可评估放宽由 `0x42000000+` 支撑的预算（Browser JS 堆、Image 大图解码、Media 缓冲）、接入 `WM_HIBERNATE` 低内存回收，或补跑 Debug 设备门与实机浏览验收；详见 [性能改进路线图](../docs/PERFORMANCE_PLAN.md) 与 [性能堵点审计](../docs/history/PERFORMANCE_BOTTLENECK_AUDIT.md)。
+**状态：Waves 1–3、Phase 4–6、方案 A、Core 跨文档 CSS 缓存（`TEST 1393`）、HTTP/Script/Image 三大 `0x42000000+` 大内存区池（`TEST 1392`/`1394`/`1395`）、JS 6 MiB/384 KiB 放宽与 EXE `WM_HIBERNATE` 低内存回收（`PHttp_TrimCaches`/`PCore_TrimCaches`/全标签 GC）均已通过 Release 真机门（10/10、11/11 PASS）。** 下一步做最新 Release 实机浏览体验验收，按需补跑 Debug 门或将 Media 大缓冲迁入大区；详见 [性能改进路线图](../docs/PERFORMANCE_PLAN.md) 与 [性能堵点审计](../docs/history/PERFORMANCE_BOTTLENECK_AUDIT.md)。
 
 #### Runtime. 纯资源应用与隔离存储
 

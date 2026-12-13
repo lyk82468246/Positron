@@ -31,9 +31,10 @@ static float pimage_acosf(float value) { return (float) acos((double) value); }
 #undef acosf
 
 #include "pimage_raster.h"
+#include "pimage_arena.h"
 
-#define PIMAGE_RASTER_MAX_PIXELS 1048576
-#define PIMAGE_RASTER_CACHE_MAX_BYTES 524288
+#define PIMAGE_RASTER_MAX_PIXELS 2097152
+#define PIMAGE_RASTER_CACHE_MAX_BYTES (2 * 1024 * 1024)
 
 #define PIMAGE_ITEM_PATHS 1
 #define PIMAGE_ITEM_TEXT 2
@@ -570,7 +571,7 @@ static int pimage_draw_path_batch(pimage_raster_image *image,
         nsvg_image.width = image->width;
         nsvg_image.height = image->height;
         nsvg_image.shapes = item->shapes;
-        rgba = (unsigned char *) malloc(bytes);
+        rgba = (unsigned char *) pimage_large_alloc(bytes);
         if (rgba == NULL) {
             return 0;
         }
@@ -588,7 +589,7 @@ static int pimage_draw_path_batch(pimage_raster_image *image,
         bitmap = CreateDIBSection(hdc, &bitmap_info, DIB_RGB_COLORS,
                 (void **) &dib_bits, NULL, 0);
         if (bitmap == NULL || dib_bits == NULL) {
-            free(rgba);
+            pimage_large_free(rgba);
             if (bitmap != NULL) { DeleteObject(bitmap); }
             return 0;
         }
@@ -622,7 +623,7 @@ static int pimage_draw_path_batch(pimage_raster_image *image,
                 target += 4;
             }
         }
-        free(rgba);
+        pimage_large_free(rgba);
     }
 
     memory_dc = CreateCompatibleDC(hdc);

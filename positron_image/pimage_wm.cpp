@@ -14,6 +14,7 @@
 #include <string.h>
 
 #include "pimage_jpeg.h"
+#include "pimage_arena.h"
 #include "positron_image.h"
 
 typedef struct pimage_bitmap {
@@ -150,7 +151,7 @@ extern "C" PIMAGE_API int PImage_CreateBitmapFromMemory(const char *data,
         pimage_bitmap_set_error(PIMAGE_BITMAP_STAGE_MEMORY, E_OUTOFMEMORY);
         return PIMAGE_ERROR_MEMORY;
     }
-    bitmap->encoded = malloc((size_t) len);
+    bitmap->encoded = pimage_large_alloc((size_t) len);
     if (bitmap->encoded == NULL) {
         free(bitmap);
         pimage_bitmap_set_error(PIMAGE_BITMAP_STAGE_MEMORY, E_OUTOFMEMORY);
@@ -162,7 +163,7 @@ extern "C" PIMAGE_API int PImage_CreateBitmapFromMemory(const char *data,
     hr = pimage_bitmap_com_init(&bitmap->did_com_init);
     if (FAILED(hr)) {
         pimage_bitmap_set_error(PIMAGE_BITMAP_STAGE_COM_INIT, hr);
-        free(bitmap->encoded);
+        pimage_large_free(bitmap->encoded);
         free(bitmap);
         return PIMAGE_ERROR_PLATFORM;
     }
@@ -185,7 +186,7 @@ extern "C" PIMAGE_API int PImage_CreateBitmapFromMemory(const char *data,
         if (bitmap->did_com_init) {
             CoUninitialize();
         }
-        free(bitmap->encoded);
+        pimage_large_free(bitmap->encoded);
         free(bitmap);
         return PIMAGE_ERROR_PLATFORM;
     }
@@ -199,7 +200,7 @@ extern "C" PIMAGE_API int PImage_CreateBitmapFromMemory(const char *data,
         if (bitmap->did_com_init) {
             CoUninitialize();
         }
-        free(bitmap->encoded);
+        pimage_large_free(bitmap->encoded);
         free(bitmap);
         return PIMAGE_ERROR_PLATFORM;
     }
@@ -275,7 +276,7 @@ extern "C" PIMAGE_API int PImage_CreateBitmapFromPixels(
         pimage_bitmap_set_error(PIMAGE_BITMAP_STAGE_MEMORY, E_OUTOFMEMORY);
         return PIMAGE_ERROR_MEMORY;
     }
-    bitmap->encoded = calloc(1, storage_size);
+    bitmap->encoded = pimage_large_calloc(storage_size);
     if (bitmap->encoded == NULL) {
         free(bitmap);
         pimage_bitmap_set_error(PIMAGE_BITMAP_STAGE_MEMORY, E_OUTOFMEMORY);
@@ -294,7 +295,7 @@ extern "C" PIMAGE_API int PImage_CreateBitmapFromPixels(
     hr = pimage_bitmap_com_init(&bitmap->did_com_init);
     if (FAILED(hr)) {
         pimage_bitmap_set_error(PIMAGE_BITMAP_STAGE_COM_INIT, hr);
-        free(bitmap->encoded);
+        pimage_large_free(bitmap->encoded);
         free(bitmap);
         return PIMAGE_ERROR_PLATFORM;
     }
@@ -325,7 +326,7 @@ extern "C" PIMAGE_API int PImage_CreateBitmapFromPixels(
         if (bitmap->did_com_init) {
             CoUninitialize();
         }
-        free(bitmap->encoded);
+        pimage_large_free(bitmap->encoded);
         free(bitmap);
         return PIMAGE_ERROR_PLATFORM;
     }
@@ -338,7 +339,7 @@ extern "C" PIMAGE_API int PImage_CreateBitmapFromPixels(
         if (bitmap->did_com_init) {
             CoUninitialize();
         }
-        free(bitmap->encoded);
+        pimage_large_free(bitmap->encoded);
         free(bitmap);
         return PIMAGE_ERROR_PLATFORM;
     }
@@ -428,7 +429,7 @@ extern "C" PIMAGE_API void PImage_FreeBitmap(PIMAGE_BITMAP handle)
     if (bitmap->image != NULL) {
         bitmap->image->Release();
     }
-    free(bitmap->encoded);
+    pimage_large_free(bitmap->encoded);
     if (bitmap->did_com_init) {
         CoUninitialize();
     }

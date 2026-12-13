@@ -228,6 +228,7 @@
 			<File RelativePath=".\http_cache_tests.c"></File>
 			<File RelativePath=".\css_cache_tests.c"></File>
 			<File RelativePath=".\script_arena_tests.c"></File>
+			<File RelativePath=".\image_arena_tests.c"></File>
 			<File RelativePath=".\http_probe_tests.c"></File>
 		</Filter>
 		<Filter

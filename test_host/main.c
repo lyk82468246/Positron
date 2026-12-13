@@ -72,6 +72,9 @@ extern const char* test1393_css_cache_summary(void);
 extern BOOL test1394_script_arena_contract(void);
 extern const char* test1394_script_arena_last_error(void);
 extern const char* test1394_script_arena_summary(void);
+extern BOOL test1395_image_arena_contract(void);
+extern const char* test1395_image_arena_last_error(void);
+extern const char* test1395_image_arena_summary(void);
 extern BOOL test1312_media_wav_callback_contract(void);
 extern BOOL test1331_media_io_pcm_contract(void (*progress)(const char *));
 extern const char *test1331_media_last_error(void);
@@ -1443,7 +1446,19 @@ static BOOL test1394_script_arena_guarded(void)
     return ok;
 }
 
-#define TEST_MAX_NUMBER 1394
+static BOOL test1395_image_arena_guarded(void)
+{
+    BOOL ok;
+    ok = FALSE;
+    __try {
+        ok = test1395_image_arena_contract();
+    } __except(media_log_exception(GetExceptionInformation())) {
+        ok = FALSE;
+    }
+    return ok;
+}
+
+#define TEST_MAX_NUMBER 1395
 #define TEST_COMPLETION_BEEP_NUMBER 999
 
 /* The Browser native-EDIT transaction stores input data in a bounded
@@ -118716,6 +118731,11 @@ static int run_configured_tests(const unsigned char *selected,
             ok = test1394_script_arena_guarded();
             if (ok) { show_info(L"TEST 1394 OK", test1394_script_arena_summary()); }
             else { show_error(L"TEST 1394 FAIL", test1394_script_arena_last_error()); }
+            break;
+        case 1395:
+            ok = test1395_image_arena_guarded();
+            if (ok) { show_info(L"TEST 1395 OK", test1395_image_arena_summary()); }
+            else { show_error(L"TEST 1395 FAIL", test1395_image_arena_last_error()); }
             break;
         case 1389:
             ok = test1389_media_contract_guarded();

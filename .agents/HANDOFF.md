@@ -423,6 +423,6 @@ WMDC 连接由用户手动完成，只使用当前唯一目标；新部署不覆
 
 ## 路线图复核与唯一下一步
 
-路线图已复核（含 P0 UI/UX、v7 SIP、Core 统一聚焦、`TEST1391` DB 同步、`EXE` 共享 Cookie Jar、`TEST1392` HTTP 大区缓存、`TEST1393` Core 跨文档 CSS 缓存与 `TEST1394` Script Arena）。HTTP Cookie 见 [Cookie 验收](../docs/history/HTTP_COOKIE_ACCEPTANCE.md)；EXE 共享 jar Debug `20261213-114313-app-cookie-session/app-cookie-pass/` `PASS`（12/12、0 dump），Rel `114927` 3/3 PASS。下一步可放宽大区支撑预算、接 `WM_HIBERNATE` 或做 Release 实机体验验收。
+路线图已复核（含 P0 UI/UX、v7 SIP、Core 统一聚焦、`TEST1391` DB 同步、EXE 共享 Cookie Jar、`TEST1392` HTTP 大区缓存、`TEST1393` Core 跨文档 CSS 缓存、`TEST1394` Script Arena、JS 6MiB/384KiB+`WM_HIBERNATE` 回收与 `TEST1395` Image 大区池）。HTTP Cookie 见 [Cookie 验收](../docs/history/HTTP_COOKIE_ACCEPTANCE.md)；EXE 共享 jar Debug `114313` `PASS`。下一步由用户做最新 Release 实机浏览验收并补跑 Debug 门。
 
-全栈性能零新 ABI、0 dump：`TEST1393` 双配置 5/5 PASS（Dbg `143754` 99KiB 68→12ms；Rel `143904` 22→6ms）；`TEST1394` `\Temp` 双配置 PASS（Rel `151109` 9/9 已删目录；Dbg `151342` 8/8 `preserved_cleanup_failed`）；HTTP 缓存迁入 `0x42000000+` 4KiB 页池并扩至 64槽/512KiB/4MiB（按需 `MEM_COMMIT`/`DECOMMIT`）：Rel `\Temp` `20261213-152132` 7/7 PASS（300K=`+304K→0K`，Script 共存 `0x52C00000`，已删目录）；Debug 编过但受外置卡 `device=126` 与 `\Temp` 13.46MiB 阻塞待补跑。
+全栈性能与 `0x42000000+` 大区（0 dump）：Core CSS 缓存 `TEST1393` 双配置 5/5；Script Arena `TEST1394` 双配置 PASS；JS 堆放宽至 6MiB/上限 8MiB、单脚本 384KiB、EXE 接 `WM_HIBERNATE`（`PHttp_TrimCaches`/`PCore_TrimCaches`/全标签 GC），Rel `\Temp` `153209` 10/10 PASS；Image 大区池（32KiB–8MiB 页池+2M px/2MiB SVG）Rel `\Temp` `20261213-153850` `1314-1319,1392-1395,999` 11/11 PASS（HTTP/Script/Image 三大区共存、已删目录）；Debug 正式编过待清空间补跑设备门。
