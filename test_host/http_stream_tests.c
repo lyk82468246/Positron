@@ -1,6 +1,6 @@
 /* Public DLL consumer: bounded loopback server, sink, threads and assertions. */
-#include <windows.h>
 #include <winsock2.h>
+#include <windows.h>
 #include <stdio.h>
 #include <string.h>
 #include "positron_http.h"

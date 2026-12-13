@@ -643,12 +643,22 @@ BOOL test1392_http_cache_contract(void)
             "large-300k warm hit failed");
     PHttp_FreeResponse(resp); resp = NULL;
     commit_after = hcache_large_commit_bytes();
+#ifdef _WIN32_WCE
     HCACHE_CHECK(commit_after >= commit_before + (300UL * 1024UL),
             "HTTP 300KiB cache entry not committed in 0x42000000+");
+#endif
     PHttp_TrimCaches();
     commit_cleared = hcache_large_commit_bytes();
+#ifdef _WIN32_WCE
     HCACHE_CHECK(commit_cleared <= commit_before,
             "PHttp_TrimCaches did not MEM_DECOMMIT 0x42000000+ pages");
+#else
+    (void)commit_cleared;
+    resp = PHttp_GetUrl(url, NULL);
+    HCACHE_CHECK(resp != NULL && resp->status_code == 200 && srv->hits_large300k == 2,
+            "PHttp_TrimCaches did not evict 300KiB entry");
+    PHttp_FreeResponse(resp); resp = NULL;
+#endif
 
     _snprintf(g_hcache_summary, sizeof(g_hcache_summary) - 1,
             "HTTP cache OK (HTTP %lums/5x=%lums; HTTPS %lums/5x=%lums; 0x42000000+ 300K=+%luK->0K).",

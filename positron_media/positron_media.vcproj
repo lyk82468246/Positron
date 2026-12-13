@@ -9,6 +9,9 @@
 	TargetFrameworkVersion="196613">
 	<Platforms>
 		<Platform Name="Windows Mobile 6 Professional SDK (ARMV4I)" />
+		<Platform
+			Name="Win32"
+		/>
 	</Platforms>
 	<ToolFiles />
 	<Configurations>
@@ -41,18 +44,53 @@
 			<DeploymentTool ForceDirty="-1" RemoteDirectory="" RegisterOutput="0" AdditionalFiles="" />
 			<DebuggerTool />
 		</Configuration>
+		<Configuration Name="Debug|Win32"
+			OutputDirectory="bin\Win32\$(ConfigurationName)"
+			IntermediateDirectory="bin\Win32\$(ConfigurationName)"
+			ConfigurationType="2" CharacterSet="1">
+			<Tool Name="VCPreBuildEventTool" />
+			<Tool Name="VCCLCompilerTool" Optimization="0"
+				AdditionalIncludeDirectories=".;.\ffmpeg_config;..\third_party\ffmpeg-3.4.14;..\compat_win32"
+				PreprocessorDefinitions="_DEBUG;WIN32;DEBUG;_WINDOWS;_USRDLL;POSITRON_MEDIA_EXPORTS;_UNICODE;UNICODE;_CRT_SECURE_NO_WARNINGS"
+				MinimalRebuild="true" RuntimeLibrary="1" UsePrecompiledHeader="0"
+				WarningLevel="3" DebugInformationFormat="3" CompileAs="1" />
+			<Tool Name="VCResourceCompilerTool" PreprocessorDefinitions="_DEBUG;WIN32" Culture="2052" AdditionalIncludeDirectories="$(IntDir)" />
+			<Tool Name="VCLinkerTool" AdditionalDependencies="ole32.lib strmiids.lib winmm.lib" OutputFile="$(OutDir)\positron_media.dll" LinkIncremental="2" DelayLoadDLLs="$(NOINHERIT)" GenerateDebugInformation="true" ProgramDatabaseFile="$(OutDir)\positron_media.pdb" SubSystem="2"
+				TargetMachine="1" RandomizedBaseAddress="1" DataExecutionPrevention="0" ImportLibrary="$(OutDir)\positron_media.lib" />
+		</Configuration>
+		<Configuration Name="Release|Win32"
+			OutputDirectory="bin\Win32\$(ConfigurationName)"
+			IntermediateDirectory="bin\Win32\$(ConfigurationName)"
+			ConfigurationType="2" CharacterSet="1">
+			<Tool Name="VCPreBuildEventTool" />
+			<Tool Name="VCCLCompilerTool" Optimization="2" FavorSizeOrSpeed="2"
+				AdditionalIncludeDirectories=".;.\ffmpeg_config;..\third_party\ffmpeg-3.4.14;..\compat_win32"
+				PreprocessorDefinitions="NDEBUG;WIN32;_WINDOWS;_USRDLL;POSITRON_MEDIA_EXPORTS;_UNICODE;UNICODE;_CRT_SECURE_NO_WARNINGS"
+				RuntimeLibrary="0" UsePrecompiledHeader="0" WarningLevel="3" DebugInformationFormat="3" CompileAs="1" />
+			<Tool Name="VCResourceCompilerTool" PreprocessorDefinitions="NDEBUG;WIN32" Culture="2052" AdditionalIncludeDirectories="$(IntDir)" />
+			<Tool Name="VCLinkerTool" AdditionalDependencies="ole32.lib strmiids.lib winmm.lib" OutputFile="$(OutDir)\positron_media.dll" LinkIncremental="1" DelayLoadDLLs="$(NOINHERIT)" GenerateDebugInformation="true" ProgramDatabaseFile="$(OutDir)\positron_media.pdb" SubSystem="2"
+				TargetMachine="1" OptimizeReferences="2" EnableCOMDATFolding="2" RandomizedBaseAddress="1" DataExecutionPrevention="0" ImportLibrary="$(OutDir)\positron_media.lib" />
+		</Configuration>
 	</Configurations>
 	<References />
 	<Files>
 		<File RelativePath=".\positron_media.c" />
-		<File RelativePath=".\positron_media_ffmpeg.c" />
-		<File RelativePath=".\pmedia_ffmpeg_runtime.c" />
+		<File RelativePath=".\positron_media_ffmpeg.c">
+			<FileConfiguration Name="Debug|Win32" ExcludedFromBuild="true"><Tool Name="VCCLCompilerTool" /></FileConfiguration>
+			<FileConfiguration Name="Release|Win32" ExcludedFromBuild="true"><Tool Name="VCCLCompilerTool" /></FileConfiguration>
+		</File>
+		<File RelativePath=".\pmedia_ffmpeg_runtime.c">
+			<FileConfiguration Name="Debug|Win32" ExcludedFromBuild="true"><Tool Name="VCCLCompilerTool" /></FileConfiguration>
+			<FileConfiguration Name="Release|Win32" ExcludedFromBuild="true"><Tool Name="VCCLCompilerTool" /></FileConfiguration>
+		</File>
 		<File RelativePath=".\pmedia_waveout.c" />
 		<File RelativePath=".\positron_media_ffmpeg.h" />
 		<File RelativePath=".\pmedia_waveout.h" />
 		<File RelativePath=".\positron_media_system.cpp">
 			<FileConfiguration Name="Debug|Windows Mobile 6 Professional SDK (ARMV4I)"><Tool Name="VCCLCompilerTool" CompileAs="2" /></FileConfiguration>
+			<FileConfiguration Name="Debug|Win32"><Tool Name="VCCLCompilerTool" CompileAs="2" /></FileConfiguration>
 			<FileConfiguration Name="Release|Windows Mobile 6 Professional SDK (ARMV4I)"><Tool Name="VCCLCompilerTool" CompileAs="2" /></FileConfiguration>
+			<FileConfiguration Name="Release|Win32"><Tool Name="VCCLCompilerTool" CompileAs="2" /></FileConfiguration>
 		</File>
 		<File RelativePath=".\positron_media.h" />
 	</Files>

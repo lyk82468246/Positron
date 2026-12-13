@@ -32,7 +32,12 @@
 #include <stdio.h>
 #include <stdlib.h>     /* malloc / free for fetched-CSS buffers */
 #include <wchar.h>
+#ifdef _WIN32_WCE
 #include <aygshell.h>   /* SHFullScreen / SHSipPreference - control the SIP */
+#define TH_GETPROC(mod, name) GetProcAddress((mod), L##name)
+#else
+#define TH_GETPROC(mod, name) GetProcAddress((mod), name)
+#endif
 #include <commctrl.h>   /* WM6 common-controls progress bar */
 #include <imm.h>        /* WM6 input-method composition strings */
 #include <tlhelp32.h>   /* read-only process/module inventory for device logs */
@@ -460,18 +465,18 @@ static void testbench_log_core_module_holders(void)
         testbench_log_bytes("Core module holders: toolhelp unavailable\r\n\r\n");
         return;
     }
-    create_snapshot = (CreateSnapshotFn) GetProcAddress(toolhelp,
-            L"CreateToolhelp32Snapshot");
-    process_first = (ProcessFirstFn) GetProcAddress(toolhelp,
-            L"Process32First");
-    process_next = (ProcessNextFn) GetProcAddress(toolhelp,
-            L"Process32Next");
-    module_first = (ModuleFirstFn) GetProcAddress(toolhelp,
-            L"Module32First");
-    module_next = (ModuleNextFn) GetProcAddress(toolhelp,
-            L"Module32Next");
-    close_snapshot = (CloseSnapshotFn) GetProcAddress(toolhelp,
-            L"CloseToolhelp32Snapshot");
+    create_snapshot = (CreateSnapshotFn) TH_GETPROC(toolhelp,
+            "CreateToolhelp32Snapshot");
+    process_first = (ProcessFirstFn) TH_GETPROC(toolhelp,
+            "Process32First");
+    process_next = (ProcessNextFn) TH_GETPROC(toolhelp,
+            "Process32Next");
+    module_first = (ModuleFirstFn) TH_GETPROC(toolhelp,
+            "Module32First");
+    module_next = (ModuleNextFn) TH_GETPROC(toolhelp,
+            "Module32Next");
+    close_snapshot = (CloseSnapshotFn) TH_GETPROC(toolhelp,
+            "CloseToolhelp32Snapshot");
     if (create_snapshot == NULL || process_first == NULL ||
             process_next == NULL || module_first == NULL ||
             module_next == NULL || close_snapshot == NULL) {
@@ -591,14 +596,14 @@ static int testbench_force_terminate_positron(void)
                 "target_count=0 failed=1\r\n");
         return 0;
     }
-    create_snapshot = (CreateSnapshotFn) GetProcAddress(toolhelp,
-            L"CreateToolhelp32Snapshot");
-    process_first = (ProcessFirstFn) GetProcAddress(toolhelp,
-            L"Process32First");
-    process_next = (ProcessNextFn) GetProcAddress(toolhelp,
-            L"Process32Next");
-    close_snapshot = (CloseSnapshotFn) GetProcAddress(toolhelp,
-            L"CloseToolhelp32Snapshot");
+    create_snapshot = (CreateSnapshotFn) TH_GETPROC(toolhelp,
+            "CreateToolhelp32Snapshot");
+    process_first = (ProcessFirstFn) TH_GETPROC(toolhelp,
+            "Process32First");
+    process_next = (ProcessNextFn) TH_GETPROC(toolhelp,
+            "Process32Next");
+    close_snapshot = (CloseSnapshotFn) TH_GETPROC(toolhelp,
+            "CloseToolhelp32Snapshot");
     if (create_snapshot == NULL || process_first == NULL ||
             process_next == NULL || close_snapshot == NULL) {
         testbench_log_bytes("Force termination summary: toolhelp=incomplete "
@@ -726,7 +731,7 @@ static int test_host_resolve_reference_url(const char *base_url,
     if (module == NULL) {
         return 1;
     }
-    address = GetProcAddress(module, L"PHttp_ResolveReferenceUrl");
+    address = TH_GETPROC(module, "PHttp_ResolveReferenceUrl");
     if (address == NULL) {
         return 1;
     }
@@ -778,12 +783,20 @@ static int media_log_exception(EXCEPTION_POINTERS *information)
     char body[256];
     if (information != NULL && information->ExceptionRecord != NULL &&
         information->ContextRecord != NULL) {
+#ifdef _WIN32_WCE
         _snprintf(body, sizeof(body), "code=%08lx address=%p probe=%p pc=%08lx lr=%08lx",
                   information->ExceptionRecord->ExceptionCode,
                   information->ExceptionRecord->ExceptionAddress,
-                  (void *)GetProcAddress(GetModuleHandleW(L"positron_media.dll"), L"pm_probe"),
+                  (void *)TH_GETPROC(GetModuleHandleW(L"positron_media.dll"), "pm_probe"),
                   information->ContextRecord->Pc,
                   information->ContextRecord->Lr);
+#else
+        _snprintf(body, sizeof(body), "code=%08lx address=%p probe=%p eip=%08lx",
+                  information->ExceptionRecord->ExceptionCode,
+                  information->ExceptionRecord->ExceptionAddress,
+                  (void *)TH_GETPROC(GetModuleHandleW(L"positron_media.dll"), "pm_probe"),
+                  (unsigned long)information->ContextRecord->Eip);
+#endif
         body[sizeof(body) - 1] = '\0';
         testbench_log_message("ERROR", L"Media decode exception", body);
     }
@@ -23706,7 +23719,11 @@ static int pcore_file_picker_system(HWND owner, WCHAR *file_path,
         int file_path_capacity, WCHAR *file_title, int file_title_capacity,
         void *pw)
 {
+#ifdef _WIN32_WCE
     OPENFILENAMEEX picker;
+#else
+    OPENFILENAMEW picker;
+#endif
 
     (void) pw;
     if (file_path == NULL || file_path_capacity <= 0 ||
@@ -23723,11 +23740,15 @@ static int pcore_file_picker_system(HWND owner, WCHAR *file_path,
     picker.nMaxFileTitle = (DWORD) file_title_capacity;
     picker.lpstrTitle = L"Choose a file";
     picker.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST;
+#ifdef _WIN32_WCE
     picker.ExFlags = OFN_EXFLAG_NOFILECREATE;
     /* WM6's GetOpenFileNameEx has no separate cancel/error result. A false
      * return is therefore the user-cancel path; storage/conversion failures
      * are reported after a successful selection. */
     return GetOpenFileNameEx(&picker) ? 1 : 0;
+#else
+    return GetOpenFileNameW(&picker) ? 1 : 0;
+#endif
 }
 
 static int pcore_file_picker_run(HWND owner, WCHAR *file_path,
@@ -25624,7 +25645,9 @@ static LRESULT CALLBACK PCoreWndProc(HWND hwnd, UINT msg,
         pcore_native_edits_rebuild(hwnd, 1);
         pcore_native_selects_rebuild(hwnd, 1);
         pcore_browser_script_notify_resize();
+#ifdef _WIN32_WCE
         SHFullScreen(hwnd, SHFS_HIDESIPBUTTON);   /* keep SIP hidden on rotate */
+#endif
         InvalidateRect(hwnd, NULL, TRUE);   /* full repaint after a resize */
         return 0;
     }
@@ -26016,8 +26039,10 @@ static LRESULT CALLBACK PCoreWndProc(HWND hwnd, UINT msg,
             }
             if (HIWORD(wp) == EN_SETFOCUS) {
                 pcore_native_focus_changed((HWND) lp);
+#ifdef _WIN32_WCE
                 SHFullScreen(hwnd, SHFS_SHOWSIPBUTTON);
                 SHSipPreference(hwnd, SIP_UP);
+#endif
                 return 0;
             }
             if (HIWORD(wp) == EN_KILLFOCUS) {
@@ -26452,7 +26477,9 @@ static LRESULT CALLBACK PCoreWndProc(HWND hwnd, UINT msg,
         pcore_browser_script_session_destroy();
         g_browser_script_initial_window_name[0] = '\0';
         g_browser_script_context_window_name[0] = '\0';
+#ifdef _WIN32_WCE
         SHSipPreference(hwnd, SIP_FORCEDOWN);
+#endif
         pcore_navigation_set_loading(hwnd, 0);
         pcore_navigation_discard_progress_messages(hwnd);
         g_render_window_closed = 1;
@@ -27090,9 +27117,11 @@ static BOOL show_render_window(void)
     if (g_native_dialog_form_probe) {
         pcore_native_dialog_form_probe_run(hwnd);
     }
+#ifdef _WIN32_WCE
     /* Read-only view: hide the SIP button and keep the keyboard down. */
     SHFullScreen(hwnd, SHFS_HIDESIPBUTTON);
     SHSipPreference(hwnd, SIP_FORCEDOWN);
+#endif
     pcore_set_scrollbar(hwnd);
     if (g_browser_script_session.document == g_render_doc &&
             g_browser_script_session.session != NULL &&
@@ -118909,8 +118938,13 @@ static int run_configured_tests(const unsigned char *selected,
 #pragma optimize("", on)
 #endif
 
+#ifdef _WIN32_WCE
 int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrev,
                    LPWSTR lpCmdLine, int nCmdShow)
+#else
+int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrev,
+                    LPWSTR lpCmdLine, int nCmdShow)
+#endif
 {
     BOOL run_comm;
     BOOL run_engine;

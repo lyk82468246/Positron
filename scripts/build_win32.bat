@@ -49,6 +49,8 @@ for %%P in (
     positron_libsvgtiny
     positron_image
     positron_core
+    positron_media
+    test_host
 ) do (
     echo [Win32/%CFG%] %ACTION% %%P ...
     "%DEVENV%" "%SLN%" /%ACTION% "%CFG%|%PLATFORM%" /Project "%%P" /Out "%LOG%"
@@ -59,7 +61,7 @@ for %%P in (
 )
 
 echo.
-echo WIN32 BUILD SUCCEEDED (17 projects). See "%LOG%".
+echo WIN32 BUILD SUCCEEDED (19 projects). See "%LOG%".
 exit /b 0
 
 :usage

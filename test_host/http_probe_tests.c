@@ -1,6 +1,6 @@
 /* Public HTTP consumer only: deterministic loopback, threads and assertions. */
-#include <windows.h>
 #include <winsock2.h>
+#include <windows.h>
 #include <stdio.h>
 #include <string.h>
 #include "positron_http.h"

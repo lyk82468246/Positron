@@ -12,6 +12,9 @@
 		<Platform
 			Name="Windows Mobile 6 Professional SDK (ARMV4I)"
 		/>
+		<Platform
+			Name="Win32"
+		/>
 	</Platforms>
 	<ToolFiles>
 	</ToolFiles>
@@ -194,6 +197,162 @@
 				AdditionalFiles="positron_tls.dll|..\positron_tls\bin\$(ConfigurationName)|\Program Files\test_host|0;positron_json.dll|..\positron_json\bin\$(ConfigurationName)|\Program Files\test_host|0;positron_http.dll|..\positron_http\bin\$(ConfigurationName)|\Program Files\test_host|0;positron_db.dll|..\positron_db\bin\$(ConfigurationName)|\Program Files\test_host|0;positron_core.dll|..\positron_core\bin\$(ConfigurationName)|\Program Files\test_host|0;positron_image.dll|..\positron_image\bin\$(ConfigurationName)|\Program Files\test_host|0;positron_media.dll|..\positron_media\bin\$(ConfigurationName)|\Program Files\test_host|0;positron_script.dll|..\positron_script\bin\$(ConfigurationName)|\Program Files\test_host|0;positron_browser.dll|..\positron_browser\bin\$(ConfigurationName)|\Program Files\test_host|0"
 			/>
 			<DebuggerTool
+			/>
+		</Configuration>
+		<Configuration
+			Name="Debug|Win32"
+			OutputDirectory="bin\Win32\$(ConfigurationName)"
+			IntermediateDirectory="bin\Win32\$(ConfigurationName)"
+			ConfigurationType="1"
+			CharacterSet="1"
+			>
+			<Tool
+				Name="VCPreBuildEventTool"
+			/>
+			<Tool
+				Name="VCCustomBuildTool"
+			/>
+			<Tool
+				Name="VCXMLDataGeneratorTool"
+			/>
+			<Tool
+				Name="VCWebServiceProxyGeneratorTool"
+			/>
+			<Tool
+				Name="VCMIDLTool"
+			/>
+			<Tool
+				Name="VCCLCompilerTool"
+				Optimization="0"
+				AdditionalIncludeDirectories="..\positron_tls;..\positron_json;..\positron_archive;..\positron_runtime;..\positron_http;..\positron_db;..\positron_core;..\positron_image;..\positron_script;..\positron_browser;..\positron_media;..\netsurf-all-3.11\libhubbub\include;..\netsurf-all-3.11\libcss\include;..\netsurf-all-3.11\libdom\include;..\netsurf-all-3.11\libwapcaplet\include;..\compat_win32"
+				PreprocessorDefinitions="_DEBUG;WIN32;DEBUG;_WINDOWS;_UNICODE;UNICODE;_CRT_SECURE_NO_WARNINGS;inline=__inline;restrict="
+				MinimalRebuild="true"
+				RuntimeLibrary="1"
+				UsePrecompiledHeader="0"
+				WarningLevel="3"
+				DebugInformationFormat="3"
+			/>
+			<Tool
+				Name="VCManagedResourceCompilerTool"
+			/>
+			<Tool
+				Name="VCResourceCompilerTool"
+				PreprocessorDefinitions="_DEBUG;WIN32"
+				Culture="2052"
+				AdditionalIncludeDirectories="$(IntDir)"
+			/>
+			<Tool
+				Name="VCPreLinkEventTool"
+			/>
+			<Tool
+				Name="VCLinkerTool"
+				AdditionalDependencies="positron_tls.lib positron_json.lib positron_archive.lib positron_runtime.lib positron_http.lib positron_db.lib positron_hubbub.lib positron_netsurf.lib positron_libcss.lib positron_libdom.lib positron_core.lib positron_image.lib positron_script.lib positron_browser.lib positron_media.lib ws2_32.lib comctl32.lib comdlg32.lib imm32.lib msimg32.lib"
+				AdditionalLibraryDirectories="..\positron_tls\bin\Win32\$(ConfigurationName);..\positron_json\bin\Win32\$(ConfigurationName);..\positron_archive\bin\Win32\$(ConfigurationName);..\positron_runtime\bin\Win32\$(ConfigurationName);..\positron_http\bin\Win32\$(ConfigurationName);..\positron_db\bin\Win32\$(ConfigurationName);..\positron_hubbub\bin\Win32\$(ConfigurationName);..\positron_netsurf\bin\Win32\$(ConfigurationName);..\positron_libcss\bin\Win32\$(ConfigurationName);..\positron_libdom\bin\Win32\$(ConfigurationName);..\positron_core\bin\Win32\$(ConfigurationName);..\positron_image\bin\Win32\$(ConfigurationName);..\positron_script\bin\Win32\$(ConfigurationName);..\positron_browser\bin\Win32\$(ConfigurationName);..\positron_media\bin\Win32\$(ConfigurationName)"
+				OutputFile="$(OutDir)\test_host.exe"
+				LinkIncremental="2"
+				DelayLoadDLLs="$(NOINHERIT)"
+				GenerateDebugInformation="true"
+				ProgramDatabaseFile="$(OutDir)/test_host.pdb"
+				SubSystem="2"
+				TargetMachine="1"				RandomizedBaseAddress="1"
+				DataExecutionPrevention="0"
+			/>
+			<Tool
+				Name="VCALinkTool"
+			/>
+			<Tool
+				Name="VCXDCMakeTool"
+			/>
+			<Tool
+				Name="VCBscMakeTool"
+			/>
+			<Tool
+				Name="VCFxCopTool"
+			/>
+			<Tool
+				Name="VCCodeSignTool"
+			/>
+			<Tool
+				Name="VCPostBuildEventTool"
+			/>
+		</Configuration>
+		<Configuration
+			Name="Release|Win32"
+			OutputDirectory="bin\Win32\$(ConfigurationName)"
+			IntermediateDirectory="bin\Win32\$(ConfigurationName)"
+			ConfigurationType="1"
+			CharacterSet="1"
+			>
+			<Tool
+				Name="VCPreBuildEventTool"
+			/>
+			<Tool
+				Name="VCCustomBuildTool"
+			/>
+			<Tool
+				Name="VCXMLDataGeneratorTool"
+			/>
+			<Tool
+				Name="VCWebServiceProxyGeneratorTool"
+			/>
+			<Tool
+				Name="VCMIDLTool"
+			/>
+			<Tool
+				Name="VCCLCompilerTool"
+				Optimization="2"
+				FavorSizeOrSpeed="2"
+				AdditionalIncludeDirectories="..\positron_tls;..\positron_json;..\positron_archive;..\positron_runtime;..\positron_http;..\positron_db;..\positron_core;..\positron_image;..\positron_script;..\positron_browser;..\positron_media;..\netsurf-all-3.11\libhubbub\include;..\netsurf-all-3.11\libcss\include;..\netsurf-all-3.11\libdom\include;..\netsurf-all-3.11\libwapcaplet\include;..\compat_win32"
+				PreprocessorDefinitions="NDEBUG;WIN32;_WINDOWS;_UNICODE;UNICODE;_CRT_SECURE_NO_WARNINGS;inline=__inline;restrict="
+				RuntimeLibrary="0"
+				UsePrecompiledHeader="0"
+				WarningLevel="3"
+				DebugInformationFormat="3"
+			/>
+			<Tool
+				Name="VCManagedResourceCompilerTool"
+			/>
+			<Tool
+				Name="VCResourceCompilerTool"
+				PreprocessorDefinitions="NDEBUG;WIN32"
+				Culture="2052"
+				AdditionalIncludeDirectories="$(IntDir)"
+			/>
+			<Tool
+				Name="VCPreLinkEventTool"
+			/>
+			<Tool
+				Name="VCLinkerTool"
+				AdditionalDependencies="positron_tls.lib positron_json.lib positron_archive.lib positron_runtime.lib positron_http.lib positron_db.lib positron_hubbub.lib positron_netsurf.lib positron_libcss.lib positron_libdom.lib positron_core.lib positron_image.lib positron_script.lib positron_browser.lib positron_media.lib ws2_32.lib comctl32.lib comdlg32.lib imm32.lib msimg32.lib"
+				AdditionalLibraryDirectories="..\positron_tls\bin\Win32\$(ConfigurationName);..\positron_json\bin\Win32\$(ConfigurationName);..\positron_archive\bin\Win32\$(ConfigurationName);..\positron_runtime\bin\Win32\$(ConfigurationName);..\positron_http\bin\Win32\$(ConfigurationName);..\positron_db\bin\Win32\$(ConfigurationName);..\positron_hubbub\bin\Win32\$(ConfigurationName);..\positron_netsurf\bin\Win32\$(ConfigurationName);..\positron_libcss\bin\Win32\$(ConfigurationName);..\positron_libdom\bin\Win32\$(ConfigurationName);..\positron_core\bin\Win32\$(ConfigurationName);..\positron_image\bin\Win32\$(ConfigurationName);..\positron_script\bin\Win32\$(ConfigurationName);..\positron_browser\bin\Win32\$(ConfigurationName);..\positron_media\bin\Win32\$(ConfigurationName)"
+				OutputFile="$(OutDir)\test_host.exe"
+				LinkIncremental="1"
+				DelayLoadDLLs="$(NOINHERIT)"
+				GenerateDebugInformation="true"
+				ProgramDatabaseFile="$(OutDir)/test_host.pdb"
+				SubSystem="2"
+				TargetMachine="1"				OptimizeReferences="2"
+				EnableCOMDATFolding="2"
+				RandomizedBaseAddress="1"
+				DataExecutionPrevention="0"
+			/>
+			<Tool
+				Name="VCALinkTool"
+			/>
+			<Tool
+				Name="VCXDCMakeTool"
+			/>
+			<Tool
+				Name="VCBscMakeTool"
+			/>
+			<Tool
+				Name="VCFxCopTool"
+			/>
+			<Tool
+				Name="VCCodeSignTool"
+			/>
+			<Tool
+				Name="VCPostBuildEventTool"
 			/>
 		</Configuration>
 	</Configurations>

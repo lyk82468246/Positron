@@ -1,6 +1,6 @@
 /* Consumer fixtures and assertions for the public HTTP cookie session API. */
-#include <windows.h>
 #include <winsock2.h>
+#include <windows.h>
 #include <stdio.h>
 #include <string.h>
 #include "positron_http.h"
