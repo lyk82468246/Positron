@@ -299,9 +299,25 @@ if (![string]::IsNullOrEmpty($RemoteBase) -and
          $RemoteBase -match "(^|\\)\.\.?($|\\)")) {
     throw "RemoteBase must be an absolute device path with at least two non-dot segments."
 }
-if (![Environment]::Is64BitOperatingSystem -or
-        [Environment]::Is64BitProcess) {
-    throw "Run scripts\device_gate.bat so the 32-bit WMDC RAPI client is used."
+if ([Environment]::Is64BitOperatingSystem -and [Environment]::Is64BitProcess) {
+    $ps32 = Join-Path $env:WINDIR "SysWOW64\WindowsPowerShell\v1.0\powershell.exe"
+    if (!(Test-Path -LiteralPath $ps32)) {
+        throw "32-bit Windows PowerShell not found at $ps32."
+    }
+    $fwd = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $MyInvocation.MyCommand.Path)
+    foreach ($kv in $PSBoundParameters.GetEnumerator()) {
+        if ($kv.Value -is [switch]) {
+            if ($kv.Value.IsPresent) { $fwd += ("-" + $kv.Key) }
+        } else {
+            $fwd += ("-" + $kv.Key)
+            $fwd += [string]$kv.Value
+        }
+    }
+    & $ps32 @fwd
+    exit $LASTEXITCODE
+}
+if (![Environment]::Is64BitOperatingSystem) {
+    throw "Run scripts\device_gate.bat on a 64-bit host with the 32-bit WMDC RAPI client."
 }
 if (![string]::IsNullOrEmpty($PlatformName) -or
         ![string]::IsNullOrEmpty($DeviceName)) {

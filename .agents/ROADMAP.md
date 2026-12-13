@@ -204,34 +204,9 @@ owner/预算/回滚和最小 fixture；路线图能指出下一条实现纵切�
 
 ## 当前规划结论
 
-history fallback、Core URL callback 的重复解析和参考宿主的 visibility lifecycle 接线仍按
-既有公共边界维护；它们没有把产品语义搬回 `test_host`。本轮已经出现真实的独立应用消费者：
-`positron.exe` 用公开 Core/Browser/HTTP ABI 完成阶段 A 的离线导航、绘制、滚动、焦点、有限
-history、阶段 B 主文档网络 GET、阶段 1 外部资源事务和阶段 2 classic ScriptSession 基线，
-并由 EXE 私有资源提供英语/简体中文 UI；阶段 3 已接入 text/password/textarea 的 native
-`EDIT`、单选/多选 `SELECT`（native `COMBOBOX`/`LISTBOX`）、checkbox/radio（native
-`BUTTON`）、Core 绘制普通按钮的 click transaction，以及带 id、已布局 contenteditable host 的
-纯文本 EDIT 投影和按 id 的 `beforeinput`/`input`。EXE 现已用已有 Browser selection callbacks
-接入已提交 native EDIT 的选区读写、CRLF↔逻辑 LF/UTF-16 换算、鼠标/键盘变化通知和
-    `selectionchange`；此源码接线尚未设备验收，不代表 OEM 真实输入通过。阶段 4 的 native reset、
-    GET/POST/multipart/dialog submit、单行 EDIT implicit Enter、ScriptSession `form.reset()`、
-    `form.requestSubmit()` 与 direct `form.submit()`、native file picker、anchor/disclosure/label
-    forwarding 均已源码接入；implicit Enter/native submit 的 invalid-event 默认反馈也已接线。
-    本批 C89、仓库审计及 Debug/Release ARMV4I 全量重编已通过。设备门仍未完成。脚本自行构造的
-    File/Blob→Core multipart 转换、formdata 对象上传、富文本与 Range/Selection 对象仍未接入。
-    RAPI 设备传输按用户决定暂停，不据此宣布设备基线；恢复设备传输后先验收本纵切的 method/enctype、
-    picker、默认动作、旧页保留、stale/cancel、SIP/IME、旋转和 DPI，再取舍下一个阶段能力。
+history fallback、Core URL callback 与参考宿主的 visibility lifecycle 仍按既有公共边界维护。独立应用 `positron.exe` 已通过公开 Core/Browser/HTTP/Script ABI 接入离线/网络导航、外部资源事务、classic ScriptSession、native 表单控件（`EDIT`/`SELECT`/`BUTTON`/file picker）、表单 submit/reset/validation 与共享 HTTP Cookie jar；剩余真实输入、旋转、DPI 与网络人工验收见 HANDOFF 与下方人工 backlog。
 
-Browser 的旧 ABI/1.5 MiB 默认和应用 3 MiB 上限保持不变。菜单作者图标、真实展开/收起与
-响应改善已有用户证据，不恢复旧点按/图标故障假设。消费者随后复现了加载时同步脚本阻塞，
-函数级设备计时已归属到 Browser bootstrap 与 Script 编译/解析；该新问题进入下方独立候选，
-不能用点按通过关闭，也不能靠扩大预算修复。内部页面注册表和会话 history 视图已接入，剩余设备/人工验收见 HANDOFF；
-不把 settings/downloads 页面入口当成持久设置或真实下载能力。回归仍须包含最终布局与
-交互结果，不能只看 ARIA/class、脚本执行成功或 guest 时钟。
-
-候选发现仍只允许读取源码、公开头文件、测试 dispatch、组件 README、限制和真实设备日志；
-不要把人工输入 backlog 或测试宿主扩展当作产品语义。阶段 A 的语言矩阵、触摸、旋转、DPI、
-字体、OEM 硬键盘和失败网络观察仍属于人工/设备门，不能由桌面构建或 synthetic 消息替代。
+Browser 的默认页面 JS 预算维持 `1.5 MiB`，应用级/上限已借 `0x42000000+` 大内存区扩至 `6 MiB / 8 MiB`。内部页面注册表、会话 history 与设置/历史/下载存储均按既有边界维护；候选发现仍须以源码、公开头文件、组件 README、限制和真实设备日志为据，不把人工输入 backlog 或测试宿主扩展当作产品语义。
 
 ## 候选队列
 
@@ -240,6 +215,13 @@ Browser 的旧 ABI/1.5 MiB 默认和应用 3 MiB 上限保持不变。菜单作�
 #### Performance. 全栈性能改进纵切
 
 **状态：Waves 1–3、Phase 4–6、方案 A、Core 跨文档 CSS 缓存（`TEST 1393`）、HTTP/Script/Image 三大 `0x42000000+` 大内存区池（`TEST 1392`/`1394`/`1395`）、JS 6 MiB/384 KiB 放宽与 EXE `WM_HIBERNATE` 低内存回收（`PHttp_TrimCaches`/`PCore_TrimCaches`/全标签 GC）均已通过 Release 真机门（10/10、11/11 PASS）。** 下一步做最新 Release 实机浏览体验验收，按需补跑 Debug 门或将 Media 大缓冲迁入大区；详见 [性能改进路线图](../docs/PERFORMANCE_PLAN.md) 与 [性能堵点审计](../docs/history/PERFORMANCE_BOTTLENECK_AUDIT.md)。
+
+#### Engineering. WM/CE 工程基建与 VS2008 Win32 双目标敏捷迭代
+
+**状态：方法论与 P0–P4 路线已沉淀至 [WM/CE 工程方法论与分步落地指南](../docs/WM_CE_ENGINEERING_PLAYBOOK.md)；P1（`dumpbin` 构建期 PE 门禁与 32 位 RAPI 自举）已落地，下一步按 P2 → P3 → P4 分步推进。**
+
+- **P2（最高杠杆）**：在 `Positron.sln` 中分波新增同编译器 VS2008 `Win32 (x86)` 配置（Wave 2A：核心公共 DLL + `test_host.exe` 宿主机秒级全量回归；Wave 2B：`positron.exe` 桌面壳、断点调试、CRT 堆泄漏检测与 CPU Profiler）。
+- **P3 / P4（按需推进）**：下载/播放防休眠电源锁与写前空间预检、`positron.exe` 实窗自拍像素门禁、真实 `wceload.exe` CAB 升级留存门、按需向下兼容 `5.00`/动态 `aygshell.dll`，以及基于真机热点证据的 SEH 多 ISA 加速插件。
 
 #### Runtime. 纯资源应用与隔离存储
 

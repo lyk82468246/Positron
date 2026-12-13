@@ -50,10 +50,17 @@ set "RC=%ERRORLEVEL%"
 echo.
 if not "%RC%"=="0" (
     echo BUILD FAILED with exit code %RC%. See "%LOG%".
-) else (
-    echo BUILD SUCCEEDED. See "%LOG%".
+    exit /b %RC%
 )
-exit /b %RC%
+if /I not "%ACTION%"=="Clean" (
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%ROOT%\scripts\verify_arm_binaries.ps1" -Configuration "%CFG%"
+    if errorlevel 1 (
+        echo PE COMPLIANCE GATE FAILED for %CFG%.
+        exit /b 1
+    )
+)
+echo BUILD SUCCEEDED. See "%LOG%".
+exit /b 0
 
 :usage
 echo Usage: scripts\build.bat [Debug^|Release] [build^|rebuild^|clean]
