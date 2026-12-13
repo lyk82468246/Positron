@@ -1,0 +1,422 @@
+/* Internal bounded in-memory HTTP GET response cache for positron_http.dll. */
+#include "p_http_cache.h"
+#include <string.h>
+
+typedef struct phttp_cache_entry {
+    int                  used;
+    char*                url;
+    char*                body;
+    int                  body_len;
+    BOOL                 insecure;
+    int                  is_public;
+    PHttpCookieJarHandle jar_scope;
+    DWORD                stored_tick;
+    DWORD                ttl_ms;
+    DWORD                lru_stamp;
+} phttp_cache_entry;
+
+static CRITICAL_SECTION  g_cache_lock;
+static BOOL              g_cache_lock_inited = FALSE;
+static phttp_cache_entry g_cache[PHTTP_CACHE_SLOTS];
+static size_t            g_cache_total_bytes = 0;
+static DWORD             g_cache_lru_clock = 0;
+
+static int pcache_lower(int c)
+{
+    if (c >= 'A' && c <= 'Z') return c - 'A' + 'a';
+    return c;
+}
+
+static int pcache_ci_eq(const char* a, size_t alen, const char* b)
+{
+    size_t i;
+    size_t blen;
+    blen = strlen(b);
+    if (alen != blen) return 0;
+    for (i = 0; i < alen; i++) {
+        if (pcache_lower((unsigned char)a[i]) != pcache_lower((unsigned char)b[i])) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static int pcache_has_token_ci(const char* list, const char* target)
+{
+    const char* p;
+    const char* start;
+    const char* end;
+    if (list == NULL || target == NULL) return 0;
+    p = list;
+    while (*p != '\0') {
+        while (*p == ' ' || *p == '\t' || *p == ',') ++p;
+        start = p;
+        while (*p != '\0' && *p != ',') ++p;
+        end = p;
+        while (end > start && (end[-1] == ' ' || end[-1] == '\t')) --end;
+        if (end > start && pcache_ci_eq(start, (size_t)(end - start), target)) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static void pcache_free_slot_locked(phttp_cache_entry* e)
+{
+    if (!e->used) return;
+    if (e->url != NULL) HeapFree(GetProcessHeap(), 0, e->url);
+    if (e->body != NULL) HeapFree(GetProcessHeap(), 0, e->body);
+    if (g_cache_total_bytes >= (size_t)e->body_len) {
+        g_cache_total_bytes -= (size_t)e->body_len;
+    } else {
+        g_cache_total_bytes = 0;
+    }
+    memset(e, 0, sizeof(*e));
+}
+
+void phttp_cache_init(void)
+{
+    if (!g_cache_lock_inited) {
+        InitializeCriticalSection(&g_cache_lock);
+        g_cache_lock_inited = TRUE;
+    }
+}
+
+void phttp_cache_shutdown(void)
+{
+    phttp_cache_clear_all();
+    if (g_cache_lock_inited) {
+        DeleteCriticalSection(&g_cache_lock);
+        g_cache_lock_inited = FALSE;
+    }
+}
+
+void phttp_cache_clear_all(void)
+{
+    int i;
+    if (!g_cache_lock_inited) return;
+    EnterCriticalSection(&g_cache_lock);
+    for (i = 0; i < PHTTP_CACHE_SLOTS; i++) {
+        pcache_free_slot_locked(&g_cache[i]);
+    }
+    g_cache_total_bytes = 0;
+    LeaveCriticalSection(&g_cache_lock);
+}
+
+void phttp_cache_clear_jar(PHttpCookieJarHandle jar)
+{
+    int i;
+    if (!g_cache_lock_inited || jar == NULL) return;
+    EnterCriticalSection(&g_cache_lock);
+    for (i = 0; i < PHTTP_CACHE_SLOTS; i++) {
+        if (g_cache[i].used && g_cache[i].jar_scope == jar) {
+            pcache_free_slot_locked(&g_cache[i]);
+        }
+    }
+    LeaveCriticalSection(&g_cache_lock);
+}
+
+void phttp_cache_invalidate_url(const char* url)
+{
+    int i;
+    if (!g_cache_lock_inited || url == NULL) return;
+    EnterCriticalSection(&g_cache_lock);
+    for (i = 0; i < PHTTP_CACHE_SLOTS; i++) {
+        if (g_cache[i].used && g_cache[i].url != NULL &&
+                strcmp(g_cache[i].url, url) == 0) {
+            pcache_free_slot_locked(&g_cache[i]);
+        }
+    }
+    LeaveCriticalSection(&g_cache_lock);
+}
+
+int phttp_cache_request_allows_lookup(const char** headers)
+{
+    int i;
+    const char* colon;
+    const char* val;
+    if (headers == NULL) return 1;
+    for (i = 0; headers[i] != NULL; i++) {
+        colon = strchr(headers[i], ':');
+        if (colon == NULL) continue;
+        val = colon + 1;
+        while (*val == ' ' || *val == '\t') ++val;
+        if (pcache_ci_eq(headers[i], (size_t)(colon - headers[i]), "Authorization")) {
+            return 0;
+        }
+        if (pcache_ci_eq(headers[i], (size_t)(colon - headers[i]), "Cache-Control")) {
+            if (pcache_has_token_ci(val, "no-cache") ||
+                    pcache_has_token_ci(val, "no-store") ||
+                    pcache_has_token_ci(val, "max-age=0")) {
+                return 0;
+            }
+        }
+        if (pcache_ci_eq(headers[i], (size_t)(colon - headers[i]), "Pragma")) {
+            if (pcache_has_token_ci(val, "no-cache")) {
+                return 0;
+            }
+        }
+    }
+    return 1;
+}
+
+void phttp_cache_parse_headers(const char* cache_control, const char* vary,
+        int has_set_cookie, int cookie_sent, PHttpCookieJarHandle jar,
+        phttp_cache_policy* out_policy)
+{
+    const char* p;
+    const char* start;
+    const char* end;
+    const char* eq;
+    int has_public;
+    int has_private;
+    int has_max_age;
+    unsigned long max_age_sec;
+
+    memset(out_policy, 0, sizeof(*out_policy));
+    if (has_set_cookie || cache_control == NULL || cache_control[0] == '\0') {
+        return;
+    }
+    if (vary != NULL && vary[0] != '\0') {
+        if (pcache_has_token_ci(vary, "*") ||
+                pcache_has_token_ci(vary, "Cookie") ||
+                pcache_has_token_ci(vary, "Authorization")) {
+            return;
+        }
+    }
+    has_public = 0;
+    has_private = 0;
+    has_max_age = 0;
+    max_age_sec = 0;
+    p = cache_control;
+    while (*p != '\0') {
+        while (*p == ' ' || *p == '\t' || *p == ',') ++p;
+        start = p;
+        while (*p != '\0' && *p != ',') ++p;
+        end = p;
+        while (end > start && (end[-1] == ' ' || end[-1] == '\t')) --end;
+        if (end <= start) continue;
+        eq = NULL;
+        {
+            const char* q;
+            for (q = start; q < end; ++q) {
+                if (*q == '=') { eq = q; break; }
+            }
+        }
+        if (eq == NULL) {
+            size_t len = (size_t)(end - start);
+            if (pcache_ci_eq(start, len, "no-store") ||
+                    pcache_ci_eq(start, len, "no-cache")) {
+                return;
+            }
+            if (pcache_ci_eq(start, len, "public")) has_public = 1;
+            else if (pcache_ci_eq(start, len, "private")) has_private = 1;
+        } else {
+            size_t klen = (size_t)(eq - start);
+            const char* v = eq + 1;
+            while (v < end && (*v == ' ' || *v == '\t' || *v == '\"')) ++v;
+            while (end > v && (end[-1] == ' ' || end[-1] == '\t' || end[-1] == '\"')) --end;
+            if (pcache_ci_eq(start, klen, "max-age")) {
+                unsigned long acc = 0;
+                const char* d;
+                if (v >= end) return;
+                for (d = v; d < end; ++d) {
+                    if (*d < '0' || *d > '9') return;
+                    if (acc < 3600000UL) acc = acc * 10UL + (unsigned long)(*d - '0');
+                }
+                if (!has_max_age || acc < max_age_sec) {
+                    max_age_sec = acc;
+                }
+                has_max_age = 1;
+            }
+        }
+    }
+    if (!has_max_age || max_age_sec == 0) return;
+    if (has_private && jar == NULL) return;
+    if (cookie_sent && !has_public && jar == NULL) return;
+    out_policy->cacheable = 1;
+    out_policy->is_public = has_public || (!has_private && !cookie_sent);
+    out_policy->ttl_ms = (max_age_sec >= 3600UL) ?
+            PHTTP_CACHE_MAX_TTL_MS : (DWORD)(max_age_sec * 1000UL);
+}
+
+static void pcache_append_hdr(char* dst, size_t dst_cap, const char* src, size_t len)
+{
+    size_t cur;
+    cur = strlen(dst);
+    if (cur > 0 && cur + 2 < dst_cap) {
+        dst[cur++] = ',';
+        dst[cur] = '\0';
+    }
+    if (cur + 1 >= dst_cap) return;
+    if (len > dst_cap - 1 - cur) len = dst_cap - 1 - cur;
+    memcpy(dst + cur, src, len);
+    dst[cur + len] = '\0';
+}
+
+void phttp_cache_parse_raw_headers(const char* raw_headers, size_t hdr_len,
+        int cookie_sent, PHttpCookieJarHandle jar,
+        phttp_cache_policy* out_policy)
+{
+    char cc[512];
+    char vary[256];
+    int has_set_cookie;
+    size_t pos;
+    size_t end;
+    size_t colon;
+    size_t vstart;
+    size_t vend;
+
+    memset(out_policy, 0, sizeof(*out_policy));
+    if (raw_headers == NULL || hdr_len == 0) return;
+    cc[0] = '\0';
+    vary[0] = '\0';
+    has_set_cookie = 0;
+    pos = 0;
+    while (pos < hdr_len) {
+        end = pos;
+        while (end < hdr_len && raw_headers[end] != '\r' && raw_headers[end] != '\n') ++end;
+        colon = pos;
+        while (colon < end && raw_headers[colon] != ':') ++colon;
+        if (colon < end) {
+            vstart = colon + 1;
+            while (vstart < end && (raw_headers[vstart] == ' ' || raw_headers[vstart] == '\t')) ++vstart;
+            vend = end;
+            while (vend > vstart && (raw_headers[vend - 1] == ' ' || raw_headers[vend - 1] == '\t')) --vend;
+            if (pcache_ci_eq(raw_headers + pos, colon - pos, "Cache-Control")) {
+                pcache_append_hdr(cc, sizeof(cc), raw_headers + vstart, vend - vstart);
+            } else if (pcache_ci_eq(raw_headers + pos, colon - pos, "Vary")) {
+                pcache_append_hdr(vary, sizeof(vary), raw_headers + vstart, vend - vstart);
+            } else if (pcache_ci_eq(raw_headers + pos, colon - pos, "Set-Cookie")) {
+                has_set_cookie = 1;
+            }
+        }
+        pos = end;
+        while (pos < hdr_len && (raw_headers[pos] == '\r' || raw_headers[pos] == '\n')) ++pos;
+    }
+    phttp_cache_parse_headers(cc, vary, has_set_cookie, cookie_sent, jar, out_policy);
+}
+
+int phttp_cache_lookup(const char* url, BOOL insecure,
+        PHttpCookieJarHandle jar, int cookie_sent,
+        char** out_body, int* out_len)
+{
+    DWORD now;
+    int i;
+    char* copy;
+    if (!g_cache_lock_inited || url == NULL || out_body == NULL || out_len == NULL) {
+        return 0;
+    }
+    now = GetTickCount();
+    EnterCriticalSection(&g_cache_lock);
+    for (i = 0; i < PHTTP_CACHE_SLOTS; i++) {
+        phttp_cache_entry* e = &g_cache[i];
+        if (!e->used) continue;
+        if ((DWORD)(now - e->stored_tick) >= e->ttl_ms) {
+            pcache_free_slot_locked(e);
+            continue;
+        }
+        if (e->insecure != insecure || e->url == NULL || strcmp(e->url, url) != 0) {
+            continue;
+        }
+        if (cookie_sent) {
+            if (!e->is_public && e->jar_scope != jar) continue;
+        } else {
+            if (e->jar_scope != NULL && e->jar_scope != jar) continue;
+        }
+        copy = (char*)HeapAlloc(GetProcessHeap(), 0, (size_t)e->body_len + 1);
+        if (copy == NULL) {
+            LeaveCriticalSection(&g_cache_lock);
+            return 0;
+        }
+        memcpy(copy, e->body, (size_t)e->body_len + 1);
+        e->lru_stamp = ++g_cache_lru_clock;
+        *out_body = copy;
+        *out_len = e->body_len;
+        LeaveCriticalSection(&g_cache_lock);
+        return 1;
+    }
+    LeaveCriticalSection(&g_cache_lock);
+    return 0;
+}
+
+void phttp_cache_store(const char* url, BOOL insecure,
+        PHttpCookieJarHandle jar, const phttp_cache_policy* policy,
+        const char* body, int body_len)
+{
+    DWORD now;
+    int i;
+    int slot;
+    size_t ulen;
+    char* url_copy;
+    char* body_copy;
+    PHttpCookieJarHandle scope;
+
+    if (!g_cache_lock_inited || url == NULL || policy == NULL ||
+            !policy->cacheable || body == NULL || body_len <= 0 ||
+            body_len > PHTTP_CACHE_MAX_ENTRY_BYTES) {
+        return;
+    }
+    ulen = strlen(url);
+    url_copy = (char*)HeapAlloc(GetProcessHeap(), 0, ulen + 1);
+    body_copy = (char*)HeapAlloc(GetProcessHeap(), 0, (size_t)body_len + 1);
+    if (url_copy == NULL || body_copy == NULL) {
+        if (url_copy != NULL) HeapFree(GetProcessHeap(), 0, url_copy);
+        if (body_copy != NULL) HeapFree(GetProcessHeap(), 0, body_copy);
+        return;
+    }
+    memcpy(url_copy, url, ulen + 1);
+    memcpy(body_copy, body, (size_t)body_len);
+    body_copy[body_len] = '\0';
+    scope = policy->is_public ? NULL : jar;
+    now = GetTickCount();
+
+    EnterCriticalSection(&g_cache_lock);
+    slot = -1;
+    for (i = 0; i < PHTTP_CACHE_SLOTS; i++) {
+        if (g_cache[i].used && (DWORD)(now - g_cache[i].stored_tick) >= g_cache[i].ttl_ms) {
+            pcache_free_slot_locked(&g_cache[i]);
+        }
+        if (g_cache[i].used && g_cache[i].insecure == insecure &&
+                g_cache[i].jar_scope == scope && g_cache[i].url != NULL &&
+                strcmp(g_cache[i].url, url_copy) == 0) {
+            pcache_free_slot_locked(&g_cache[i]);
+            slot = i;
+        }
+    }
+    while (g_cache_total_bytes + (size_t)body_len > PHTTP_CACHE_MAX_TOTAL_BYTES) {
+        int victim = -1;
+        for (i = 0; i < PHTTP_CACHE_SLOTS; i++) {
+            if (!g_cache[i].used) continue;
+            if (victim < 0 || g_cache[i].lru_stamp < g_cache[victim].lru_stamp) {
+                victim = i;
+            }
+        }
+        if (victim < 0) break;
+        pcache_free_slot_locked(&g_cache[victim]);
+    }
+    if (slot < 0) {
+        for (i = 0; i < PHTTP_CACHE_SLOTS; i++) {
+            if (!g_cache[i].used) { slot = i; break; }
+        }
+    }
+    if (slot < 0) {
+        slot = 0;
+        for (i = 1; i < PHTTP_CACHE_SLOTS; i++) {
+            if (g_cache[i].lru_stamp < g_cache[slot].lru_stamp) slot = i;
+        }
+        pcache_free_slot_locked(&g_cache[slot]);
+    }
+    g_cache[slot].used = 1;
+    g_cache[slot].url = url_copy;
+    g_cache[slot].body = body_copy;
+    g_cache[slot].body_len = body_len;
+    g_cache[slot].insecure = insecure;
+    g_cache[slot].is_public = policy->is_public;
+    g_cache[slot].jar_scope = scope;
+    g_cache[slot].stored_tick = now;
+    g_cache[slot].ttl_ms = policy->ttl_ms;
+    g_cache[slot].lru_stamp = ++g_cache_lru_clock;
+    g_cache_total_bytes += (size_t)body_len;
+    LeaveCriticalSection(&g_cache_lock);
+}

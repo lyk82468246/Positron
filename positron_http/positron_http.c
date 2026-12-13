@@ -18,6 +18,7 @@
 #include "positron_http.h"
 #include "miniz_tinfl.h"
 #include "p_http_cookie.h"
+#include "p_http_cache.h"
 
 #define MAX_RESP_BODY    (1 * 1024 * 1024)   /* 1 MB cap */
 #define INITIAL_BUFCAP   8192
@@ -418,7 +419,11 @@ BOOL WINAPI DllMain(HANDLE hModule, DWORD reason, LPVOID lpReserved)
             memset(g_pool, 0, sizeof(g_pool));
             g_pool_lock_ready = TRUE;
         }
+        phttp_cache_init();
     } else if (reason == DLL_PROCESS_DETACH) {
+        if (lpReserved == NULL) {
+            phttp_cache_shutdown();
+        }
         if (g_pool_lock_ready) {
             if (lpReserved == NULL) {
                 phttp_pool_clear_all();
@@ -449,6 +454,7 @@ PHTTP_API BOOL PHttp_Init(void)
 PHTTP_API void PHttp_Cleanup(void)
 {
     if (g_initialized) {
+        phttp_cache_clear_all();
         phttp_pool_clear_all();
         PTls_Cleanup();
         g_initialized = FALSE;
@@ -460,6 +466,7 @@ PHTTP_API BOOL PHttp_SetInsecure(BOOL insecure)
     BOOL prev = g_insecure;
     BOOL next = insecure ? TRUE : FALSE;
     if (next != prev) {
+        phttp_cache_clear_all();
         phttp_pool_clear_all();
     }
     g_insecure = next;
@@ -2039,6 +2046,53 @@ static int phttp_redirect_allowed(int current_scheme, const char* next_url)
  * to mbedTLS). Writes *out_status, the Location header (UTF-8) into out_loc,
  * and appends the body to *outbody. Returns 0 on success, non-zero on a
  * transport error (with resp's error_msg set). */
+static void wininet_read_cache_policy(HINTERNET hReq, int cookie_sent,
+        PHttpCookieJarHandle jar, phttp_cache_policy* out_policy)
+{
+    WCHAR wbuf[256];
+    char cc[512];
+    char vary[256];
+    DWORD sz;
+    DWORD idx;
+    int has_sc;
+
+    memset(out_policy, 0, sizeof(*out_policy));
+    cc[0] = '\0';
+    vary[0] = '\0';
+    has_sc = 0;
+    idx = 0;
+    sz = sizeof(wbuf);
+    if (HttpQueryInfoW(hReq, HTTP_QUERY_SET_COOKIE, wbuf, &sz, &idx) ||
+            GetLastError() == ERROR_INSUFFICIENT_BUFFER) {
+        has_sc = 1;
+    }
+    if (!has_sc) {
+        idx = 0;
+        for (;;) {
+            char tmp[256];
+            sz = sizeof(wbuf);
+            if (!HttpQueryInfoW(hReq, HTTP_QUERY_CACHE_CONTROL, wbuf, &sz, &idx)) {
+                break;
+            }
+            if (WideCharToMultiByte(CP_UTF8, 0, wbuf, -1, tmp, sizeof(tmp), NULL, NULL) > 1) {
+                if (cc[0] != '\0' && strlen(cc) + 2 < sizeof(cc)) {
+                    strcat(cc, ",");
+                }
+                if (strlen(cc) + strlen(tmp) < sizeof(cc)) {
+                    strcat(cc, tmp);
+                }
+            }
+        }
+        idx = 0;
+        sz = sizeof(wbuf);
+        if (HttpQueryInfoW(hReq, HTTP_QUERY_VARY, wbuf, &sz, &idx)) {
+            WideCharToMultiByte(CP_UTF8, 0, wbuf, -1, vary, sizeof(vary), NULL, NULL);
+            vary[sizeof(vary) - 1] = '\0';
+        }
+    }
+    phttp_cache_parse_headers(cc, vary, has_sc, cookie_sent, jar, out_policy);
+}
+
 static int wininet_fetch(const char* method, const char* host, int port,
                          const char* path, const char** headers,
                          const char* body, int body_len,
@@ -2046,7 +2100,8 @@ static int wininet_fetch(const char* method, const char* host, int port,
                          bytebuf* outbody, PHttpResponse* resp,
                          PHttpProgressCallback progress, void* user_data,
                          phttp_observer_state* observer, PHttpCookieJarHandle jar,
-                         const PHttpCookieContext* cookie_context)
+                         const PHttpCookieContext* cookie_context,
+                         int cookie_sent, phttp_cache_policy* out_cache_policy)
 {
     HINTERNET hInet = NULL;
     HINTERNET hConn = NULL;
@@ -2207,6 +2262,12 @@ static int wininet_fetch(const char* method, const char* host, int port,
         }
         HeapFree(GetProcessHeap(), 0, wide_cookie);
         HeapFree(GetProcessHeap(), 0, cookie);
+    }
+    if (out_cache_policy != NULL) {
+        memset(out_cache_policy, 0, sizeof(*out_cache_policy));
+        if (code == 200) {
+            wininet_read_cache_policy(hReq, cookie_sent, jar, out_cache_policy);
+        }
     }
     content_length = 0;
     sz = sizeof(content_length);
@@ -2410,7 +2471,8 @@ static PHttpResponse* http_request_url(const char* method, const char* url,
         const PTlsConnectObserver* tls_observer_ptr;
         const char** hop_headers = headers;
         PHttpCookieContext hop_cookie;
-        int hi, cookie_rc;
+        phttp_cache_policy hop_cache_policy;
+        int hi, cookie_rc, cookie_sent;
 
         scratch->cur_host[0] = '\0';
         scratch->cur_path[0] = '\0';
@@ -2443,6 +2505,27 @@ static PHttpResponse* http_request_url(const char* method, const char* url,
         resp_set_final_url(resp, scratch->cur_url);
         phttp_observer_set_target(&observer, cur_scheme, scratch->cur_host, cur_port,
                                   redirects);
+        cookie_sent = (jar && scratch->cookie_header[8] != '\0') ||
+                phttp_headers_have(headers, "Cookie");
+        if (redirects == 0) {
+            if (strcmp(method, "GET") != 0) {
+                phttp_cache_invalidate_url(scratch->cur_url);
+            } else if (phttp_cache_request_allows_lookup(headers)) {
+                char* cached_body = NULL;
+                int cached_len = 0;
+                if (phttp_cache_lookup(scratch->cur_url, request_insecure,
+                        jar, cookie_sent, &cached_body, &cached_len)) {
+                    resp->status_code = 200;
+                    observer.status_code = 200;
+                    resp->body = cached_body;
+                    resp->body_len = cached_len;
+                    phttp_observer_emit(&observer, PHTTP_PHASE_RECEIVING_BODY,
+                            cached_len, cached_len, 0);
+                    report_progress(progress, user_data, cached_len, cached_len);
+                    goto done;
+                }
+            }
+        }
         tls_observer_ptr = NULL;
         if (observer.callback != NULL) {
             memset(&tls_observer, 0, sizeof(tls_observer));
@@ -2454,14 +2537,24 @@ static PHttpResponse* http_request_url(const char* method, const char* url,
         }
 
         if (cur_scheme == PHTTP_SCHEME_HTTP) {
+            memset(&hop_cache_policy, 0, sizeof(hop_cache_policy));
             if (wininet_fetch(method, scratch->cur_host, cur_port, scratch->cur_path,
                     hop_headers, body, body_len, &status, scratch->location,
                     sizeof(scratch->location), &bodybuf, resp, progress,
-                    user_data, &observer, jar, jar ? &hop_cookie : NULL) != 0) {
+                    user_data, &observer, jar, jar ? &hop_cookie : NULL,
+                    cookie_sent,
+                    (redirects == 0 && strcmp(method, "GET") == 0) ?
+                    &hop_cache_policy : NULL) != 0) {
                 goto done;
             }
             resp->status_code = status;
             observer.status_code = status;
+            if (redirects == 0 && status == 200 && strcmp(method, "GET") == 0 &&
+                    hop_cache_policy.cacheable &&
+                    phttp_cache_request_allows_lookup(headers)) {
+                phttp_cache_store(scratch->cur_url, request_insecure, jar,
+                        &hop_cache_policy, bodybuf.data, (int)bodybuf.len);
+            }
             if ((follow || (jar && status == 303)) && is_redirect_code(status) &&
                     redirects < MAX_REDIRECTS && scratch->location[0] != '\0' &&
                     resolve_redirect_url(scratch->location, strlen(scratch->location), scratch->cur_url,
@@ -2834,6 +2927,16 @@ static PHttpResponse* http_request_url(const char* method, const char* url,
                     resp->status_code > 0 && resp->error_msg[0] == '\0') {
                 phttp_pool_put(scratch->cur_host, cur_port, request_insecure, conn);
                 conn = NULL;
+            }
+            if (redirects == 0 && status == 200 && strcmp(method, "GET") == 0 &&
+                    resp->error_msg[0] == '\0' &&
+                    phttp_cache_request_allows_lookup(headers)) {
+                phttp_cache_parse_raw_headers(recvbuf.data, (size_t)body_start,
+                        cookie_sent, jar, &hop_cache_policy);
+                if (hop_cache_policy.cacheable) {
+                    phttp_cache_store(scratch->cur_url, request_insecure, jar,
+                            &hop_cache_policy, bodybuf.data, (int)bodybuf.len);
+                }
             }
         }
         break;   /* final TLS response complete */

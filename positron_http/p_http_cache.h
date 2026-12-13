@@ -1,0 +1,41 @@
+/* Internal bounded in-memory HTTP GET response cache for positron_http.dll.
+ * RFC 9111 Cache-Control max-age subset; zero public ABI changes. */
+#ifndef P_HTTP_CACHE_H
+#define P_HTTP_CACHE_H
+
+#include <windows.h>
+#include "positron_http.h"
+
+#define PHTTP_CACHE_SLOTS           32
+#define PHTTP_CACHE_MAX_ENTRY_BYTES (256 * 1024)
+#define PHTTP_CACHE_MAX_TOTAL_BYTES (1536 * 1024)
+#define PHTTP_CACHE_MAX_TTL_MS      3600000UL
+
+typedef struct phttp_cache_policy {
+    int cacheable;
+    int is_public;
+    DWORD ttl_ms;
+} phttp_cache_policy;
+
+void phttp_cache_init(void);
+void phttp_cache_shutdown(void);
+void phttp_cache_clear_all(void);
+void phttp_cache_clear_jar(PHttpCookieJarHandle jar);
+void phttp_cache_invalidate_url(const char* url);
+
+int  phttp_cache_request_allows_lookup(const char** headers);
+void phttp_cache_parse_headers(const char* cache_control, const char* vary,
+        int has_set_cookie, int cookie_sent, PHttpCookieJarHandle jar,
+        phttp_cache_policy* out_policy);
+void phttp_cache_parse_raw_headers(const char* raw_headers, size_t hdr_len,
+        int cookie_sent, PHttpCookieJarHandle jar,
+        phttp_cache_policy* out_policy);
+
+int  phttp_cache_lookup(const char* url, BOOL insecure,
+        PHttpCookieJarHandle jar, int cookie_sent,
+        char** out_body, int* out_len);
+void phttp_cache_store(const char* url, BOOL insecure,
+        PHttpCookieJarHandle jar, const phttp_cache_policy* policy,
+        const char* body, int body_len);
+
+#endif /* P_HTTP_CACHE_H */

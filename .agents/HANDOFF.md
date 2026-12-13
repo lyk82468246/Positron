@@ -423,6 +423,6 @@ WMDC 连接由用户手动完成，只使用当前唯一目标；新部署不覆
 
 ## 路线图复核与唯一下一步
 
-路线图已复核（含本轮 P0 UI/UX、v7 SIP 独立设置、Core 统一聚焦、DB+HTTP(S) 同步 E2E `TEST1391` 及 EXE 共享 HTTP Cookie Jar 接线验收）。HTTP Cookie jar、逐跳会话请求与 Browser Cookie adapter 证据见 [Cookie 验收](../docs/history/HTTP_COOKIE_ACCEPTANCE.md)；`positron.exe` 现将主文档 GET/POST、子资源抓取与 HTTP(S) `document.cookie` 接入同一进程内内存 jar（`positron://` 与 `app://` 隔离），Debug 门 `tmp/device-runs/20261213-114313-app-cookie-session/app-cookie-pass/`（`--selftest-cookies`）`status=PASS`、`binary_roundtrip=12/12`、`cookie_selftest=OK`、`cookie_jar_close=OK`、`holders=0 unavailable=0`、0 dump，Release 相邻门 `tmp/device-runs/20261213-114927-next222/` 3/3 PASS 且 Release 排除自检符。下一步可集中做一轮实机人工交互复核，或推进 Cookie PSL/持久化或 `positron_app` DB 同步 worker。
+路线图已复核（含 P0 UI/UX、v7 SIP、Core 统一聚焦、`TEST1391` DB 同步 E2E、EXE 共享 Cookie Jar 与 `TEST1392` HTTP 缓存）。HTTP Cookie 证据见 [Cookie 验收](../docs/history/HTTP_COOKIE_ACCEPTANCE.md)；EXE 导航/子资源/`document.cookie` 共享内存 jar（`positron://`/`app://` 隔离），Debug 门 `20261213-114313-app-cookie-session/app-cookie-pass/` `status=PASS`（12/12、jar close OK、0 dump），Release 相邻门 `20261213-114927` 3/3 PASS 且排除自检符。下一步可推进 `positron_core` 跨文档已解析 CSS 样式表缓存、实机交互复核或 Cookie PSL/持久化。
 
-全栈性能（Waves 1–3、P4–6 与方案 A：HTTP gzip/Keep-Alive + App 3并发抓取，已修 CE 栈帧/TLS并发锁/WaitForSingleObject）过双配置真机门与实机浏览：Rel 21/21+10/10、Dbg 10/10、用户实测无FC且提速，0 dump。
+全栈性能（Waves 1–3、P4–6、方案 A 与 HTTP 有界 GET 缓存：32槽/256KiB/1.5MiB LRU，遵循 max-age/no-store/private/Vary/Set-Cookie/POST与Jar隔离）均过双配置真机门：TEST1392 双配置 6/6 PASS（Dbg `20261213-120039` HTTPS cold 156→5x_warm 0ms；Rel `20261213-120213` 36→1ms），0 dump。

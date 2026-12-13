@@ -1,6 +1,7 @@
 /* Bounded HTTP cookie policy. Network and script callers share this owner. */
 #include "positron_http.h"
 #include "p_http_cookie.h"
+#include "p_http_cache.h"
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
@@ -358,7 +359,9 @@ PHTTP_API int PHttp_CookieJarClear(PHttpCookieJarHandle jar)
     if (!center(jar)) return PHTTP_COOKIE_STATE;
     if (jar->requests) { LeaveCriticalSection(&jar->lock); return PHTTP_COOKIE_STATE; }
     memset(jar->entries, 0, sizeof(jar->entries)); jar->serial = 0;
-    LeaveCriticalSection(&jar->lock); return PHTTP_COOKIE_OK;
+    LeaveCriticalSection(&jar->lock);
+    phttp_cache_clear_jar(jar);
+    return PHTTP_COOKIE_OK;
 }
 PHTTP_API int PHttp_CookieJarClose(PHttpCookieJarHandle* slot)
 {
@@ -368,6 +371,7 @@ PHTTP_API int PHttp_CookieJarClose(PHttpCookieJarHandle* slot)
     if (!center(jar)) return PHTTP_COOKIE_STATE;
     if (jar->requests) { LeaveCriticalSection(&jar->lock); return PHTTP_COOKIE_STATE; }
     jar->magic = 0; LeaveCriticalSection(&jar->lock); DeleteCriticalSection(&jar->lock);
+    phttp_cache_clear_jar(jar);
     memset(jar, 0, sizeof(*jar)); free(jar); *slot = NULL; return PHTTP_COOKIE_OK;
 }
 int phttp_cookie_request_pin(PHttpCookieJarHandle jar, int acquire)
