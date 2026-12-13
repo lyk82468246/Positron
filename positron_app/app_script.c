@@ -2756,6 +2756,14 @@ int AppScript_SetFocus(AppScriptContext *context, int focused)
             focused ? 1 : 0) == PSCRIPT_OK ? 0 : 1;
 }
 
+void AppScript_CollectGarbage(AppScriptContext *context)
+{
+    if (context == NULL || context->session == NULL) {
+        return;
+    }
+    (void) PBrowser_ScriptSessionCollectGarbage(context->session);
+}
+
 int AppScript_NotifyScroll(AppScriptContext *context, int scroll_x,
         int scroll_y)
 {

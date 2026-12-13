@@ -45,6 +45,11 @@ PCORE_API int PCore_Init(void);
  * PCore_Init; nested pairs are reference-counted. */
 PCORE_API void PCore_Shutdown(void);
 
+/* Evict unborrowed entries from Core's cross-document parsed CSS cache under
+ * low-memory pressure (e.g. WM_HIBERNATE). Preserves live documents and UA
+ * default styling. */
+PCORE_API void PCore_TrimCaches(void);
+
 /* Report whether the bundled symbols and monochrome emoji fonts were loaded
  * into the current Windows CE session. Output pointers may be NULL. */
 PCORE_API void PCore_FontFallbackStatus(int *symbols_loaded,

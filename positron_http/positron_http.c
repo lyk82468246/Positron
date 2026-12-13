@@ -461,6 +461,12 @@ PHTTP_API void PHttp_Cleanup(void)
     }
 }
 
+PHTTP_API void PHttp_TrimCaches(void)
+{
+    phttp_cache_clear_all();
+    phttp_pool_clear_all();
+}
+
 PHTTP_API BOOL PHttp_SetInsecure(BOOL insecure)
 {
     BOOL prev = g_insecure;

@@ -140,18 +140,37 @@ static int t1394_run_4mb_and_oom(t1394_snapshot *s0, t1394_snapshot *s1)
     t1394_region_info oom_reg;
     int rc;
 
-    /* Phase 3: 4 MiB JS heap in 0x42000000+ holding ~2 MiB live objects */
+    /* Phase 3: 6 MiB JS heap in 0x42000000+ + 200 KiB source (> old 128 KiB cap) */
     t1394_scan_large(s0);
-    h_big = PScript_CreateEx(5000, 4UL * 1024UL * 1024UL);
+    h_big = PScript_CreateEx(5000, 6UL * 1024UL * 1024UL);
     if (h_big == NULL) {
-        t1394_fail("phase3 create 4MiB heap failed");
+        t1394_fail("phase3 create 6MiB heap failed");
         return 0;
     }
     t1394_scan_large(s1);
     if (!t1394_find_new_base(s0, s1, &big_reg)) {
         PScript_Destroy(h_big);
-        t1394_fail("phase3 4MiB heap not found in 0x42000000+");
+        t1394_fail("phase3 6MiB heap not found in 0x42000000+");
         return 0;
+    }
+    {
+        size_t big_src_len = 200UL * 1024UL;
+        char *big_src = (char *) malloc(big_src_len + 64);
+        if (big_src == NULL) {
+            PScript_Destroy(h_big);
+            t1394_fail("phase3 malloc 200KiB source failed");
+            return 0;
+        }
+        memcpy(big_src, "/*", 2);
+        memset(big_src + 2, 'a', big_src_len - 4);
+        memcpy(big_src + big_src_len - 2, "*/(200+1);", 11);
+        rc = PScript_Evaluate(h_big, big_src, (int) (big_src_len + 8));
+        free(big_src);
+        if (rc != PSCRIPT_OK || strcmp(PScript_GetResult(h_big), "201") != 0) {
+            PScript_Destroy(h_big);
+            t1394_fail("phase3 200KiB JS source eval failed");
+            return 0;
+        }
     }
     rc = PScript_Evaluate(h_big, JS_BIG, -1);
     if (rc != PSCRIPT_OK || strcmp(PScript_GetResult(h_big), "6000") != 0 ||

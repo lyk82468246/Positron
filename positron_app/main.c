@@ -9816,6 +9816,21 @@ static LRESULT CALLBACK app_window_proc(HWND hwnd, UINT message,
     case WM_SETTINGCHANGE:
         SHHandleWMSettingChange(hwnd, wparam, lparam, &g_shell_activate);
         return 0;
+    case WM_HIBERNATE:
+        {
+            int slot;
+            PHttp_TrimCaches();
+            PCore_TrimCaches();
+            if (!g_tabs_closing) {
+                for (slot = 0; slot < APP_TAB_MAX; slot++) {
+                    if (g_tabs[slot].used && !g_tabs[slot].closing &&
+                            g_tabs[slot].host.script != NULL) {
+                        AppScript_CollectGarbage(g_tabs[slot].host.script);
+                    }
+                }
+            }
+        }
+        return 0;
     case WM_PAINT:
         {
             PAINTSTRUCT paint;

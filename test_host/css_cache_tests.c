@@ -445,7 +445,21 @@ static int t1393_run_eviction_and_shutdown(void)
     }
     PCore_FreeDocument(doc);
 
-    /* Phase 7: PCore_Shutdown() + PCore_Init() clears global CSS cache */
+    /* Phase 7a: PCore_TrimCaches() clears global CSS cache without shutdown */
+    PCore_TrimCaches();
+    memset(&ev, 0, sizeof(ev));
+    doc = PCore_ParseHTML(HTML_S16, (unsigned int) sizeof(HTML_S16) - 1);
+    if (doc == NULL ||
+            PCore_StyleDocumentEx2(doc, NULL, "https://evict.test/c16t.html",
+            t1393_evict_resolve, t1393_evict_fetch, t1393_free, &ev) != 0 ||
+            ev.icon_resolves != 3) {
+        if (doc != NULL) PCore_FreeDocument(doc);
+        t1393_fail("phase7a s16.css expected miss after PCore_TrimCaches");
+        return 0;
+    }
+    PCore_FreeDocument(doc);
+
+    /* Phase 7b: PCore_Shutdown() + PCore_Init() clears global CSS cache */
     PCore_Shutdown();
     if (PCore_Init() != 0) {
         t1393_fail("phase7 PCore_Init after PCore_Shutdown failed");

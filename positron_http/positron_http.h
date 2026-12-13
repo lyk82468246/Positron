@@ -345,6 +345,11 @@ PHTTP_API BOOL PHttp_Init(void);
 /* Cleanup. Internally calls PTls_Cleanup. */
 PHTTP_API void PHttp_Cleanup(void);
 
+/* Release cached GET responses (MEM_DECOMMIT) and close idle Keep-Alive
+ * connections under low-memory pressure (e.g. WM_HIBERNATE). Preserves
+ * cookie jars, initialization state, and in-flight requests. */
+PHTTP_API void PHttp_TrimCaches(void);
+
 /* Toggle certificate verification for all subsequent PHttp_Get /
  * PHttp_Post calls.
  *   FALSE (default): use PTls_ConnectVerified - chain + hostname check.

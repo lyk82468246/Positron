@@ -645,11 +645,10 @@ BOOL test1392_http_cache_contract(void)
     commit_after = hcache_large_commit_bytes();
     HCACHE_CHECK(commit_after >= commit_before + (300UL * 1024UL),
             "HTTP 300KiB cache entry not committed in 0x42000000+");
-    PHttp_SetInsecure(TRUE);
-    PHttp_SetInsecure(FALSE);
+    PHttp_TrimCaches();
     commit_cleared = hcache_large_commit_bytes();
     HCACHE_CHECK(commit_cleared <= commit_before,
-            "HTTP cache clear did not MEM_DECOMMIT 0x42000000+ pages");
+            "PHttp_TrimCaches did not MEM_DECOMMIT 0x42000000+ pages");
 
     _snprintf(g_hcache_summary, sizeof(g_hcache_summary) - 1,
             "HTTP cache OK (HTTP %lums/5x=%lums; HTTPS %lums/5x=%lums; 0x42000000+ 300K=+%luK->0K).",

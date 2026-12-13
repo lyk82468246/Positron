@@ -256,5 +256,6 @@ int AppScript_DispatchNativeFilePicker(AppScriptContext *context,
         int *out_accepted);
 void AppScript_ResetNativeFileState(AppScriptContext *context);
 void AppScript_ResetNativeFilePickerState(AppScriptContext *context);
+void AppScript_CollectGarbage(AppScriptContext *context);
 
 #endif /* POSITRON_APP_SCRIPT_H */

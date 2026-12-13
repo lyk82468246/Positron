@@ -2676,9 +2676,8 @@ typedef struct PBrowserScriptImageSourceCallbacks {
  * below the default or above the application ceiling fail closed. There is
  * no unbounded profile. */
 #define PBROWSER_SCRIPT_DEFAULT_MEMORY_LIMIT_BYTES (1536UL * 1024UL)
-#define PBROWSER_SCRIPT_APPLICATION_MEMORY_LIMIT_BYTES (3UL * 1024UL * 1024UL)
-#define PBROWSER_SCRIPT_MAX_MEMORY_LIMIT_BYTES \
-        PBROWSER_SCRIPT_APPLICATION_MEMORY_LIMIT_BYTES
+#define PBROWSER_SCRIPT_APPLICATION_MEMORY_LIMIT_BYTES (6UL * 1024UL * 1024UL)
+#define PBROWSER_SCRIPT_MAX_MEMORY_LIMIT_BYTES (8UL * 1024UL * 1024UL)
 
 PBROWSER_API HANDLE PBrowser_ScriptSessionCreate(unsigned long budget_ms);
 PBROWSER_API HANDLE PBrowser_ScriptSessionCreateEx(unsigned long budget_ms,

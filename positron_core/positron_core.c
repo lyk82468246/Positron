@@ -79,6 +79,11 @@ PCORE_API void PCore_Shutdown(void)
     pcore_font_shutdown();
 }
 
+PCORE_API void PCore_TrimCaches(void)
+{
+    pcore_css_cache_shutdown();
+}
+
 PCORE_API void PCore_FontFallbackStatus(int *symbols_loaded,
         int *emoji_loaded)
 {
