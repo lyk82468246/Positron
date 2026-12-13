@@ -43,6 +43,7 @@
 #include "positron_core.h"
 #include "positron_image.h"
 #include "pcore_internal.h"
+#include "pcore_css_cache.h"
 
 /* Client data threaded through css_select_style into the handler. */
 typedef struct pcore_select_pw {
@@ -1898,6 +1899,7 @@ static HANDLE pcore_get_ua_sheet(void)
 
 void pcore_select_shutdown(void)
 {
+    pcore_css_cache_shutdown();
     if (g_pcore_ua_sheet != NULL) {
         PCore_FreeStylesheet(g_pcore_ua_sheet);
         g_pcore_ua_sheet = NULL;
@@ -2308,7 +2310,8 @@ static int pcore_stylesheet_cache_store(pcore_stylesheet_cache *cache,
 typedef struct pcore_collect_ctx {
     css_select_ctx *ctx;
     HANDLE         *sheets;     /* parsed sheet handles, freed by caller */
-    unsigned char  *borrowed;   /* document-owned sheets are not freed */
+    unsigned char  *borrowed;   /* document/global sheets are not freed */
+    pcore_css_cache_entry **global_entries; /* borrowed global cache entries */
     int            *n;
     int             max;
     PCoreFetchFn    fetch;      /* embedder fetch for external <link> CSS */
@@ -2402,6 +2405,8 @@ static css_stylesheet *pcore_record_css_sheet(pcore_collect_ctx *cc,
 {
     css_stylesheet *sheet;
     pcore_stylesheet_resource *entry;
+    pcore_css_cache_entry *global_entry;
+    pcore_css_resolve_recorder recorder;
     size_t parsed_size;
     int slot;
 
@@ -2421,23 +2426,59 @@ static css_stylesheet *pcore_record_css_sheet(pcore_collect_ctx *cc,
         slot = (*cc->n)++;
         cc->sheets[slot] = (HANDLE) entry->parsed;
         cc->borrowed[slot] = 1;
+        if (cc->global_entries != NULL) {
+            cc->global_entries[slot] = NULL;
+        }
         *done = CSS_OK;
         return entry->parsed;
     }
+    if (cache_allowed && len > 0 && cc->global_entries != NULL) {
+        global_entry = NULL;
+        sheet = pcore_css_cache_lookup(url, data, len, cc->resolve, cc->pw,
+                &global_entry);
+        if (sheet != NULL) {
+            slot = (*cc->n)++;
+            cc->sheets[slot] = (HANDLE) sheet;
+            cc->borrowed[slot] = 1;
+            cc->global_entries[slot] = global_entry;
+            *done = CSS_OK;
+            return sheet;
+        }
+    }
+    pcore_css_resolve_recorder_init(&recorder);
     /* The parser's legacy zero-length shorthand uses strlen. Do not inspect
      * any callback byte when the explicitly fetched length is zero. */
-    sheet = pcore_parse_css_internal(len ? data : "", (unsigned int) len, url,
-            cc->resolve, cc->pw, done);
+    sheet = pcore_parse_css_recorded(len ? data : "", (unsigned int) len, url,
+            cc->resolve, cc->pw,
+            (cache_allowed && len > 0 && cc->global_entries != NULL) ?
+            &recorder : NULL, done);
     if (sheet != NULL) {
+        int stored_global = 0;
+
         slot = (*cc->n)++;
         cc->sheets[slot] = (HANDLE) sheet;
         cc->borrowed[slot] = 0;
+        if (cc->global_entries != NULL) {
+            cc->global_entries[slot] = NULL;
+        }
+        parsed_size = 0;
+        if (*done == CSS_OK && cache_allowed && len > 0 &&
+                cc->global_entries != NULL && !recorder.overflow &&
+                css_stylesheet_size(sheet, &parsed_size) == CSS_OK) {
+            global_entry = NULL;
+            if (pcore_css_cache_store(url, data, len, sheet, parsed_size,
+                    &recorder, &global_entry) == 0) {
+                cc->borrowed[slot] = 1;
+                cc->global_entries[slot] = global_entry;
+                stored_global = 1;
+            }
+        }
         /* A new resolver parses once before replacing the old cache. The
          * collect context has one resolver identity, so the old sheet cannot
          * have been borrowed earlier in this pass when identities differ. */
-        parsed_size = 0;
-        if (*done == CSS_OK && entry != NULL &&
-                css_stylesheet_size(sheet, &parsed_size) == CSS_OK &&
+        if (!stored_global && *done == CSS_OK && entry != NULL &&
+                (parsed_size > 0 ||
+                css_stylesheet_size(sheet, &parsed_size) == CSS_OK) &&
                 parsed_size <= PCORE_STYLESHEET_PARSED_BYTES_MAX &&
                 cc->cache->parsed_bytes - entry->parsed_size <=
                 PCORE_STYLESHEET_PARSED_BYTES_MAX - parsed_size) {
@@ -2453,6 +2494,7 @@ static css_stylesheet *pcore_record_css_sheet(pcore_collect_ctx *cc,
             cc->borrowed[slot] = 1;
         }
     }
+    pcore_css_resolve_recorder_free(&recorder);
     return sheet;
 }
 
@@ -2756,6 +2798,7 @@ PCORE_API int PCore_StyleDocumentEx2(HANDLE hDoc, HANDLE hSheet,
     dom_node         *root = NULL;
     HANDLE            page_sheets[64];
     unsigned char     page_sheets_borrowed[64];
+    pcore_css_cache_entry *page_sheets_global[64];
     int               n_page = 0;
     int               i;
     css_media         media;
@@ -2767,6 +2810,7 @@ PCORE_API int PCore_StyleDocumentEx2(HANDLE hDoc, HANDLE hSheet,
     int               rc = 1;
 
     memset(&cc, 0, sizeof(cc));
+    memset(page_sheets_global, 0, sizeof(page_sheets_global));
 
     if (doc == NULL) {
         return 1;
@@ -2813,6 +2857,7 @@ PCORE_API int PCore_StyleDocumentEx2(HANDLE hDoc, HANDLE hSheet,
     cc.ctx = ctx;
     cc.sheets = page_sheets;
     cc.borrowed = page_sheets_borrowed;
+    cc.global_entries = page_sheets_global;
     cc.n = &n_page;
     cc.max = 64;
     cc.fetch = fetch;
@@ -2871,7 +2916,9 @@ cleanup:
         css_select_ctx_destroy(ctx);   /* destroy before freeing its sheets */
     }
     for (i = 0; i < n_page; i++) {
-        if (!page_sheets_borrowed[i]) {
+        if (page_sheets_global[i] != NULL) {
+            pcore_css_cache_release(page_sheets_global[i]);
+        } else if (!page_sheets_borrowed[i]) {
             PCore_FreeStylesheet(page_sheets[i]);
         }
     }

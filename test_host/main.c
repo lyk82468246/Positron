@@ -66,6 +66,9 @@ extern const char* test1391_db_http_sync_e2e_last_error(void);
 extern BOOL test1392_http_cache_contract(void);
 extern const char* test1392_http_cache_last_error(void);
 extern const char* test1392_http_cache_summary(void);
+extern BOOL test1393_css_cache_contract(void);
+extern const char* test1393_css_cache_last_error(void);
+extern const char* test1393_css_cache_summary(void);
 extern BOOL test1312_media_wav_callback_contract(void);
 extern BOOL test1331_media_io_pcm_contract(void (*progress)(const char *));
 extern const char *test1331_media_last_error(void);
@@ -1413,7 +1416,19 @@ static BOOL test1392_http_cache_guarded(void)
     return ok;
 }
 
-#define TEST_MAX_NUMBER 1392
+static BOOL test1393_css_cache_guarded(void)
+{
+    BOOL ok;
+    ok = FALSE;
+    __try {
+        ok = test1393_css_cache_contract();
+    } __except(media_log_exception(GetExceptionInformation())) {
+        ok = FALSE;
+    }
+    return ok;
+}
+
+#define TEST_MAX_NUMBER 1393
 #define TEST_COMPLETION_BEEP_NUMBER 999
 
 /* The Browser native-EDIT transaction stores input data in a bounded
@@ -118676,6 +118691,11 @@ static int run_configured_tests(const unsigned char *selected,
             ok = test1392_http_cache_guarded();
             if (ok) { show_info(L"TEST 1392 OK", test1392_http_cache_summary()); }
             else { show_error(L"TEST 1392 FAIL", test1392_http_cache_last_error()); }
+            break;
+        case 1393:
+            ok = test1393_css_cache_guarded();
+            if (ok) { show_info(L"TEST 1393 OK", test1393_css_cache_summary()); }
+            else { show_error(L"TEST 1393 FAIL", test1393_css_cache_last_error()); }
             break;
         case 1389:
             ok = test1389_media_contract_guarded();

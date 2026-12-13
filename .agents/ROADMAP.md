@@ -239,7 +239,7 @@ Browser 的旧 ABI/1.5 MiB 默认和应用 3 MiB 上限保持不变。菜单作�
 
 #### Performance. 全栈性能改进纵切
 
-**状态：Waves 1–3、Phase 4–6、方案 A（HTTP 1 MiB gzip、6 槽 30s Keep-Alive、App 3 并发子资源抓取）及 HTTP 有界 GET 响应缓存（32 槽/单项 256 KiB/1.5 MiB LRU，严格遵循 `Cache-Control: max-age`/失效/Jar 隔离，`TEST 1392` 双配置 6/6 PASS，零 ABI 变更）均已过真机门。** 下一步高性能收益项为 `positron_core` 跨文档已解析 CSS 样式表缓存；详见 [性能改进路线图](../docs/PERFORMANCE_PLAN.md) 与 [性能堵点审计](../docs/history/PERFORMANCE_BOTTLENECK_AUDIT.md)。
+**状态：Waves 1–3、Phase 4–6、方案 A（HTTP gzip/Keep-Alive/3 并发抓取）、HTTP 有界 GET 缓存（`TEST 1392`）及 `positron_core` 跨文档已解析 CSS 缓存（16 槽/1.5 MiB LRU，精确 URL+字节+`url()`解析校验，`TEST 1393` 双配置 5/5 PASS，零 ABI 变更）均已过真机门。** 下一步高性能/内存收益项为 WinCE `0x42000000+` 大内存区 Arena（`VirtualAlloc >= 2 MiB` 按需提交，将 JS 堆/缓存迁出 32 MB Slot-0）；详见 [性能改进路线图](../docs/PERFORMANCE_PLAN.md) 与 [性能堵点审计](../docs/history/PERFORMANCE_BOTTLENECK_AUDIT.md)。
 
 #### Runtime. 纯资源应用与隔离存储
 

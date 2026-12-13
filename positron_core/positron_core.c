@@ -33,6 +33,7 @@
 #include "positron_core.h"
 #include "pcore_internal.h"
 #include "pcore_css_values.h"
+#include "pcore_css_cache.h"
 
 /* ------------------------------------------------------------------ */
 /* DllMain                                                            */
@@ -166,7 +167,31 @@ PCORE_API void PCore_FreeDocument(HANDLE hDoc)
 typedef struct pcore_css_resolve_ctx {
     PCoreResolveUrlFn resolve;
     void *pw;
+    pcore_css_resolve_recorder *recorder;
 } pcore_css_resolve_ctx;
+
+int pcore_css_resolve_one(PCoreResolveUrlFn resolve, void *pw,
+        const char *base, const char *rel, char *out, size_t out_cap)
+{
+    size_t rel_len;
+
+    if (rel == NULL || out == NULL || out_cap == 0) {
+        return 1;
+    }
+    rel_len = strlen(rel);
+    if (resolve != NULL && base != NULL && rel_len < out_cap) {
+        out[0] = '\0';
+        if (resolve(pw, base, rel, out, (int) out_cap) == 0 &&
+                out[0] != '\0') {
+            return 0;
+        }
+    }
+    if (rel_len >= out_cap) {
+        return 1;
+    }
+    memcpy(out, rel, rel_len + 1);
+    return 0;
+}
 
 static css_error pcore_css_resolve(void *pw, const char *base,
                                    lwc_string *rel, lwc_string **abs)
@@ -177,17 +202,31 @@ static css_error pcore_css_resolve(void *pw, const char *base,
     char resolved[2048];
 
     ctx = (pcore_css_resolve_ctx *) pw;
-    if (ctx != NULL && ctx->resolve != NULL && base != NULL) {
+    if (ctx != NULL) {
         rel_len = lwc_string_length(rel);
         if (rel_len < sizeof(reference)) {
             memcpy(reference, lwc_string_data(rel), rel_len);
             reference[rel_len] = '\0';
-            resolved[0] = '\0';
-            if (ctx->resolve(ctx->pw, base, reference, resolved,
-                    (int) sizeof(resolved)) == 0 && resolved[0] != '\0' &&
-                    lwc_intern_string(resolved, strlen(resolved), abs) ==
-                            lwc_error_ok) {
-                return CSS_OK;
+            if (ctx->recorder != NULL && strlen(reference) != rel_len) {
+                ctx->recorder->overflow = 1;
+            }
+            if (ctx->resolve != NULL && base != NULL) {
+                resolved[0] = '\0';
+                if (ctx->resolve(ctx->pw, base, reference, resolved,
+                        (int) sizeof(resolved)) == 0 && resolved[0] != '\0' &&
+                        lwc_intern_string(resolved, strlen(resolved), abs) ==
+                                lwc_error_ok) {
+                    if (ctx->recorder != NULL) {
+                        pcore_css_resolve_recorder_add(ctx->recorder,
+                                reference, rel_len, resolved,
+                                strlen(resolved));
+                    }
+                    return CSS_OK;
+                }
+            }
+            if (ctx->recorder != NULL) {
+                pcore_css_resolve_recorder_add(ctx->recorder,
+                        reference, rel_len, reference, rel_len);
             }
         }
     }
@@ -982,7 +1021,8 @@ static char *pcore_css_compat_root_vars(const char *css, unsigned int len,
 
 static css_stylesheet *pcore_parse_css_mode(const char *css, unsigned int len,
         const char *url, PCoreResolveUrlFn resolve, void *resolve_pw,
-        bool inline_style, css_error *out_done)
+        bool inline_style, pcore_css_resolve_recorder *recorder,
+        css_error *out_done)
 {
     css_stylesheet_params params;
     css_stylesheet       *sheet = NULL;
@@ -1024,6 +1064,7 @@ static css_stylesheet *pcore_parse_css_mode(const char *css, unsigned int len,
 
     resolve_ctx.resolve = resolve;
     resolve_ctx.pw = resolve_pw;
+    resolve_ctx.recorder = recorder;
     memset(&params, 0, sizeof(params));
     params.params_version = CSS_STYLESHEET_PARAMS_VERSION_1;
     params.level          = CSS_LEVEL_DEFAULT;
@@ -1064,12 +1105,20 @@ static css_stylesheet *pcore_parse_css_mode(const char *css, unsigned int len,
     return sheet;
 }
 
+css_stylesheet *pcore_parse_css_recorded(const char *css, unsigned int len,
+        const char *url, PCoreResolveUrlFn resolve, void *resolve_pw,
+        pcore_css_resolve_recorder *recorder, css_error *out_done)
+{
+    return pcore_parse_css_mode(css, len, url, resolve, resolve_pw, false,
+            recorder, out_done);
+}
+
 css_stylesheet *pcore_parse_css_internal(const char *css, unsigned int len,
         const char *url, PCoreResolveUrlFn resolve, void *resolve_pw,
         css_error *out_done)
 {
     return pcore_parse_css_mode(css, len, url, resolve, resolve_pw, false,
-            out_done);
+            NULL, out_done);
 }
 
 css_stylesheet *pcore_parse_inline_css_internal(const char *css,
@@ -1077,7 +1126,7 @@ css_stylesheet *pcore_parse_inline_css_internal(const char *css,
         void *resolve_pw, css_error *out_done)
 {
     return pcore_parse_css_mode(css, len, url, resolve, resolve_pw, true,
-            out_done);
+            NULL, out_done);
 }
 
 PCORE_API HANDLE PCore_ParseCSS(const char *css, unsigned int len,

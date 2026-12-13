@@ -226,6 +226,7 @@
 			<File RelativePath=".\http_stream_tests.c"></File>
 			<File RelativePath=".\http_cookie_tests.c"></File>
 			<File RelativePath=".\http_cache_tests.c"></File>
+			<File RelativePath=".\css_cache_tests.c"></File>
 			<File RelativePath=".\http_probe_tests.c"></File>
 		</Filter>
 		<Filter

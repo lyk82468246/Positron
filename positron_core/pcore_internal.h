@@ -46,6 +46,15 @@ void pcore_plot_context_end(pcore_plot_ctx *ctx);
 #define PCORE_IMAGE_PICTURE_MAX_NODES     64
 #define PCORE_IMAGE_SOURCE_MAX_CSS_PX     1000000
 
+struct pcore_css_resolve_recorder;
+
+css_stylesheet *pcore_parse_css_recorded(const char *css, unsigned int len,
+        const char *url, PCoreResolveUrlFn resolve, void *resolve_pw,
+        struct pcore_css_resolve_recorder *recorder, css_error *out_done);
+
+int pcore_css_resolve_one(PCoreResolveUrlFn resolve, void *pw,
+        const char *base, const char *rel, char *out, size_t out_cap);
+
 /* Parse one stylesheet through Positron's compatibility transforms. Unlike
  * the public PCore_ParseCSS entry point, this may return CSS_IMPORTS_PENDING
  * so pcore_select can fetch and register the native libcss import tree. */
