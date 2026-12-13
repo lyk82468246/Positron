@@ -92,6 +92,6 @@ TEST1390 覆盖属性、拒绝路径、容量、配置隔离，以及设备回�
 HttpOnly 脚本隐藏、页面脚本写回和退出删除。实际设备结果以当前交接为准。
 
 应用持久化、公共后缀快照、完整 registrable-domain SameSite、第三方 Cookie 产品策略、
-CHIPS 和会话恢复仍需后续合同。当前 DLL 接口不会让尚未改用它的 positron.exe 自动获得登录能力。
+CHIPS 和会话恢复仍需后续合同。`positron.exe` 现已将主文档 GET/POST、并发子资源抓取与 HTTP(S) 文档的 `document.cookie` 接入同一个进程内内存 jar（内部 `positron://` 页与 `app://` 应用保持隔离），退出时在排空所有 worker 与脚本会话后关闭 jar。
 
 基础属性和域/路径匹配参照 [RFC 6265](https://httpwg.org/specs/rfc6265.html)。上文明确限定了本项目的容量、文本、SameSite 和公共后缀接线范围。

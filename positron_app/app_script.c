@@ -63,6 +63,7 @@ struct AppScriptContext {
     int settings_phase;
     AppRuntimeServices runtime_services;
     int runtime_bound;
+    int cookie_registered;
 };
 
 #ifdef _DEBUG
@@ -1740,6 +1741,94 @@ static int app_script_reset_form(void *pw, const char *form_id)
     return 1;
 }
 
+static int app_script_is_http_url(const char *url)
+{
+    if (url == NULL) {
+        return 0;
+    }
+    return _strnicmp(url, "http://", 7) == 0 ||
+            _strnicmp(url, "https://", 8) == 0;
+}
+
+static __int64 app_script_cookie_utc_now(void)
+{
+    SYSTEMTIME st;
+    FILETIME ft;
+    ULARGE_INTEGER uli;
+    static const unsigned __int64 epoch_100ns = 116444736000000000UI64;
+    __int64 sec;
+
+    GetSystemTime(&st);
+    if (!SystemTimeToFileTime(&st, &ft)) {
+        return 0;
+    }
+    uli.LowPart = ft.dwLowDateTime;
+    uli.HighPart = ft.dwHighDateTime;
+    if (uli.QuadPart < epoch_100ns) {
+        return 0;
+    }
+    sec = (__int64) ((uli.QuadPart - epoch_100ns) / 10000000UI64);
+    if (sec < 0) {
+        return 0;
+    }
+    if (sec > 253402300799I64) {
+        return 253402300799I64;
+    }
+    return sec;
+}
+
+static int app_script_cookie_read(void *user_data, char *output,
+        unsigned int capacity)
+{
+    AppScriptContext *context;
+    PHttpCookieContext cookie_ctx;
+
+    context = (AppScriptContext *) user_data;
+    if (context == NULL || !context->cookie_registered ||
+            context->callbacks.cookie_jar == NULL ||
+            !app_script_is_http_url(context->document_url)) {
+        return 1;
+    }
+    memset(&cookie_ctx, 0, sizeof(cookie_ctx));
+    cookie_ctx.size = sizeof(cookie_ctx);
+    cookie_ctx.version = 1;
+    cookie_ctx.url = context->document_url;
+    cookie_ctx.site_url = context->document_url;
+    cookie_ctx.now = app_script_cookie_utc_now();
+    cookie_ctx.top_level_navigation = 0;
+    cookie_ctx.safe_method = 1;
+    cookie_ctx.script = 1;
+    cookie_ctx.redirect_cross_site = 0;
+    return PHttp_CookieJarGet(context->callbacks.cookie_jar, &cookie_ctx,
+            output, capacity) == PHTTP_COOKIE_OK ? 0 : 1;
+}
+
+static int app_script_cookie_write(void *user_data, const char *value,
+        unsigned int bytes)
+{
+    AppScriptContext *context;
+    PHttpCookieContext cookie_ctx;
+
+    context = (AppScriptContext *) user_data;
+    if (context == NULL || !context->cookie_registered ||
+            context->callbacks.cookie_jar == NULL ||
+            !app_script_is_http_url(context->document_url)) {
+        return 1;
+    }
+    memset(&cookie_ctx, 0, sizeof(cookie_ctx));
+    cookie_ctx.size = sizeof(cookie_ctx);
+    cookie_ctx.version = 1;
+    cookie_ctx.url = context->document_url;
+    cookie_ctx.site_url = context->document_url;
+    cookie_ctx.now = app_script_cookie_utc_now();
+    cookie_ctx.top_level_navigation = 0;
+    cookie_ctx.safe_method = 0;
+    cookie_ctx.script = 1;
+    cookie_ctx.redirect_cross_site = 0;
+    return PHttp_CookieJarSet(context->callbacks.cookie_jar, &cookie_ctx,
+            value, bytes) == PHTTP_COOKIE_OK ? 0 : 1;
+}
+
 static int app_script_register_callbacks(AppScriptContext *context)
 {
     PBrowserScriptDomReadCallbacksEx dom_read;
@@ -2018,6 +2107,21 @@ static int app_script_register_callbacks(AppScriptContext *context)
             PBrowser_ScriptSessionRegisterProgrammaticAnchorCallbacks(
             context->session, &programmatic_anchor) != PSCRIPT_OK) {
         return 1;
+    }
+    if (context->callbacks.cookie_jar != NULL &&
+            app_script_is_http_url(context->document_url)) {
+        PBrowserScriptCookieCallbacks cookie_callbacks;
+        memset(&cookie_callbacks, 0, sizeof(cookie_callbacks));
+        cookie_callbacks.size = sizeof(cookie_callbacks);
+        cookie_callbacks.version = 1;
+        cookie_callbacks.user_data = context;
+        cookie_callbacks.read = app_script_cookie_read;
+        cookie_callbacks.write = app_script_cookie_write;
+        if (PBrowser_ScriptSessionRegisterCookieCallbacks(context->session,
+                &cookie_callbacks) != PSCRIPT_OK) {
+            return 1;
+        }
+        context->cookie_registered = 1;
     }
     return 0;
 }
@@ -2483,6 +2587,11 @@ void AppScript_Destroy(AppScriptContext *context)
     }
     context->events = NULL;
     if (context->session != NULL) {
+        if (context->cookie_registered) {
+            (void) PBrowser_ScriptSessionUnregisterCookieCallbacks(
+                    context->session);
+            context->cookie_registered = 0;
+        }
         (void) PBrowser_ScriptSessionResetNativeFileState(context->session);
         (void) PBrowser_ScriptSessionResetNativeFilePickerState(
                 context->session);

@@ -118,6 +118,8 @@
 		<File RelativePath=".\app_download_prepare.h" />
 		<File RelativePath=".\app_downloads.h" />
 		<File RelativePath=".\app_downloads_debug.c" />
+		<File RelativePath=".\app_cookie_debug.c" />
+		<File RelativePath=".\app_cookie_debug.h" />
 		<File RelativePath=".\app_download_record.h" />
 		<File RelativePath=".\app_settings_store.c" />
 		<File RelativePath=".\app_settings_store.h" />

@@ -14,6 +14,7 @@
 
 #include "positron_core.h"
 #include "positron_browser.h"
+#include "positron_http.h"
 #include "app_forms.h"
 #include "app_settings_services.h"
 #include "app_runtime_services.h"
@@ -87,6 +88,8 @@ typedef struct AppScriptHostCallbacks {
     AppScriptProgrammaticClickDefaultFn programmatic_click_default;
     AppScriptProgrammaticClickFn programmatic_click_generic;
     AppScriptGetProgrammaticAnchorTargetFn get_programmatic_anchor_target;
+    /* Borrowed process-wide HTTP cookie jar for HTTP(S) documents only. */
+    PHttpCookieJarHandle cookie_jar;
 } AppScriptHostCallbacks;
 
 typedef struct AppScriptPendingNavigation {

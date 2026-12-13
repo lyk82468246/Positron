@@ -23,6 +23,9 @@
 #include <wchar.h>
 
 #include "app_debug.h"
+#ifdef _DEBUG
+#include "app_cookie_debug.h"
+#endif
 #include "app_runtime_platform.h"
 #include "app_runtime_app.h"
 #include "app_pxi.h"
@@ -258,6 +261,76 @@ static WCHAR g_downloads_ui_name[256];
 static WCHAR g_downloads_ui_extension[256];
 static WCHAR g_downloads_ui_type[256];
 #endif
+
+static PHttpCookieJarHandle g_cookie_jar = NULL;
+
+static int app_cookie_is_http_url(const char *url)
+{
+    if (url == NULL) return 0;
+    return _strnicmp(url, "http://", 7) == 0 ||
+            _strnicmp(url, "https://", 8) == 0;
+}
+
+static __int64 app_cookie_utc_now(void)
+{
+    SYSTEMTIME st;
+    FILETIME ft;
+    ULARGE_INTEGER uli;
+    static const unsigned __int64 epoch_100ns = 116444736000000000UI64;
+    __int64 sec;
+
+    GetSystemTime(&st);
+    if (!SystemTimeToFileTime(&st, &ft)) return 0;
+    uli.LowPart = ft.dwLowDateTime;
+    uli.HighPart = ft.dwHighDateTime;
+    if (uli.QuadPart < epoch_100ns) return 0;
+    sec = (__int64) ((uli.QuadPart - epoch_100ns) / 10000000UI64);
+    if (sec < 0) return 0;
+    if (sec > 253402300799I64) return 253402300799I64;
+    return sec;
+}
+
+static int app_cookie_jar_init(void)
+{
+    PHttpCookieJarOptions options;
+
+    if (g_cookie_jar != NULL) return 0;
+    memset(&options, 0, sizeof(options));
+    options.size = sizeof(options);
+    options.version = 1;
+    return PHttp_CookieJarCreate(&options, &g_cookie_jar) == PHTTP_COOKIE_OK ?
+            0 : 1;
+}
+
+static void app_cookie_jar_shutdown(void)
+{
+    int rc;
+    if (g_cookie_jar != NULL) {
+        rc = PHttp_CookieJarClose(&g_cookie_jar);
+#ifdef _DEBUG
+        AppDebug_Log(rc == PHTTP_COOKIE_OK ?
+                "positron cookie-jar close OK\r\n" :
+                "positron cookie-jar close FAILED\r\n");
+#else
+        (void) rc;
+#endif
+    }
+}
+
+static void app_cookie_build_context(PHttpCookieContext *ctx, const char *url,
+        const char *site_url, int top_level, int safe_method)
+{
+    memset(ctx, 0, sizeof(*ctx));
+    ctx->size = sizeof(*ctx);
+    ctx->version = 1;
+    ctx->url = url;
+    ctx->site_url = app_cookie_is_http_url(site_url) ? site_url : NULL;
+    ctx->now = app_cookie_utc_now();
+    ctx->top_level_navigation = top_level ? 1U : 0U;
+    ctx->safe_method = safe_method ? 1U : 0U;
+    ctx->script = 0;
+    ctx->redirect_cross_site = 0;
+}
 
 static int app_relayout(void);
 static int app_load_page(HWND hwnd, const char *url, int history_mode,
@@ -5748,6 +5821,7 @@ static int app_navigation_fetch_resource(AppNavigationRequest *request,
     PBrowserNavigationResourceInfo info;
     PHttpResponse *response;
     PHttpObserver observer;
+    PHttpCookieContext cookie_ctx;
     int retry;
     int transport_failure;
     int is_main_request;
@@ -5865,11 +5939,16 @@ static int app_navigation_fetch_resource(AppNavigationRequest *request,
                 headers[0] = "Content-Type: application/x-www-form-urlencoded";
             }
             headers[1] = NULL;
-            response = PHttp_PostUrlEx2(fetch_url, headers, request->body,
-                    request->body_bytes, NULL, NULL, &observer);
+            app_cookie_build_context(&cookie_ctx, fetch_url,
+                    request->site_url, 1, 0);
+            response = PHttp_PostSessionUrl(request->cookie_jar, &cookie_ctx,
+                    headers, request->body, request->body_bytes, &observer);
         } else {
-            response = PHttp_GetUrlEx2(fetch_url, NULL, NULL, NULL,
-                    is_main_request ? &observer : NULL);
+            app_cookie_build_context(&cookie_ctx, fetch_url,
+                    is_main_request ? request->site_url : request->url,
+                    is_main_request ? 1 : 0, 1);
+            response = PHttp_GetSessionUrl(request->cookie_jar, &cookie_ctx,
+                    NULL, is_main_request ? &observer : NULL);
         }
         if (app_navigation_is_cancelled(request)) {
             PHttp_FreeResponse(response);
@@ -5983,6 +6062,7 @@ static int app_navigation_fetch_subresource_concurrent(
     AppNavigationRequest *request;
     AppNavigationResource *resource;
     AppSubresourceUrls *urls;
+    PHttpCookieContext cookie_ctx;
     PHttpResponse *response;
     int index;
     int retry;
@@ -6042,8 +6122,10 @@ static int app_navigation_fetch_subresource_concurrent(
 
         response = NULL;
         for (;;) {
-            response = PHttp_GetUrlEx2(urls->resolved_url, NULL, NULL, NULL,
-                    NULL);
+            app_cookie_build_context(&cookie_ctx, urls->resolved_url,
+                    request->url, 0, 1);
+            response = PHttp_GetSessionUrl(request->cookie_jar, &cookie_ctx,
+                    NULL, NULL);
 
             EnterCriticalSection(&batch->lock);
             if (InterlockedCompareExchange(&batch->abort_flag, 0, 0) != 0 ||
@@ -6544,6 +6626,8 @@ static int app_navigation_advance(HWND hwnd, AppNavigationRequest *request)
                         app_script_programmatic_click_generic;
                 script_callbacks.get_programmatic_anchor_target =
                         app_script_programmatic_anchor_target;
+                script_callbacks.cookie_jar = request->runtime_app == NULL ?
+                        request->cookie_jar : NULL;
                 request->script_candidate = AppScript_CreatePending(
                         request->document_candidate, request->url,
                         history_length, history_index, 1, history_state,
@@ -6907,7 +6991,8 @@ static void app_navigation_handle_done(HWND hwnd,
     }
 }
 
-static int app_navigation_start(HWND hwnd, const char *url, int method,
+static int app_navigation_start(HWND hwnd, const char *url,
+        const char *site_url, int method,
         const void *body, int body_bytes, const char *content_type,
         int history_mode, int history_target)
 {
@@ -6959,6 +7044,11 @@ static int app_navigation_start(HWND hwnd, const char *url, int method,
         }
         request->runtime_app = g_runtime_app;
         request->transport_available = 1;
+    } else {
+        request->cookie_jar = g_cookie_jar;
+        if (app_cookie_is_http_url(site_url)) {
+            app_copy_text(request->site_url, sizeof(request->site_url), site_url);
+        }
     }
     request->method = method;
     request->history_mode = history_mode;
@@ -7308,7 +7398,13 @@ static int app_load_page_from(HWND hwnd, const char *url, int history_mode,
     if (g_page_kind == APP_I18N_PAGE_DOWNLOADS)
         AppDownloadPrepare_Cancel(g_tab->download_prepare);
     g_tab->download_save_pending = 0;
-    return app_navigation_start(hwnd, canonical, PCORE_FORM_METHOD_GET,
+    return app_navigation_start(hwnd, canonical,
+            (source == APP_NAV_SOURCE_ADDRESS ||
+            source == APP_NAV_SOURCE_MENU ||
+            source == APP_NAV_SOURCE_STARTUP ||
+            source == APP_NAV_SOURCE_HISTORY) ? canonical :
+            (app_cookie_is_http_url(g_current_url) ? g_current_url : NULL),
+            PCORE_FORM_METHOD_GET,
             NULL, 0, NULL, history_mode, history_target);
 }
 
@@ -7914,7 +8010,9 @@ static int app_load_form_request(HWND hwnd, const AppFormRequest *request)
         app_restore_page_status();
         return 0;
     }
-    return app_navigation_start(hwnd, canonical, request->method,
+    return app_navigation_start(hwnd, canonical,
+            app_cookie_is_http_url(g_current_url) ? g_current_url : NULL,
+            request->method,
             request->body, request->body_bytes, request->content_type,
             APP_HISTORY_NEW, -1);
 }
@@ -10048,6 +10146,7 @@ static LRESULT CALLBACK app_window_proc(HWND hwnd, UINT message,
         app_page_paint_buffer_release();
         AppAddressBar_Destroy(g_address_bar);
         g_address_bar = NULL;
+        app_cookie_jar_shutdown();
         AppHostContext_Shutdown(&g_app);
         AppDebug_EndSession();
         PostQuitMessage(0);
@@ -10800,6 +10899,7 @@ static int app_tabs_debug_check(void)
     g_navigation_debug_worker_gate = CreateEvent(NULL, TRUE, TRUE, NULL);
     if (g_navigation_debug_worker_gate == NULL ||
             !app_navigation_start(g_window, "https://example.com/tab-b",
+            "https://example.com/tab-b",
             PCORE_FORM_METHOD_GET, NULL, 0, NULL, APP_HISTORY_NEW, -1)) goto done;
     request = g_navigation_request;
     if (!request->javascript_enabled) goto done;
@@ -10841,6 +10941,7 @@ static int app_tabs_debug_check(void)
     phase = 5;
     document = g_document;
     if (!app_navigation_start(g_window, "https://example.com/failed-tab",
+            "https://example.com/failed-tab",
             PCORE_FORM_METHOD_GET, NULL, 0, NULL, APP_HISTORY_NEW, -1)) goto done;
     request = g_navigation_request;
     if (!app_tabs_select((int) (original - g_tabs))) goto done;
@@ -10854,6 +10955,7 @@ static int app_tabs_debug_check(void)
     phase = 6;
     ResetEvent(g_navigation_debug_worker_gate);
     if (!app_navigation_start(g_window, "https://example.com/tab-c",
+            "https://example.com/tab-c",
             PCORE_FORM_METHOD_GET, NULL, 0, NULL, APP_HISTORY_NEW, -1)) goto done;
     request = g_navigation_request;
     app_tabs_close();
@@ -10905,6 +11007,7 @@ static int app_tabs_debug_check(void)
             app_tabs_debug_menu(0) != 0) goto done;
     AppDebug_Log("positron tab-menu selftest OK\r\n");
     if (!app_navigation_start(g_window, "https://example.com/policy-disabled",
+            "https://example.com/policy-disabled",
             PCORE_FORM_METHOD_GET, NULL, 0, NULL, APP_HISTORY_NEW, -1)) goto done;
     request = g_navigation_request;
     if (request->javascript_enabled) goto done;
@@ -11515,6 +11618,127 @@ failed:
     g_runtime_debug_phase = 99;
     PostMessage(hwnd, WM_CLOSE, 0, 0);
 }
+static int app_cookie_debug_pump_nav(unsigned long timeout_ms)
+{
+    MSG message;
+    DWORD started;
+
+    started = GetTickCount();
+    while (g_navigation_request != NULL) {
+        if ((DWORD) (GetTickCount() - started) > timeout_ms) return 1;
+        if (PeekMessage(&message, NULL, 0, 0, PM_REMOVE)) {
+            app_dispatch_ui_message(&message);
+        } else {
+            Sleep(5);
+        }
+    }
+    return 0;
+}
+
+static int app_cookie_session_debug_check(HWND hwnd)
+{
+    AppCookieDebugServer *server;
+    AppCookieDebugStats stats;
+    char base[96];
+    char url[160];
+    char url_login[160];
+    char url_account[160];
+    char text[128];
+    char msg[160];
+    int phase;
+    int result;
+
+    server = NULL;
+    phase = 0;
+    result = 1;
+    if (g_cookie_jar == NULL || !g_http_initialized) goto done;
+    server = AppCookieDebug_Start(base, (int) sizeof(base));
+    if (server == NULL) goto done;
+    _snprintf(url_login, sizeof(url_login) - 1, "%s/login", base);
+    url_login[sizeof(url_login) - 1] = '\0';
+    _snprintf(url_account, sizeof(url_account) - 1, "%s/account", base);
+    url_account[sizeof(url_account) - 1] = '\0';
+
+    phase = 1;
+    if (!app_load_page_from(hwnd, APP_URL_NEWTAB, APP_HISTORY_NEW, -1,
+            APP_NAV_SOURCE_STARTUP)) goto done;
+    if (!app_load_page_from(hwnd, url_account, APP_HISTORY_NEW, -1,
+            APP_NAV_SOURCE_ADDRESS) || app_cookie_debug_pump_nav(15000UL) != 0)
+        goto done;
+    AppCookieDebug_GetStats(server, &stats);
+    if (strcmp(g_current_url, APP_URL_NEWTAB) != 0 || stats.account_unauth != 1)
+        goto done;
+
+    phase = 2;
+    if (!app_load_page_from(hwnd, url_login, APP_HISTORY_NEW, -1,
+            APP_NAV_SOURCE_ADDRESS) || app_cookie_debug_pump_nav(15000UL) != 0 ||
+            strcmp(g_current_url, url_login) != 0) goto done;
+    if (!app_navigation_start(hwnd, url_login, g_current_url,
+            PCORE_FORM_METHOD_POST, "u=wm6", 5,
+            "application/x-www-form-urlencoded", APP_HISTORY_NEW, -1) ||
+            app_cookie_debug_pump_nav(20000UL) != 0) goto done;
+    AppCookieDebug_GetStats(server, &stats);
+    text[0] = '\0';
+    if (strcmp(g_current_url, url_account) != 0 || stats.login_posts != 1 ||
+            stats.account_auth != 1 || stats.css_auth != 1 ||
+            stats.js_auth != 1 || g_document == NULL ||
+            PCore_NodeTextContentById(g_document, "status", text,
+            sizeof(text), NULL) != 0 || strcmp(text, "cookie-js-ok") != 0)
+        goto done;
+
+    phase = 3;
+    _snprintf(url, sizeof(url) - 1, "%s/verify", base);
+    url[sizeof(url) - 1] = '\0';
+    if (!app_load_page_from(hwnd, url, APP_HISTORY_NEW, -1,
+            APP_NAV_SOURCE_DOCUMENT) || app_cookie_debug_pump_nav(15000UL) != 0)
+        goto done;
+    AppCookieDebug_GetStats(server, &stats);
+    text[0] = '\0';
+    if (strcmp(g_current_url, url) != 0 || stats.verify_ok != 1 ||
+            PCore_NodeTextContentById(g_document, "v", text,
+            sizeof(text), NULL) != 0 || strcmp(text, "verified-ok") != 0)
+        goto done;
+
+    phase = 4;
+    if (!app_tabs_new() || !app_load_page_from(hwnd, url, APP_HISTORY_NEW, -1,
+            APP_NAV_SOURCE_ADDRESS) || app_cookie_debug_pump_nav(15000UL) != 0)
+        goto done;
+    AppCookieDebug_GetStats(server, &stats);
+    if (stats.verify_ok != 2) goto done;
+    app_tabs_close();
+
+    phase = 5;
+    _snprintf(url, sizeof(url) - 1, "%s/logout", base);
+    url[sizeof(url) - 1] = '\0';
+    if (!app_load_page_from(hwnd, url, APP_HISTORY_NEW, -1,
+            APP_NAV_SOURCE_DOCUMENT) || app_cookie_debug_pump_nav(15000UL) != 0)
+        goto done;
+    _snprintf(url, sizeof(url) - 1, "%s/bye", base);
+    url[sizeof(url) - 1] = '\0';
+    AppCookieDebug_GetStats(server, &stats);
+    if (strcmp(g_current_url, url) != 0 || stats.logout_hits != 1) goto done;
+    if (!app_load_page_from(hwnd, url_account, APP_HISTORY_NEW, -1,
+            APP_NAV_SOURCE_ADDRESS) || app_cookie_debug_pump_nav(15000UL) != 0)
+        goto done;
+    AppCookieDebug_GetStats(server, &stats);
+    if (strcmp(g_current_url, url) != 0 || stats.account_unauth != 2) goto done;
+
+    phase = 6;
+    if (!app_load_page_from(hwnd, "positron://settings", APP_HISTORY_NEW, -1,
+            APP_NAV_SOURCE_MENU) ||
+            strcmp(g_current_url, "positron://settings") != 0) goto done;
+    result = 0;
+
+done:
+    if (server != NULL) AppCookieDebug_Stop(server);
+    _snprintf(msg, sizeof(msg) - 1,
+            result == 0 ? "positron cookie-session selftest OK\r\n" :
+            "positron cookie-session selftest FAILED phase=%d url=%s\r\n",
+            phase, g_current_url);
+    msg[sizeof(msg) - 1] = '\0';
+    AppDebug_Log(msg);
+    return result;
+}
 #endif
 
 int WINAPI WinMain(HINSTANCE instance, HINSTANCE previous,
@@ -11531,11 +11755,13 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE previous,
     int result;
 #ifdef _DEBUG
     int startup_ui_selftest;
+    int startup_cookie_selftest;
 #endif
 
     (void) previous;
 #ifdef _DEBUG
     startup_ui_selftest = 0;
+    startup_cookie_selftest = 0;
     if(command_line && !wcscmp(command_line,L"--selftest-pxi-native")) {
         AppDebug_BeginSession(); result=app_pxi_debug_arguments();
         if(!result) result=AppPxi_DebugRun(0); AppDebug_EndSession(); return result;
@@ -11572,6 +11798,11 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE previous,
         result = AppRuntimePlatform_DebugCheck(directory);
         AppDebug_EndSession();
         return result;
+    }
+    if (command_line != NULL &&
+            wcscmp(command_line, L"--selftest-cookies") == 0) {
+        startup_cookie_selftest = 1;
+        command_line = L"";
     }
     if (command_line != NULL &&
             wcscmp(command_line, L"--selftest-scroll-paint") == 0) {
@@ -11707,7 +11938,16 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE previous,
         }
     }
 #endif
-    AppHostContext_SetHttpInitialized(&g_app, PHttp_Init() ? 1 : 0);
+    if (PHttp_Init()) {
+        if (app_cookie_jar_init() == 0) {
+            AppHostContext_SetHttpInitialized(&g_app, 1);
+        } else {
+            PHttp_Cleanup();
+            AppHostContext_SetHttpInitialized(&g_app, 0);
+        }
+    } else {
+        AppHostContext_SetHttpInitialized(&g_app, 0);
+    }
     memset(&window_class, 0, sizeof(window_class));
     window_class.style = CS_HREDRAW | CS_VREDRAW;
     window_class.lpfnWndProc = app_window_proc;
@@ -11715,11 +11955,13 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE previous,
     window_class.hbrBackground = (HBRUSH) GetStockObject(WHITE_BRUSH);
     window_class.lpszClassName = L"PositronBrowserWindow";
     if (app_register_page_class() != 0) {
+        app_cookie_jar_shutdown();
         AppHostContext_Shutdown(&g_app);
         app_show_error(APP_TEXT_ERROR_CLASS_REGISTER);
         return 1;
     }
     if (RegisterClassW(&window_class) == 0) {
+        app_cookie_jar_shutdown();
         AppHostContext_Shutdown(&g_app);
         app_show_error(APP_TEXT_ERROR_CLASS_REGISTER);
         return 1;
@@ -11732,6 +11974,7 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE previous,
             NULL, NULL,
             g_instance, NULL);
     if (hwnd == NULL) {
+        app_cookie_jar_shutdown();
         AppHostContext_Shutdown(&g_app);
         app_show_error(APP_TEXT_ERROR_WINDOW_CREATE);
         return 1;
@@ -11798,6 +12041,23 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE previous,
      * work; later page/DB completion must never steal the foreground. */
     UpdateWindow(hwnd);
 #ifdef _DEBUG
+    if (startup_cookie_selftest) {
+        int saved_javascript;
+        int saved_visits;
+        int check;
+
+        saved_javascript = g_settings_values.javascript_enabled;
+        saved_visits = g_visits_enabled;
+        g_settings_values.javascript_enabled = 1;
+        g_visits_enabled = 0;
+        g_ui_selftest_active = 1;
+        check = app_cookie_session_debug_check(hwnd);
+        g_ui_selftest_active = 0;
+        g_settings_values.javascript_enabled = saved_javascript;
+        g_visits_enabled = saved_visits;
+        app_abort_startup(hwnd);
+        return check;
+    }
     if (startup_ui_selftest) {
         int saved_javascript;
         int saved_visits;

@@ -14,6 +14,7 @@
 #include <aygshell.h>
 
 #include "positron_browser.h"
+#include "positron_http.h"
 
 #define APP_HOST_URL_MAX       1024
 #define APP_HOST_FOCUS_ID_MAX  128
@@ -29,6 +30,7 @@ struct AppRuntimeApp;
 struct AppNavigationRequest {
     /* Borrowed process owner, retained until every navigation worker joins. */
     struct AppRuntimeApp *runtime_app;
+    PHttpCookieJarHandle cookie_jar;
     HWND hwnd;
     HANDLE candidate;
     HANDLE worker_thread;
@@ -71,6 +73,7 @@ struct AppNavigationRequest {
     int body_bytes;
     char content_type[APP_HOST_CONTENT_TYPE_MAX];
     char url[APP_HOST_URL_MAX];
+    char site_url[APP_HOST_URL_MAX];
     int ui_snapshot_valid;
     char committed_url[APP_HOST_URL_MAX];
     WCHAR committed_caption[APP_HOST_TITLE_MAX];
