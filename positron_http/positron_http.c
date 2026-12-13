@@ -454,7 +454,7 @@ PHTTP_API BOOL PHttp_Init(void)
 PHTTP_API void PHttp_Cleanup(void)
 {
     if (g_initialized) {
-        phttp_cache_clear_all();
+        phttp_cache_release_arena();
         phttp_pool_clear_all();
         PTls_Cleanup();
         g_initialized = FALSE;

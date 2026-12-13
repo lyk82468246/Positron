@@ -45,11 +45,13 @@ typedef struct HCacheServer {
     int hits_vary_star;
     int hits_auth;
     int hits_oversize;
+    int hits_large300k;
     int hits_short;
     int hits_private;
     int hits_tls;
     char *payload_32k;
     char *payload_300k;
+    char *payload_540k;
     char *payload_16k;
     char req_buf[4096];
     char tls_req_buf[4096];
@@ -215,6 +217,14 @@ static void hcache_serve_one(HCacheServer *srv, int is_tls,
         LeaveCriticalSection(&srv->lock);
         hcache_send_resp(is_tls, sock, tls_conn,
                 "Cache-Control: public, max-age=60\r\n",
+                srv->payload_540k, 552960);
+        return;
+    }
+    if (strncmp(rbuf, "GET /large-300k ", 16) == 0) {
+        srv->hits_large300k += 1;
+        LeaveCriticalSection(&srv->lock);
+        hcache_send_resp(is_tls, sock, tls_conn,
+                "Cache-Control: public, max-age=60\r\n",
                 srv->payload_300k, 307200);
         return;
     }
@@ -314,6 +324,7 @@ static void hcache_server_destroy(HCacheServer *srv)
     }
     free(srv->payload_32k);
     free(srv->payload_300k);
+    free(srv->payload_540k);
     free(srv->payload_16k);
     DeleteCriticalSection(&srv->lock);
     free(srv);
@@ -352,6 +363,29 @@ static int hcache_check_uncached(const char *base_url, const char *path,
     return ok;
 }
 
+static DWORD hcache_large_commit_bytes(void)
+{
+    DWORD addr = 0x42000000UL;
+    DWORD total = 0;
+    MEMORY_BASIC_INFORMATION mbi;
+
+    while (addr < 0x7E000000UL) {
+        DWORD step;
+        if (VirtualQuery((LPCVOID)addr, &mbi, sizeof(mbi)) == 0 ||
+                mbi.RegionSize == 0) {
+            step = 0x10000UL;
+        } else {
+            if (mbi.State == MEM_COMMIT) {
+                total += (DWORD)mbi.RegionSize;
+            }
+            step = (DWORD)mbi.RegionSize;
+        }
+        if (step > 0x7E000000UL - addr) break;
+        addr += step;
+    }
+    return total;
+}
+
 BOOL test1392_http_cache_contract(void)
 {
     WSADATA wsa;
@@ -370,6 +404,9 @@ BOOL test1392_http_cache_contract(void)
     DWORD http_warm_ms;
     DWORD tls_cold_ms;
     DWORD tls_warm_ms;
+    DWORD commit_before;
+    DWORD commit_after;
+    DWORD commit_cleared;
     PHttpResponse *resp;
     PHttpObserver obs;
     HCacheObs hobs;
@@ -409,10 +446,12 @@ BOOL test1392_http_cache_contract(void)
     srv->http_listen = INVALID_SOCKET;
     srv->payload_32k = (char *)malloc(32769);
     srv->payload_300k = (char *)malloc(307201);
+    srv->payload_540k = (char *)malloc(552961);
     srv->payload_16k = (char *)malloc(16385);
-    HCACHE_CHECK(srv->payload_32k && srv->payload_300k && srv->payload_16k, "alloc payloads failed");
+    HCACHE_CHECK(srv->payload_32k && srv->payload_300k && srv->payload_540k && srv->payload_16k, "alloc payloads failed");
     memset(srv->payload_32k, 'A', 32768); srv->payload_32k[32768] = '\0';
     memset(srv->payload_300k, 'B', 307200); srv->payload_300k[307200] = '\0';
+    memset(srv->payload_540k, 'D', 552960); srv->payload_540k[552960] = '\0';
     memset(srv->payload_16k, 'C', 16384); srv->payload_16k[16384] = '\0';
 
     srv->http_listen = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
@@ -494,8 +533,8 @@ BOOL test1392_http_cache_contract(void)
             "Vary: * response must not cache");
     HCACHE_CHECK(hcache_check_uncached(base, "/auth", hdr_auth, &srv->hits_auth, 0),
             "Authorization request must not cache");
-    HCACHE_CHECK(hcache_check_uncached(base, "/oversize", NULL, &srv->hits_oversize, 307200),
-            "Oversize >256KiB response must not cache");
+    HCACHE_CHECK(hcache_check_uncached(base, "/oversize", NULL, &srv->hits_oversize, 552960),
+            "Oversize >512KiB response must not cache");
 
     /* 4. TTL expiry */
     _snprintf(url, sizeof(url) - 1, "%s/short", base);
@@ -589,10 +628,34 @@ BOOL test1392_http_cache_contract(void)
     PHttp_FreeResponse(resp); resp = NULL;
     PHttp_SetInsecure(FALSE);
 
+    /* 7. 0x42000000+ large-memory backing & 512KiB entry cap + MEM_DECOMMIT */
+    commit_before = hcache_large_commit_bytes();
+    _snprintf(url, sizeof(url) - 1, "%s/large-300k", base);
+    url[sizeof(url) - 1] = '\0';
+    resp = PHttp_GetUrl(url, NULL);
+    HCACHE_CHECK(resp != NULL && resp->status_code == 200 && resp->body_len == 307200 &&
+            memcmp(resp->body, srv->payload_300k, 307200) == 0 && srv->hits_large300k == 1,
+            "large-300k cold failed");
+    PHttp_FreeResponse(resp); resp = NULL;
+    resp = PHttp_GetUrl(url, NULL);
+    HCACHE_CHECK(resp != NULL && resp->status_code == 200 && resp->body_len == 307200 &&
+            memcmp(resp->body, srv->payload_300k, 307200) == 0 && srv->hits_large300k == 1,
+            "large-300k warm hit failed");
+    PHttp_FreeResponse(resp); resp = NULL;
+    commit_after = hcache_large_commit_bytes();
+    HCACHE_CHECK(commit_after >= commit_before + (300UL * 1024UL),
+            "HTTP 300KiB cache entry not committed in 0x42000000+");
+    PHttp_SetInsecure(TRUE);
+    PHttp_SetInsecure(FALSE);
+    commit_cleared = hcache_large_commit_bytes();
+    HCACHE_CHECK(commit_cleared <= commit_before,
+            "HTTP cache clear did not MEM_DECOMMIT 0x42000000+ pages");
+
     _snprintf(g_hcache_summary, sizeof(g_hcache_summary) - 1,
-            "HTTP cache contract passed (HTTP cold=%lums 5x_warm=%lums; HTTPS cold=%lums 5x_warm=%lums).",
+            "HTTP cache OK (HTTP %lums/5x=%lums; HTTPS %lums/5x=%lums; 0x42000000+ 300K=+%luK->0K).",
             (unsigned long)http_cold_ms, (unsigned long)http_warm_ms,
-            (unsigned long)tls_cold_ms, (unsigned long)tls_warm_ms);
+            (unsigned long)tls_cold_ms, (unsigned long)tls_warm_ms,
+            (unsigned long)((commit_after - commit_before) / 1024UL));
     g_hcache_summary[sizeof(g_hcache_summary) - 1] = '\0';
     ok = 1;
 

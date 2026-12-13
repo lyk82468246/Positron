@@ -6,10 +6,14 @@
 #include <windows.h>
 #include "positron_http.h"
 
-#define PHTTP_CACHE_SLOTS           32
-#define PHTTP_CACHE_MAX_ENTRY_BYTES (256 * 1024)
-#define PHTTP_CACHE_MAX_TOTAL_BYTES (1536 * 1024)
-#define PHTTP_CACHE_MAX_TTL_MS      3600000UL
+#define PHTTP_CACHE_SLOTS                64
+#define PHTTP_CACHE_MAX_ENTRY_BYTES      (512 * 1024)
+#define PHTTP_CACHE_MAX_TOTAL_BYTES      (4 * 1024 * 1024)
+#define PHTTP_CACHE_FALLBACK_ENTRY_BYTES (256 * 1024)
+#define PHTTP_CACHE_FALLBACK_TOTAL_BYTES (1536 * 1024)
+#define PHTTP_CACHE_ARENA_PAGE_BYTES     4096U
+#define PHTTP_CACHE_ARENA_PAGES          1536
+#define PHTTP_CACHE_MAX_TTL_MS           3600000UL
 
 typedef struct phttp_cache_policy {
     int cacheable;
@@ -20,6 +24,7 @@ typedef struct phttp_cache_policy {
 void phttp_cache_init(void);
 void phttp_cache_shutdown(void);
 void phttp_cache_clear_all(void);
+void phttp_cache_release_arena(void);
 void phttp_cache_clear_jar(PHttpCookieJarHandle jar);
 void phttp_cache_invalidate_url(const char* url);
 

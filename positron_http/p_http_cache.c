@@ -7,6 +7,8 @@ typedef struct phttp_cache_entry {
     char*                url;
     char*                body;
     int                  body_len;
+    int                  arena_start_page;
+    int                  arena_page_count;
     BOOL                 insecure;
     int                  is_public;
     PHttpCookieJarHandle jar_scope;
@@ -20,6 +22,94 @@ static BOOL              g_cache_lock_inited = FALSE;
 static phttp_cache_entry g_cache[PHTTP_CACHE_SLOTS];
 static size_t            g_cache_total_bytes = 0;
 static DWORD             g_cache_lru_clock = 0;
+static unsigned char*    g_arena_base = NULL;
+static int               g_arena_attempted = 0;
+static unsigned char     g_arena_bitmap[PHTTP_CACHE_ARENA_PAGES / 8];
+
+static int pcache_arena_ensure_locked(void)
+{
+    if (g_arena_base != NULL) {
+        return 1;
+    }
+    if (g_arena_attempted) {
+        return 0;
+    }
+    g_arena_attempted = 1;
+    g_arena_base = (unsigned char*)VirtualAlloc(NULL,
+            (SIZE_T)PHTTP_CACHE_ARENA_PAGES * (SIZE_T)PHTTP_CACHE_ARENA_PAGE_BYTES,
+            MEM_RESERVE, PAGE_NOACCESS);
+    memset(g_arena_bitmap, 0, sizeof(g_arena_bitmap));
+    return g_arena_base != NULL ? 1 : 0;
+}
+
+static unsigned char* pcache_arena_alloc_locked(int need_pages,
+        int* out_start_page)
+{
+    int i;
+    int run_start = -1;
+    int run_len = 0;
+    unsigned char* ptr;
+
+    if (g_arena_base == NULL || need_pages <= 0 ||
+            need_pages > PHTTP_CACHE_ARENA_PAGES) {
+        return NULL;
+    }
+    for (i = 0; i < PHTTP_CACHE_ARENA_PAGES; i++) {
+        if ((g_arena_bitmap[i >> 3] & (1U << (i & 7))) == 0) {
+            if (run_len == 0) {
+                run_start = i;
+            }
+            run_len++;
+            if (run_len == need_pages) {
+                break;
+            }
+        } else {
+            run_len = 0;
+            run_start = -1;
+        }
+    }
+    if (run_len < need_pages || run_start < 0) {
+        return NULL;
+    }
+    ptr = g_arena_base + (size_t)run_start * (size_t)PHTTP_CACHE_ARENA_PAGE_BYTES;
+    if (VirtualAlloc(ptr,
+            (size_t)need_pages * (size_t)PHTTP_CACHE_ARENA_PAGE_BYTES,
+            MEM_COMMIT, PAGE_READWRITE) == NULL) {
+        return NULL;
+    }
+    for (i = run_start; i < run_start + need_pages; i++) {
+        g_arena_bitmap[i >> 3] |= (unsigned char)(1U << (i & 7));
+    }
+    *out_start_page = run_start;
+    return ptr;
+}
+
+static void pcache_arena_free_locked(int start_page, int page_count)
+{
+    int i;
+    unsigned char* ptr;
+
+    if (g_arena_base == NULL || start_page < 0 || page_count <= 0 ||
+            start_page + page_count > PHTTP_CACHE_ARENA_PAGES) {
+        return;
+    }
+    for (i = start_page; i < start_page + page_count; i++) {
+        g_arena_bitmap[i >> 3] &= (unsigned char)~(1U << (i & 7));
+    }
+    ptr = g_arena_base + (size_t)start_page * (size_t)PHTTP_CACHE_ARENA_PAGE_BYTES;
+    VirtualFree(ptr, (size_t)page_count * (size_t)PHTTP_CACHE_ARENA_PAGE_BYTES,
+            MEM_DECOMMIT);
+}
+
+static void pcache_arena_release_locked(void)
+{
+    if (g_arena_base != NULL) {
+        VirtualFree(g_arena_base, 0, MEM_RELEASE);
+        g_arena_base = NULL;
+    }
+    memset(g_arena_bitmap, 0, sizeof(g_arena_bitmap));
+    g_arena_attempted = 0;
+}
 
 static int pcache_lower(int c)
 {
@@ -64,14 +154,19 @@ static int pcache_has_token_ci(const char* list, const char* target)
 static void pcache_free_slot_locked(phttp_cache_entry* e)
 {
     if (!e->used) return;
-    if (e->url != NULL) HeapFree(GetProcessHeap(), 0, e->url);
-    if (e->body != NULL) HeapFree(GetProcessHeap(), 0, e->body);
+    if (e->arena_start_page >= 0 && e->arena_page_count > 0) {
+        pcache_arena_free_locked(e->arena_start_page, e->arena_page_count);
+    } else {
+        if (e->url != NULL) HeapFree(GetProcessHeap(), 0, e->url);
+        if (e->body != NULL) HeapFree(GetProcessHeap(), 0, e->body);
+    }
     if (g_cache_total_bytes >= (size_t)e->body_len) {
         g_cache_total_bytes -= (size_t)e->body_len;
     } else {
         g_cache_total_bytes = 0;
     }
     memset(e, 0, sizeof(*e));
+    e->arena_start_page = -1;
 }
 
 void phttp_cache_init(void)
@@ -82,9 +177,22 @@ void phttp_cache_init(void)
     }
 }
 
+void phttp_cache_release_arena(void)
+{
+    int i;
+    if (!g_cache_lock_inited) return;
+    EnterCriticalSection(&g_cache_lock);
+    for (i = 0; i < PHTTP_CACHE_SLOTS; i++) {
+        pcache_free_slot_locked(&g_cache[i]);
+    }
+    g_cache_total_bytes = 0;
+    pcache_arena_release_locked();
+    LeaveCriticalSection(&g_cache_lock);
+}
+
 void phttp_cache_shutdown(void)
 {
-    phttp_cache_clear_all();
+    phttp_cache_release_arena();
     if (g_cache_lock_inited) {
         DeleteCriticalSection(&g_cache_lock);
         g_cache_lock_inited = FALSE;
@@ -340,6 +448,21 @@ int phttp_cache_lookup(const char* url, BOOL insecure,
     return 0;
 }
 
+static int pcache_evict_one_lru_locked(void)
+{
+    int i;
+    int victim = -1;
+    for (i = 0; i < PHTTP_CACHE_SLOTS; i++) {
+        if (!g_cache[i].used) continue;
+        if (victim < 0 || g_cache[i].lru_stamp < g_cache[victim].lru_stamp) {
+            victim = i;
+        }
+    }
+    if (victim < 0) return 0;
+    pcache_free_slot_locked(&g_cache[victim]);
+    return 1;
+}
+
 void phttp_cache_store(const char* url, BOOL insecure,
         PHttpCookieJarHandle jar, const phttp_cache_policy* policy,
         const char* body, int body_len)
@@ -347,9 +470,14 @@ void phttp_cache_store(const char* url, BOOL insecure,
     DWORD now;
     int i;
     int slot;
+    int has_arena;
+    int max_entry;
+    size_t max_total;
     size_t ulen;
-    char* url_copy;
-    char* body_copy;
+    char* url_copy = NULL;
+    char* body_copy = NULL;
+    int start_page = -1;
+    int need_pages = 0;
     PHttpCookieJarHandle scope;
 
     if (!g_cache_lock_inited || url == NULL || policy == NULL ||
@@ -358,20 +486,20 @@ void phttp_cache_store(const char* url, BOOL insecure,
         return;
     }
     ulen = strlen(url);
-    url_copy = (char*)HeapAlloc(GetProcessHeap(), 0, ulen + 1);
-    body_copy = (char*)HeapAlloc(GetProcessHeap(), 0, (size_t)body_len + 1);
-    if (url_copy == NULL || body_copy == NULL) {
-        if (url_copy != NULL) HeapFree(GetProcessHeap(), 0, url_copy);
-        if (body_copy != NULL) HeapFree(GetProcessHeap(), 0, body_copy);
+    if (ulen >= 8192U) {
         return;
     }
-    memcpy(url_copy, url, ulen + 1);
-    memcpy(body_copy, body, (size_t)body_len);
-    body_copy[body_len] = '\0';
     scope = policy->is_public ? NULL : jar;
     now = GetTickCount();
 
     EnterCriticalSection(&g_cache_lock);
+    has_arena = pcache_arena_ensure_locked();
+    max_entry = has_arena ? PHTTP_CACHE_MAX_ENTRY_BYTES : PHTTP_CACHE_FALLBACK_ENTRY_BYTES;
+    max_total = has_arena ? (size_t)PHTTP_CACHE_MAX_TOTAL_BYTES : (size_t)PHTTP_CACHE_FALLBACK_TOTAL_BYTES;
+    if (body_len > max_entry) {
+        LeaveCriticalSection(&g_cache_lock);
+        return;
+    }
     slot = -1;
     for (i = 0; i < PHTTP_CACHE_SLOTS; i++) {
         if (g_cache[i].used && (DWORD)(now - g_cache[i].stored_tick) >= g_cache[i].ttl_ms) {
@@ -379,38 +507,65 @@ void phttp_cache_store(const char* url, BOOL insecure,
         }
         if (g_cache[i].used && g_cache[i].insecure == insecure &&
                 g_cache[i].jar_scope == scope && g_cache[i].url != NULL &&
-                strcmp(g_cache[i].url, url_copy) == 0) {
+                strcmp(g_cache[i].url, url) == 0) {
             pcache_free_slot_locked(&g_cache[i]);
             slot = i;
         }
     }
-    while (g_cache_total_bytes + (size_t)body_len > PHTTP_CACHE_MAX_TOTAL_BYTES) {
-        int victim = -1;
-        for (i = 0; i < PHTTP_CACHE_SLOTS; i++) {
-            if (!g_cache[i].used) continue;
-            if (victim < 0 || g_cache[i].lru_stamp < g_cache[victim].lru_stamp) {
-                victim = i;
-            }
-        }
-        if (victim < 0) break;
-        pcache_free_slot_locked(&g_cache[victim]);
+    while (g_cache_total_bytes + (size_t)body_len > max_total) {
+        if (!pcache_evict_one_lru_locked()) break;
     }
+    if (has_arena) {
+        size_t total_need = (ulen + 1U) + ((size_t)body_len + 1U);
+        unsigned char* buf = NULL;
+        need_pages = (int)((total_need + PHTTP_CACHE_ARENA_PAGE_BYTES - 1U) /
+                PHTTP_CACHE_ARENA_PAGE_BYTES);
+        while ((buf = pcache_arena_alloc_locked(need_pages, &start_page)) == NULL) {
+            if (!pcache_evict_one_lru_locked()) break;
+        }
+        if (buf == NULL) {
+            LeaveCriticalSection(&g_cache_lock);
+            return;
+        }
+        url_copy = (char*)buf;
+        body_copy = (char*)(buf + ulen + 1U);
+    } else {
+        url_copy = (char*)HeapAlloc(GetProcessHeap(), 0, ulen + 1U);
+        body_copy = (char*)HeapAlloc(GetProcessHeap(), 0, (size_t)body_len + 1U);
+        if (url_copy == NULL || body_copy == NULL) {
+            if (url_copy != NULL) HeapFree(GetProcessHeap(), 0, url_copy);
+            if (body_copy != NULL) HeapFree(GetProcessHeap(), 0, body_copy);
+            LeaveCriticalSection(&g_cache_lock);
+            return;
+        }
+    }
+    memcpy(url_copy, url, ulen + 1U);
+    memcpy(body_copy, body, (size_t)body_len);
+    body_copy[body_len] = '\0';
+
     if (slot < 0) {
         for (i = 0; i < PHTTP_CACHE_SLOTS; i++) {
             if (!g_cache[i].used) { slot = i; break; }
         }
     }
     if (slot < 0) {
-        slot = 0;
-        for (i = 1; i < PHTTP_CACHE_SLOTS; i++) {
-            if (g_cache[i].lru_stamp < g_cache[slot].lru_stamp) slot = i;
+        pcache_evict_one_lru_locked();
+        for (i = 0; i < PHTTP_CACHE_SLOTS; i++) {
+            if (!g_cache[i].used) { slot = i; break; }
         }
-        pcache_free_slot_locked(&g_cache[slot]);
+    }
+    if (slot < 0) {
+        if (start_page >= 0) pcache_arena_free_locked(start_page, need_pages);
+        else { HeapFree(GetProcessHeap(), 0, url_copy); HeapFree(GetProcessHeap(), 0, body_copy); }
+        LeaveCriticalSection(&g_cache_lock);
+        return;
     }
     g_cache[slot].used = 1;
     g_cache[slot].url = url_copy;
     g_cache[slot].body = body_copy;
     g_cache[slot].body_len = body_len;
+    g_cache[slot].arena_start_page = start_page;
+    g_cache[slot].arena_page_count = need_pages;
     g_cache[slot].insecure = insecure;
     g_cache[slot].is_public = policy->is_public;
     g_cache[slot].jar_scope = scope;

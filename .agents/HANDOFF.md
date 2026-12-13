@@ -423,6 +423,6 @@ WMDC 连接由用户手动完成，只使用当前唯一目标；新部署不覆
 
 ## 路线图复核与唯一下一步
 
-路线图已复核（含 P0 UI/UX、v7 SIP、Core 统一聚焦、`TEST1391` DB 同步、`EXE` 共享 Cookie Jar、`TEST1392` HTTP 缓存、`TEST1393` Core 跨文档 CSS 缓存与 `TEST1394` Script `0x42000000+` 大内存区 Arena）。HTTP Cookie 证据见 [Cookie 验收](../docs/history/HTTP_COOKIE_ACCEPTANCE.md)；EXE 共享 jar Debug 门 `20261213-114313-app-cookie-session/app-cookie-pass/` `status=PASS`（12/12、0 dump），Rel `114927` 3/3 PASS。下一步可将 `positron_http` 响应缓存迁入 `0x42000000+` 大区并放宽上限，或推进 `positron_image`/实机综合体验复测。
+路线图已复核（含 P0 UI/UX、v7 SIP、Core 统一聚焦、`TEST1391` DB 同步、`EXE` 共享 Cookie Jar、`TEST1392` HTTP 大区缓存、`TEST1393` Core 跨文档 CSS 缓存与 `TEST1394` Script Arena）。HTTP Cookie 见 [Cookie 验收](../docs/history/HTTP_COOKIE_ACCEPTANCE.md)；EXE 共享 jar Debug `20261213-114313-app-cookie-session/app-cookie-pass/` `PASS`（12/12、0 dump），Rel `114927` 3/3 PASS。下一步可放宽大区支撑预算、接 `WM_HIBERNATE` 或做 Release 实机体验验收。
 
-全栈性能均过双配置真机门（零新 ABI、0 dump）：HTTP GET 缓存 `TEST1392` 6/6 PASS（Rel `120213` HTTPS 36→1ms）；Core 跨文档 CSS 缓存 `TEST1393` 5/5 PASS（Dbg `143754` 99KiB 68→5x_warm 12ms；Rel `143904` 22→6ms）；Script `0x42000000+` 大区 Arena（`VirtualAlloc >= 2 MiB` 按需 64KiB 提交/回缩、24 级隔离空闲链表、poisoned/OOM 堆零泄漏释放）在内置 `\Temp` 通过：Rel `20261213-151109` 9/9 PASS（已删远端目录）、Dbg `20261213-151342` 8/8 PASS（`preserved_cleanup_failed`），均含 `TEST1336/1388/1394`（`base=0x52500000`，`commit=128K→1344K→1152K`，4MiB 堆/OOM/15×churn 零泄漏）。
+全栈性能零新 ABI、0 dump：`TEST1393` 双配置 5/5 PASS（Dbg `143754` 99KiB 68→12ms；Rel `143904` 22→6ms）；`TEST1394` `\Temp` 双配置 PASS（Rel `151109` 9/9 已删目录；Dbg `151342` 8/8 `preserved_cleanup_failed`）；HTTP 缓存迁入 `0x42000000+` 4KiB 页池并扩至 64槽/512KiB/4MiB（按需 `MEM_COMMIT`/`DECOMMIT`）：Rel `\Temp` `20261213-152132` 7/7 PASS（300K=`+304K→0K`，Script 共存 `0x52C00000`，已删目录）；Debug 编过但受外置卡 `device=126` 与 `\Temp` 13.46MiB 阻塞待补跑。
