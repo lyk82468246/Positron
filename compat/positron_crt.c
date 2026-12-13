@@ -17,6 +17,7 @@
 #include <time.h>      /* time_t (for time) */
 #include <windows.h>   /* TerminateProcess, GetCurrentProcess, GetSystemTime */
 
+#ifdef _WIN32_WCE
 /* coredll exports _strnicmp (case-insensitive compare) but the WM6 <string.h>
  * doesn't declare it; declare it plainly for our strncasecmp forwarder. */
 int __cdecl _strnicmp(const char *, const char *, size_t);
@@ -88,6 +89,7 @@ char *strdup(const char *s)
 	}
 	return p;
 }
+#endif /* _WIN32_WCE */
 
 /*
  * POSIX strncasecmp. WinCE coredll has the MSVC-named _strnicmp but not the
@@ -124,6 +126,7 @@ long lroundf(float value)
 	return (long) (value - 0.5f);
 }
 
+#ifdef _WIN32_WCE
 /*
  * Standard C time(). WinCE 5 coredll has no time() at all (NetSurf libdom
  * stamps DOM events with it). Derive Unix seconds from the system clock via
@@ -148,3 +151,4 @@ time_t time(time_t *timer)
 	}
 	return secs;
 }
+#endif /* _WIN32_WCE */

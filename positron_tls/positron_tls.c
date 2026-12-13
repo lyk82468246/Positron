@@ -18,8 +18,8 @@
  * C89 only: no slash-slash comments, no mid-block declarations.
  */
 
-#include <windows.h>
 #include <winsock2.h>
+#include <windows.h>
 #include <wincrypt.h>
 #include <stdio.h>      /* _snprintf */
 #include <string.h>     /* memcpy, memset */

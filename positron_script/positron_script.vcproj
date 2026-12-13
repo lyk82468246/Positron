@@ -10,6 +10,9 @@
 	>
 	<Platforms>
 		<Platform Name="Windows Mobile 6 Professional SDK (ARMV4I)" />
+		<Platform
+			Name="Win32"
+		/>
 	</Platforms>
 	<ToolFiles>
 	</ToolFiles>
@@ -85,6 +88,70 @@
 			<DeploymentTool ForceDirty="-1" RemoteDirectory=""
 				RegisterOutput="0" AdditionalFiles="" />
 			<DebuggerTool />
+		</Configuration>
+		<Configuration Name="Debug|Win32"
+			OutputDirectory="bin\Win32\$(ConfigurationName)"
+			IntermediateDirectory="bin\Win32\$(ConfigurationName)"
+			ConfigurationType="2" CharacterSet="1">
+			<Tool Name="VCPreBuildEventTool" />
+			<Tool Name="VCCustomBuildTool" />
+			<Tool Name="VCXMLDataGeneratorTool" />
+			<Tool Name="VCWebServiceProxyGeneratorTool" />
+			<Tool Name="VCMIDLTool" />
+			<Tool Name="VCCLCompilerTool" Optimization="0"
+				AdditionalIncludeDirectories=".;..\compat_win32;..\netsurf-all-3.11\netsurf;..\netsurf-all-3.11\netsurf\include;..\netsurf-all-3.11\netsurf\content\handlers\javascript\duktape"
+				PreprocessorDefinitions="_DEBUG;WIN32;DEBUG;_WINDOWS;_USRDLL;POSITRON_SCRIPT_EXPORTS;DUK_F_DLL_BUILD;_UNICODE;UNICODE;_CRT_SECURE_NO_WARNINGS"
+				MinimalRebuild="true" RuntimeLibrary="1" UsePrecompiledHeader="0"
+				WarningLevel="3" DebugInformationFormat="3" CompileAs="1"
+				ForcedIncludeFiles="positron_crt.h" />
+			<Tool Name="VCManagedResourceCompilerTool" />
+			<Tool Name="VCResourceCompilerTool" />
+			<Tool Name="VCPreLinkEventTool" />
+			<Tool Name="VCLinkerTool"
+				OutputFile="$(OutDir)\positron_script.dll" LinkIncremental="2"
+				DelayLoadDLLs="$(NOINHERIT)" GenerateDebugInformation="true"
+				ProgramDatabaseFile="$(OutDir)\positron_script.pdb" SubSystem="2"
+				TargetMachine="1"				RandomizedBaseAddress="1" DataExecutionPrevention="0"
+				ImportLibrary="$(OutDir)\positron_script.lib" />
+			<Tool Name="VCALinkTool" />
+			<Tool Name="VCXDCMakeTool" />
+			<Tool Name="VCBscMakeTool" />
+			<Tool Name="VCFxCopTool" />
+			<Tool Name="VCCodeSignTool" />
+			<Tool Name="VCPostBuildEventTool" />
+		</Configuration>
+		<Configuration Name="Release|Win32"
+			OutputDirectory="bin\Win32\$(ConfigurationName)"
+			IntermediateDirectory="bin\Win32\$(ConfigurationName)"
+			ConfigurationType="2" CharacterSet="1">
+			<Tool Name="VCPreBuildEventTool" />
+			<Tool Name="VCCustomBuildTool" />
+			<Tool Name="VCXMLDataGeneratorTool" />
+			<Tool Name="VCWebServiceProxyGeneratorTool" />
+			<Tool Name="VCMIDLTool" />
+			<Tool Name="VCCLCompilerTool" Optimization="2"
+				FavorSizeOrSpeed="2"
+				AdditionalIncludeDirectories=".;..\compat_win32;..\netsurf-all-3.11\netsurf;..\netsurf-all-3.11\netsurf\include;..\netsurf-all-3.11\netsurf\content\handlers\javascript\duktape"
+				PreprocessorDefinitions="NDEBUG;WIN32;_WINDOWS;_USRDLL;POSITRON_SCRIPT_EXPORTS;DUK_F_DLL_BUILD;_UNICODE;UNICODE;_CRT_SECURE_NO_WARNINGS"
+				RuntimeLibrary="0" UsePrecompiledHeader="0" WarningLevel="3"
+				DebugInformationFormat="3" CompileAs="1"
+				ForcedIncludeFiles="positron_crt.h" />
+			<Tool Name="VCManagedResourceCompilerTool" />
+			<Tool Name="VCResourceCompilerTool" />
+			<Tool Name="VCPreLinkEventTool" />
+			<Tool Name="VCLinkerTool"
+				OutputFile="$(OutDir)\positron_script.dll" LinkIncremental="1"
+				DelayLoadDLLs="$(NOINHERIT)" GenerateDebugInformation="true"
+				ProgramDatabaseFile="$(OutDir)\positron_script.pdb" SubSystem="2"
+				TargetMachine="1"				OptimizeReferences="2" EnableCOMDATFolding="2"
+				RandomizedBaseAddress="1" DataExecutionPrevention="0"
+				ImportLibrary="$(OutDir)\positron_script.lib" />
+			<Tool Name="VCALinkTool" />
+			<Tool Name="VCXDCMakeTool" />
+			<Tool Name="VCBscMakeTool" />
+			<Tool Name="VCFxCopTool" />
+			<Tool Name="VCCodeSignTool" />
+			<Tool Name="VCPostBuildEventTool" />
 		</Configuration>
 	</Configurations>
 	<References>

@@ -24,6 +24,7 @@
 extern "C" {
 #endif
 
+#ifdef _WIN32_WCE
 /* Standard C bsearch. WinCE coredll omits it; provided in positron_crt.c. */
 void *bsearch(const void *key, const void *base, size_t nmemb, size_t size,
               int (__cdecl *compar)(const void *, const void *));
@@ -35,11 +36,11 @@ void *bsearch(const void *key, const void *base, size_t nmemb, size_t size,
  * trip an unreachable-code warning. */
 void abort(void);
 
-/* POSIX strdup / strncasecmp. WinCE coredll exports neither under these names;
- * provided in positron_crt.c. strncasecmp forwards to coredll's _strnicmp.
- * libcss needs both (css_stylesheet_create -> strdup; mq_parse_op ->
- * strncasecmp). */
+/* POSIX strdup. WinCE coredll does not export it. */
 char *strdup(const char *s);
+#endif
+
+/* POSIX strncasecmp. WinCE/VS2008 omit the POSIX name; forwards to _strnicmp. */
 int strncasecmp(const char *s1, const char *s2, size_t n);
 
 /* C99 snprintf. WinCE coredll has only _vsnprintf; provided in positron_crt.c
