@@ -239,7 +239,7 @@ Browser 的旧 ABI/1.5 MiB 默认和应用 3 MiB 上限保持不变。菜单作�
 
 #### Performance. 全栈性能改进纵切
 
-**状态：Waves 1–3、Phase 4–6、方案 A（HTTP gzip/Keep-Alive/3 并发抓取）、HTTP 有界 GET 缓存（`TEST 1392`）及 `positron_core` 跨文档已解析 CSS 缓存（16 槽/1.5 MiB LRU，精确 URL+字节+`url()`解析校验，`TEST 1393` 双配置 5/5 PASS，零 ABI 变更）均已过真机门。** 下一步高性能/内存收益项为 WinCE `0x42000000+` 大内存区 Arena（`VirtualAlloc >= 2 MiB` 按需提交，将 JS 堆/缓存迁出 32 MB Slot-0）；详见 [性能改进路线图](../docs/PERFORMANCE_PLAN.md) 与 [性能堵点审计](../docs/history/PERFORMANCE_BOTTLENECK_AUDIT.md)。
+**状态：Waves 1–3、Phase 4–6、方案 A、HTTP GET 缓存（`TEST 1392`）、`positron_core` 跨文档 CSS 缓存（`TEST 1393`）及 `positron_script` WinCE `0x42000000+` 大内存区 Arena（`VirtualAlloc >= 2 MiB` 按需提交/回缩，将 Duktape JS 堆迁出 32 MB Slot-0，`TEST 1394` 双配置 9/9、8/8 PASS，零新 ABI）均已过真机门。** 下一步可将 `positron_http` 响应缓存迁入 `0x42000000+` 大区并适度放宽上限、或接入 `WM_HIBERNATE` 低内存回收；详见 [性能改进路线图](../docs/PERFORMANCE_PLAN.md) 与 [性能堵点审计](../docs/history/PERFORMANCE_BOTTLENECK_AUDIT.md)。
 
 #### Runtime. 纯资源应用与隔离存储
 

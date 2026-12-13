@@ -13,6 +13,7 @@
 #include <string.h>
 
 #include "positron_script.h"
+#include "p_script_arena.h"
 #define DUK_COMPILING_DUKTAPE
 #include "duktape.h"
 #undef DUK_COMPILING_DUKTAPE
@@ -38,6 +39,7 @@ typedef struct pscript_native_function {
 
 struct pscript_context {
     duk_context *duk;
+    pscript_arena *arena;
     unsigned long budget_ms;
     unsigned long memory_limit;
     DWORD deadline;
@@ -867,7 +869,9 @@ static void *pscript_alloc(void *udata, duk_size_t size)
     if (!pscript_memory_reserve(ctx, total)) {
         return NULL;
     }
-    header = (pscript_alloc_header *) malloc(total);
+    header = (ctx != NULL && ctx->arena != NULL) ?
+            (pscript_alloc_header *) pscript_arena_alloc(ctx->arena, total) :
+            (pscript_alloc_header *) malloc(total);
     if (header == NULL) {
         return NULL;
     }
@@ -899,7 +903,11 @@ static void *pscript_realloc(void *udata, void *ptr, duk_size_t size)
     old_total = sizeof(*old_header) + old_bytes;
     new_total = sizeof(*new_header) + new_bytes;
     if (new_bytes == 0) {
-        free(old_header);
+        if (ctx != NULL && ctx->arena != NULL) {
+            pscript_arena_free(ctx->arena, old_header);
+        } else {
+            free(old_header);
+        }
         pscript_sub_memory(ctx, old_total);
         return NULL;
     }
@@ -907,8 +915,10 @@ static void *pscript_realloc(void *udata, void *ptr, duk_size_t size)
             !pscript_memory_reserve(ctx, new_total - old_total)) {
         return NULL;
     }
-    new_header = (pscript_alloc_header *) realloc(old_header,
-            new_total);
+    new_header = (ctx != NULL && ctx->arena != NULL) ?
+            (pscript_alloc_header *) pscript_arena_realloc(ctx->arena,
+                    old_header, new_total) :
+            (pscript_alloc_header *) realloc(old_header, new_total);
     if (new_header == NULL) {
         return NULL;
     }
@@ -934,7 +944,11 @@ static void pscript_free(void *udata, void *ptr)
     header = ((pscript_alloc_header *) ptr) - 1;
     total = sizeof(*header) + header->bytes;
     pscript_sub_memory(ctx, total);
-    free(header);
+    if (ctx != NULL && ctx->arena != NULL) {
+        pscript_arena_free(ctx->arena, header);
+    } else {
+        free(header);
+    }
 }
 
 /* Called by Duktape's NetSurf custom configuration at interrupt points. */
@@ -1000,9 +1014,11 @@ PSCRIPT_API HANDLE PScript_CreateEx(unsigned long budget_ms,
     ctx->budget_ms = (budget_ms == 0) ? PSCRIPT_DEFAULT_BUDGET_MS : budget_ms;
     ctx->memory_limit = (memory_limit_bytes == 0) ?
             PSCRIPT_DEFAULT_MEMORY_LIMIT_BYTES : memory_limit_bytes;
+    ctx->arena = pscript_arena_create(ctx->memory_limit);
     ctx->fatal_jmp_active = 1;
     if (setjmp(ctx->fatal_jmp) != 0) {
         ctx->fatal_jmp_active = 0;
+        pscript_arena_destroy(ctx->arena);
         free(ctx);
         return NULL;
     }
@@ -1010,6 +1026,7 @@ PSCRIPT_API HANDLE PScript_CreateEx(unsigned long budget_ms,
             ctx, pscript_fatal);
     ctx->fatal_jmp_active = 0;
     if (ctx->duk == NULL) {
+        pscript_arena_destroy(ctx->arena);
         free(ctx);
         return NULL;
     }
@@ -1063,6 +1080,7 @@ PSCRIPT_API void PScript_Destroy(HANDLE hScript)
     if (ctx->duk != NULL && !ctx->poisoned) {
         duk_destroy_heap(ctx->duk);
     }
+    pscript_arena_destroy(ctx->arena);
     free(ctx);
 }
 
