@@ -9,6 +9,9 @@
 	TargetFrameworkVersion="196613">
 	<Platforms>
 		<Platform Name="Windows Mobile 6 Professional SDK (ARMV4I)" />
+		<Platform
+			Name="Win32"
+		/>
 	</Platforms>
 	<ToolFiles />
 	<Configurations>
@@ -70,6 +73,61 @@
 			<Tool Name="VCPostBuildEventTool" />
 			<DeploymentTool ForceDirty="-1" RemoteDirectory="" RegisterOutput="0" />
 			<DebuggerTool />
+		</Configuration>
+		<Configuration Name="Debug|Win32"
+			OutputDirectory="bin\Win32\$(ConfigurationName)"
+			IntermediateDirectory="bin\Win32\$(ConfigurationName)"
+			ConfigurationType="4" CharacterSet="1">
+			<Tool Name="VCPreBuildEventTool" />
+			<Tool Name="VCCustomBuildTool" />
+			<Tool Name="VCXMLDataGeneratorTool" />
+			<Tool Name="VCWebServiceProxyGeneratorTool" />
+			<Tool Name="VCMIDLTool" />
+			<Tool Name="VCCLCompilerTool" Optimization="0"
+				AdditionalIncludeDirectories=".;..\third_party\libjpeg-turbo"
+				PreprocessorDefinitions="_DEBUG;WIN32;DEBUG;_LIB;NO_GETENV;_CRT_SECURE_NO_WARNINGS"
+				ForcedIncludeFiles="positron_jpeg_compat.h" DisableSpecificWarnings="4018"
+				MinimalRebuild="true" RuntimeLibrary="1" UsePrecompiledHeader="0"
+				WarningLevel="3" DebugInformationFormat="3" CompileAs="1" />
+			<Tool Name="VCManagedResourceCompilerTool" />
+			<Tool Name="VCResourceCompilerTool"
+				PreprocessorDefinitions="_DEBUG;WIN32"
+				Culture="2052" AdditionalIncludeDirectories="$(IntDir)" />
+			<Tool Name="VCPreLinkEventTool" />
+			<Tool Name="VCLibrarianTool" OutputFile="$(OutDir)\positron_libjpeg.lib" />
+			<Tool Name="VCALinkTool" />
+			<Tool Name="VCXDCMakeTool" />
+			<Tool Name="VCBscMakeTool" />
+			<Tool Name="VCFxCopTool" />
+			<Tool Name="VCPostBuildEventTool" />
+		</Configuration>
+		<Configuration Name="Release|Win32"
+			OutputDirectory="bin\Win32\$(ConfigurationName)"
+			IntermediateDirectory="bin\Win32\$(ConfigurationName)"
+			ConfigurationType="4" CharacterSet="1">
+			<Tool Name="VCPreBuildEventTool" />
+			<Tool Name="VCCustomBuildTool" />
+			<Tool Name="VCXMLDataGeneratorTool" />
+			<Tool Name="VCWebServiceProxyGeneratorTool" />
+			<Tool Name="VCMIDLTool" />
+			<Tool Name="VCCLCompilerTool" Optimization="2"
+				FavorSizeOrSpeed="2"
+				AdditionalIncludeDirectories=".;..\third_party\libjpeg-turbo"
+				PreprocessorDefinitions="NDEBUG;WIN32;_LIB;NO_GETENV;_CRT_SECURE_NO_WARNINGS"
+				ForcedIncludeFiles="positron_jpeg_compat.h" DisableSpecificWarnings="4018"
+				RuntimeLibrary="0" UsePrecompiledHeader="0" WarningLevel="3"
+				DebugInformationFormat="3" CompileAs="1" />
+			<Tool Name="VCManagedResourceCompilerTool" />
+			<Tool Name="VCResourceCompilerTool"
+				PreprocessorDefinitions="NDEBUG;WIN32"
+				Culture="2052" AdditionalIncludeDirectories="$(IntDir)" />
+			<Tool Name="VCPreLinkEventTool" />
+			<Tool Name="VCLibrarianTool" OutputFile="$(OutDir)\positron_libjpeg.lib" />
+			<Tool Name="VCALinkTool" />
+			<Tool Name="VCXDCMakeTool" />
+			<Tool Name="VCBscMakeTool" />
+			<Tool Name="VCFxCopTool" />
+			<Tool Name="VCPostBuildEventTool" />
 		</Configuration>
 	</Configurations>
 	<References />

@@ -6,6 +6,9 @@
 	TargetFrameworkVersion="196613">
 	<Platforms>
 		<Platform Name="Windows Mobile 6 Professional SDK (ARMV4I)" />
+		<Platform
+			Name="Win32"
+		/>
 	</Platforms>
 	<ToolFiles />
 	<Configurations>
@@ -87,6 +90,76 @@
 			<DeploymentTool ForceDirty="-1" RemoteDirectory="" RegisterOutput="0" />
 			<DebuggerTool />
 		</Configuration>
+		<Configuration Name="Debug|Win32"
+			OutputDirectory="bin\Win32\$(ConfigurationName)"
+			IntermediateDirectory="bin\Win32\$(ConfigurationName)"
+			ConfigurationType="2" CharacterSet="1">
+			<Tool Name="VCPreBuildEventTool" />
+			<Tool Name="VCCustomBuildTool" />
+			<Tool Name="VCXMLDataGeneratorTool" />
+			<Tool Name="VCWebServiceProxyGeneratorTool" />
+			<Tool Name="VCMIDLTool" />
+			<Tool Name="VCCLCompilerTool" Optimization="0"
+				AdditionalIncludeDirectories=".;..\third_party\libjpeg-turbo;..\netsurf-all-3.11\libsvgtiny\include;..\compat_win32"
+				PreprocessorDefinitions="_DEBUG;WIN32;DEBUG;_WINDOWS;_USRDLL;POSITRON_IMAGE_EXPORTS;XML_STATIC;_UNICODE;UNICODE;_CRT_SECURE_NO_WARNINGS"
+				MinimalRebuild="true" RuntimeLibrary="1" UsePrecompiledHeader="0"
+				WarningLevel="3" DebugInformationFormat="3" CompileAs="1" />
+			<Tool Name="VCManagedResourceCompilerTool" />
+			<Tool Name="VCResourceCompilerTool"
+				PreprocessorDefinitions="_DEBUG;WIN32"
+				Culture="2052" AdditionalIncludeDirectories="$(IntDir)" />
+			<Tool Name="VCPreLinkEventTool" />
+			<Tool Name="VCLinkerTool"
+				AdditionalDependencies="positron_libjpeg.lib positron_libsvgtiny.lib positron_libdom.lib positron_expat.lib positron_netsurf.lib gdiplus.lib ole32.lib msimg32.lib"
+				AdditionalLibraryDirectories="..\positron_libjpeg\bin\Win32\$(ConfigurationName);..\positron_libsvgtiny\bin\Win32\$(ConfigurationName);..\positron_libdom\bin\Win32\$(ConfigurationName);..\positron_expat\bin\Win32\$(ConfigurationName);..\positron_netsurf\bin\Win32\$(ConfigurationName)"
+				OutputFile="$(OutDir)\positron_image.dll" LinkIncremental="2"
+				DelayLoadDLLs="$(NOINHERIT)" GenerateDebugInformation="true"
+				ProgramDatabaseFile="$(OutDir)\positron_image.pdb" SubSystem="2"
+				TargetMachine="1"				RandomizedBaseAddress="1" DataExecutionPrevention="0"
+				ImportLibrary="$(OutDir)\positron_image.lib" />
+			<Tool Name="VCALinkTool" />
+			<Tool Name="VCXDCMakeTool" />
+			<Tool Name="VCBscMakeTool" />
+			<Tool Name="VCFxCopTool" />
+			<Tool Name="VCCodeSignTool" />
+			<Tool Name="VCPostBuildEventTool" />
+		</Configuration>
+		<Configuration Name="Release|Win32"
+			OutputDirectory="bin\Win32\$(ConfigurationName)"
+			IntermediateDirectory="bin\Win32\$(ConfigurationName)"
+			ConfigurationType="2" CharacterSet="1">
+			<Tool Name="VCPreBuildEventTool" />
+			<Tool Name="VCCustomBuildTool" />
+			<Tool Name="VCXMLDataGeneratorTool" />
+			<Tool Name="VCWebServiceProxyGeneratorTool" />
+			<Tool Name="VCMIDLTool" />
+			<Tool Name="VCCLCompilerTool" Optimization="2"
+				FavorSizeOrSpeed="2"
+				AdditionalIncludeDirectories=".;..\third_party\libjpeg-turbo;..\netsurf-all-3.11\libsvgtiny\include;..\compat_win32"
+				PreprocessorDefinitions="NDEBUG;WIN32;_WINDOWS;_USRDLL;POSITRON_IMAGE_EXPORTS;XML_STATIC;_UNICODE;UNICODE;_CRT_SECURE_NO_WARNINGS"
+				RuntimeLibrary="0" UsePrecompiledHeader="0" WarningLevel="3"
+				DebugInformationFormat="3" CompileAs="1" />
+			<Tool Name="VCManagedResourceCompilerTool" />
+			<Tool Name="VCResourceCompilerTool"
+				PreprocessorDefinitions="NDEBUG;WIN32"
+				Culture="2052" AdditionalIncludeDirectories="$(IntDir)" />
+			<Tool Name="VCPreLinkEventTool" />
+			<Tool Name="VCLinkerTool"
+				AdditionalDependencies="positron_libjpeg.lib positron_libsvgtiny.lib positron_libdom.lib positron_expat.lib positron_netsurf.lib gdiplus.lib ole32.lib msimg32.lib"
+				AdditionalLibraryDirectories="..\positron_libjpeg\bin\Win32\$(ConfigurationName);..\positron_libsvgtiny\bin\Win32\$(ConfigurationName);..\positron_libdom\bin\Win32\$(ConfigurationName);..\positron_expat\bin\Win32\$(ConfigurationName);..\positron_netsurf\bin\Win32\$(ConfigurationName)"
+				OutputFile="$(OutDir)\positron_image.dll" LinkIncremental="1"
+				DelayLoadDLLs="$(NOINHERIT)" GenerateDebugInformation="true"
+				ProgramDatabaseFile="$(OutDir)\positron_image.pdb" SubSystem="2"
+				TargetMachine="1"				OptimizeReferences="2" EnableCOMDATFolding="2"
+				RandomizedBaseAddress="1" DataExecutionPrevention="0"
+				ImportLibrary="$(OutDir)\positron_image.lib" />
+			<Tool Name="VCALinkTool" />
+			<Tool Name="VCXDCMakeTool" />
+			<Tool Name="VCBscMakeTool" />
+			<Tool Name="VCFxCopTool" />
+			<Tool Name="VCCodeSignTool" />
+			<Tool Name="VCPostBuildEventTool" />
+		</Configuration>
 	</Configurations>
 	<References />
 	<Files>
@@ -94,7 +167,13 @@
 			<FileConfiguration Name="Debug|Windows Mobile 6 Professional SDK (ARMV4I)">
 				<Tool Name="VCCLCompilerTool" CompileAs="2" />
 			</FileConfiguration>
+			<FileConfiguration Name="Debug|Win32">
+				<Tool Name="VCCLCompilerTool" CompileAs="2" />
+			</FileConfiguration>
 			<FileConfiguration Name="Release|Windows Mobile 6 Professional SDK (ARMV4I)">
+				<Tool Name="VCCLCompilerTool" CompileAs="2" />
+			</FileConfiguration>
+			<FileConfiguration Name="Release|Win32">
 				<Tool Name="VCCLCompilerTool" CompileAs="2" />
 			</FileConfiguration>
 		</File>
@@ -102,7 +181,13 @@
 			<FileConfiguration Name="Debug|Windows Mobile 6 Professional SDK (ARMV4I)">
 				<Tool Name="VCCLCompilerTool" CompileAs="2" />
 			</FileConfiguration>
+			<FileConfiguration Name="Debug|Win32">
+				<Tool Name="VCCLCompilerTool" CompileAs="2" />
+			</FileConfiguration>
 			<FileConfiguration Name="Release|Windows Mobile 6 Professional SDK (ARMV4I)">
+				<Tool Name="VCCLCompilerTool" CompileAs="2" />
+			</FileConfiguration>
+			<FileConfiguration Name="Release|Win32">
 				<Tool Name="VCCLCompilerTool" CompileAs="2" />
 			</FileConfiguration>
 		</File>
@@ -110,7 +195,27 @@
 			<FileConfiguration Name="Debug|Windows Mobile 6 Professional SDK (ARMV4I)">
 				<Tool Name="VCCLCompilerTool" CompileAs="2" />
 			</FileConfiguration>
+			<FileConfiguration Name="Debug|Win32">
+				<Tool Name="VCCLCompilerTool" CompileAs="2" />
+			</FileConfiguration>
 			<FileConfiguration Name="Release|Windows Mobile 6 Professional SDK (ARMV4I)">
+				<Tool Name="VCCLCompilerTool" CompileAs="2" />
+			</FileConfiguration>
+			<FileConfiguration Name="Release|Win32">
+				<Tool Name="VCCLCompilerTool" CompileAs="2" />
+			</FileConfiguration>
+		</File>
+		<File RelativePath=".\pimage_win32.cpp">
+			<FileConfiguration Name="Debug|Windows Mobile 6 Professional SDK (ARMV4I)">
+				<Tool Name="VCCLCompilerTool" CompileAs="2" />
+			</FileConfiguration>
+			<FileConfiguration Name="Debug|Win32">
+				<Tool Name="VCCLCompilerTool" CompileAs="2" />
+			</FileConfiguration>
+			<FileConfiguration Name="Release|Windows Mobile 6 Professional SDK (ARMV4I)">
+				<Tool Name="VCCLCompilerTool" CompileAs="2" />
+			</FileConfiguration>
+			<FileConfiguration Name="Release|Win32">
 				<Tool Name="VCCLCompilerTool" CompileAs="2" />
 			</FileConfiguration>
 		</File>

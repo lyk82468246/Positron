@@ -12,6 +12,9 @@
 		<Platform
 			Name="Windows Mobile 6 Professional SDK (ARMV4I)"
 		/>
+		<Platform
+			Name="Win32"
+		/>
 	</Platforms>
 	<ToolFiles>
 	</ToolFiles>
@@ -200,6 +203,166 @@
 			<DebuggerTool
 			/>
 		</Configuration>
+		<Configuration
+			Name="Debug|Win32"
+			OutputDirectory="bin\Win32\$(ConfigurationName)"
+			IntermediateDirectory="bin\Win32\$(ConfigurationName)"
+			ConfigurationType="2"
+			CharacterSet="1"
+			>
+			<Tool
+				Name="VCPreBuildEventTool"
+			/>
+			<Tool
+				Name="VCCustomBuildTool"
+			/>
+			<Tool
+				Name="VCXMLDataGeneratorTool"
+			/>
+			<Tool
+				Name="VCWebServiceProxyGeneratorTool"
+			/>
+			<Tool
+				Name="VCMIDLTool"
+			/>
+			<Tool
+				Name="VCCLCompilerTool"
+				Optimization="0"
+				AdditionalIncludeDirectories="nsshim;.;..\positron_image;..\compat_win32;..\netsurf-all-3.11\libhubbub\include;..\netsurf-all-3.11\libcss\include;..\netsurf-all-3.11\libdom\include;..\netsurf-all-3.11\libwapcaplet\include;..\netsurf-all-3.11\netsurf\include;..\netsurf-all-3.11\netsurf;..\netsurf-all-3.11\netsurf\content\handlers"
+				PreprocessorDefinitions="_DEBUG;WIN32;DEBUG;_WINDOWS;_USRDLL;POSITRON_CORE_EXPORTS;_UNICODE;UNICODE;_CRT_SECURE_NO_WARNINGS;inline=__inline;restrict="
+				MinimalRebuild="true"
+				RuntimeLibrary="1"
+				UsePrecompiledHeader="0"
+				WarningLevel="3"
+				DebugInformationFormat="3"
+				CompileAs="1"
+			/>
+			<Tool
+				Name="VCManagedResourceCompilerTool"
+			/>
+			<Tool
+				Name="VCResourceCompilerTool"
+				PreprocessorDefinitions="_DEBUG;WIN32"
+				Culture="2052"
+				AdditionalIncludeDirectories="$(IntDir)"
+			/>
+			<Tool
+				Name="VCPreLinkEventTool"
+			/>
+			<Tool
+				Name="VCLinkerTool"
+				AdditionalDependencies="positron_hubbub.lib positron_netsurf.lib positron_libcss.lib positron_libdom.lib positron_image.lib"
+				AdditionalLibraryDirectories="..\positron_hubbub\bin\Win32\$(ConfigurationName);..\positron_netsurf\bin\Win32\$(ConfigurationName);..\positron_libcss\bin\Win32\$(ConfigurationName);..\positron_libdom\bin\Win32\$(ConfigurationName);..\positron_image\bin\Win32\$(ConfigurationName)"
+				OutputFile="$(OutDir)\positron_core.dll"
+				LinkIncremental="2"
+				DelayLoadDLLs="$(NOINHERIT)"
+				GenerateDebugInformation="true"
+				ProgramDatabaseFile="$(OutDir)\positron_core.pdb"
+				SubSystem="2"
+				TargetMachine="1"				RandomizedBaseAddress="1"
+				DataExecutionPrevention="0"
+				ImportLibrary="$(OutDir)\positron_core.lib"
+			/>
+			<Tool
+				Name="VCALinkTool"
+			/>
+			<Tool
+				Name="VCXDCMakeTool"
+			/>
+			<Tool
+				Name="VCBscMakeTool"
+			/>
+			<Tool
+				Name="VCFxCopTool"
+			/>
+			<Tool
+				Name="VCCodeSignTool"
+			/>
+			<Tool
+				Name="VCPostBuildEventTool"
+			/>
+		</Configuration>
+		<Configuration
+			Name="Release|Win32"
+			OutputDirectory="bin\Win32\$(ConfigurationName)"
+			IntermediateDirectory="bin\Win32\$(ConfigurationName)"
+			ConfigurationType="2"
+			CharacterSet="1"
+			>
+			<Tool
+				Name="VCPreBuildEventTool"
+			/>
+			<Tool
+				Name="VCCustomBuildTool"
+			/>
+			<Tool
+				Name="VCXMLDataGeneratorTool"
+			/>
+			<Tool
+				Name="VCWebServiceProxyGeneratorTool"
+			/>
+			<Tool
+				Name="VCMIDLTool"
+			/>
+			<Tool
+				Name="VCCLCompilerTool"
+				Optimization="2"
+				FavorSizeOrSpeed="2"
+				AdditionalIncludeDirectories="nsshim;.;..\positron_image;..\compat_win32;..\netsurf-all-3.11\libhubbub\include;..\netsurf-all-3.11\libcss\include;..\netsurf-all-3.11\libdom\include;..\netsurf-all-3.11\libwapcaplet\include;..\netsurf-all-3.11\netsurf\include;..\netsurf-all-3.11\netsurf;..\netsurf-all-3.11\netsurf\content\handlers"
+				PreprocessorDefinitions="NDEBUG;WIN32;_WINDOWS;_USRDLL;POSITRON_CORE_EXPORTS;_UNICODE;UNICODE;_CRT_SECURE_NO_WARNINGS;inline=__inline;restrict="
+				RuntimeLibrary="0"
+				UsePrecompiledHeader="0"
+				WarningLevel="3"
+				DebugInformationFormat="3"
+				CompileAs="1"
+			/>
+			<Tool
+				Name="VCManagedResourceCompilerTool"
+			/>
+			<Tool
+				Name="VCResourceCompilerTool"
+				PreprocessorDefinitions="NDEBUG;WIN32"
+				Culture="2052"
+				AdditionalIncludeDirectories="$(IntDir)"
+			/>
+			<Tool
+				Name="VCPreLinkEventTool"
+			/>
+			<Tool
+				Name="VCLinkerTool"
+				AdditionalDependencies="positron_hubbub.lib positron_netsurf.lib positron_libcss.lib positron_libdom.lib positron_image.lib"
+				AdditionalLibraryDirectories="..\positron_hubbub\bin\Win32\$(ConfigurationName);..\positron_netsurf\bin\Win32\$(ConfigurationName);..\positron_libcss\bin\Win32\$(ConfigurationName);..\positron_libdom\bin\Win32\$(ConfigurationName);..\positron_image\bin\Win32\$(ConfigurationName)"
+				OutputFile="$(OutDir)\positron_core.dll"
+				LinkIncremental="1"
+				DelayLoadDLLs="$(NOINHERIT)"
+				GenerateDebugInformation="true"
+				ProgramDatabaseFile="$(OutDir)\positron_core.pdb"
+				SubSystem="2"
+				TargetMachine="1"				OptimizeReferences="2"
+				EnableCOMDATFolding="2"
+				RandomizedBaseAddress="1"
+				DataExecutionPrevention="0"
+				ImportLibrary="$(OutDir)\positron_core.lib"
+			/>
+			<Tool
+				Name="VCALinkTool"
+			/>
+			<Tool
+				Name="VCXDCMakeTool"
+			/>
+			<Tool
+				Name="VCBscMakeTool"
+			/>
+			<Tool
+				Name="VCFxCopTool"
+			/>
+			<Tool
+				Name="VCCodeSignTool"
+			/>
+			<Tool
+				Name="VCPostBuildEventTool"
+			/>
+		</Configuration>
 	</Configurations>
 	<References>
 	</References>
@@ -217,7 +380,13 @@
 				<FileConfiguration Name="Debug|Windows Mobile 6 Professional SDK (ARMV4I)">
 					<Tool Name="VCCLCompilerTool" CompileAs="2" />
 				</FileConfiguration>
+				<FileConfiguration Name="Debug|Win32">
+					<Tool Name="VCCLCompilerTool" CompileAs="2" />
+				</FileConfiguration>
 				<FileConfiguration Name="Release|Windows Mobile 6 Professional SDK (ARMV4I)">
+					<Tool Name="VCCLCompilerTool" CompileAs="2" />
+				</FileConfiguration>
+				<FileConfiguration Name="Release|Win32">
 					<Tool Name="VCCLCompilerTool" CompileAs="2" />
 				</FileConfiguration>
 			</File>

@@ -10,6 +10,9 @@
 	>
 	<Platforms>
 		<Platform Name="Windows Mobile 6 Professional SDK (ARMV4I)" />
+		<Platform
+			Name="Win32"
+		/>
 	</Platforms>
 	<ToolFiles>
 	</ToolFiles>
@@ -109,6 +112,95 @@
 			<DeploymentTool ForceDirty="-1" RemoteDirectory="" RegisterOutput="0" />
 			<DebuggerTool />
 		</Configuration>
+		<Configuration
+			Name="Debug|Win32"
+			OutputDirectory="bin\Win32\$(ConfigurationName)"
+			IntermediateDirectory="bin\Win32\$(ConfigurationName)"
+			ConfigurationType="4"
+			CharacterSet="1"
+			>
+			<Tool Name="VCPreBuildEventTool" />
+			<Tool Name="VCCustomBuildTool" />
+			<Tool Name="VCXMLDataGeneratorTool" />
+			<Tool Name="VCWebServiceProxyGeneratorTool" />
+			<Tool Name="VCMIDLTool" />
+			<Tool
+				Name="VCCLCompilerTool"
+				Optimization="0"
+				AdditionalIncludeDirectories="..\netsurf-all-3.11\libdom\include;..\netsurf-all-3.11\libdom\src;..\netsurf-all-3.11\libdom\bindings\hubbub;..\netsurf-all-3.11\libdom\bindings\xml;..\positron_expat\expat;..\netsurf-all-3.11\libwapcaplet\include;..\netsurf-all-3.11\libparserutils\include;..\netsurf-all-3.11\libhubbub\include;..\compat_win32"
+				PreprocessorDefinitions="_DEBUG;WIN32;DEBUG;_LIB;XML_STATIC;_UNICODE;UNICODE;_CRT_SECURE_NO_WARNINGS;inline=__inline;restrict="
+				ForcedIncludeFiles="positron_crt.h"
+				MinimalRebuild="true"
+				RuntimeLibrary="1"
+				UsePrecompiledHeader="0"
+				WarningLevel="3"
+				DebugInformationFormat="3"
+				CompileAs="1"
+			/>
+			<Tool Name="VCManagedResourceCompilerTool" />
+			<Tool
+				Name="VCResourceCompilerTool"
+				PreprocessorDefinitions="_DEBUG;WIN32"
+				Culture="2052"
+				AdditionalIncludeDirectories="$(IntDir)"
+			/>
+			<Tool Name="VCPreLinkEventTool" />
+			<Tool
+				Name="VCLibrarianTool"
+				OutputFile="$(OutDir)\positron_libdom.lib"
+			/>
+			<Tool Name="VCALinkTool" />
+			<Tool Name="VCXDCMakeTool" />
+			<Tool Name="VCBscMakeTool" />
+			<Tool Name="VCFxCopTool" />
+			<Tool Name="VCCodeSignTool" />
+			<Tool Name="VCPostBuildEventTool" />
+		</Configuration>
+		<Configuration
+			Name="Release|Win32"
+			OutputDirectory="bin\Win32\$(ConfigurationName)"
+			IntermediateDirectory="bin\Win32\$(ConfigurationName)"
+			ConfigurationType="4"
+			CharacterSet="1"
+			>
+			<Tool Name="VCPreBuildEventTool" />
+			<Tool Name="VCCustomBuildTool" />
+			<Tool Name="VCXMLDataGeneratorTool" />
+			<Tool Name="VCWebServiceProxyGeneratorTool" />
+			<Tool Name="VCMIDLTool" />
+			<Tool
+				Name="VCCLCompilerTool"
+				Optimization="2"
+				FavorSizeOrSpeed="2"
+				AdditionalIncludeDirectories="..\netsurf-all-3.11\libdom\include;..\netsurf-all-3.11\libdom\src;..\netsurf-all-3.11\libdom\bindings\hubbub;..\netsurf-all-3.11\libdom\bindings\xml;..\positron_expat\expat;..\netsurf-all-3.11\libwapcaplet\include;..\netsurf-all-3.11\libparserutils\include;..\netsurf-all-3.11\libhubbub\include;..\compat_win32"
+				PreprocessorDefinitions="NDEBUG;WIN32;_LIB;XML_STATIC;_UNICODE;UNICODE;_CRT_SECURE_NO_WARNINGS;inline=__inline;restrict="
+				ForcedIncludeFiles="positron_crt.h"
+				MinimalRebuild="true"
+				RuntimeLibrary="0"
+				UsePrecompiledHeader="0"
+				WarningLevel="3"
+				DebugInformationFormat="3"
+				CompileAs="1"
+			/>
+			<Tool Name="VCManagedResourceCompilerTool" />
+			<Tool
+				Name="VCResourceCompilerTool"
+				PreprocessorDefinitions="NDEBUG;WIN32"
+				Culture="2052"
+				AdditionalIncludeDirectories="$(IntDir)"
+			/>
+			<Tool Name="VCPreLinkEventTool" />
+			<Tool
+				Name="VCLibrarianTool"
+				OutputFile="$(OutDir)\positron_libdom.lib"
+			/>
+			<Tool Name="VCALinkTool" />
+			<Tool Name="VCXDCMakeTool" />
+			<Tool Name="VCBscMakeTool" />
+			<Tool Name="VCFxCopTool" />
+			<Tool Name="VCCodeSignTool" />
+			<Tool Name="VCPostBuildEventTool" />
+		</Configuration>
 	</Configurations>
 	<References>
 	</References>
@@ -117,7 +209,13 @@
 			<FileConfiguration Name="Debug|Windows Mobile 6 Professional SDK (ARMV4I)">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\bindings_hubbub_parser.obj" />
 			</FileConfiguration>
+			<FileConfiguration Name="Debug|Win32">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\bindings_hubbub_parser.obj" />
+			</FileConfiguration>
 			<FileConfiguration Name="Release|Windows Mobile 6 Professional SDK (ARMV4I)">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\bindings_hubbub_parser.obj" />
+			</FileConfiguration>
+			<FileConfiguration Name="Release|Win32">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\bindings_hubbub_parser.obj" />
 			</FileConfiguration>
 		</File>
@@ -125,7 +223,13 @@
 			<FileConfiguration Name="Debug|Windows Mobile 6 Professional SDK (ARMV4I)">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\bindings_xml_expat_xmlparser.obj" />
 			</FileConfiguration>
+			<FileConfiguration Name="Debug|Win32">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\bindings_xml_expat_xmlparser.obj" />
+			</FileConfiguration>
 			<FileConfiguration Name="Release|Windows Mobile 6 Professional SDK (ARMV4I)">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\bindings_xml_expat_xmlparser.obj" />
+			</FileConfiguration>
+			<FileConfiguration Name="Release|Win32">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\bindings_xml_expat_xmlparser.obj" />
 			</FileConfiguration>
 		</File>
@@ -133,7 +237,13 @@
 			<FileConfiguration Name="Debug|Windows Mobile 6 Professional SDK (ARMV4I)">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\core_attr.obj" />
 			</FileConfiguration>
+			<FileConfiguration Name="Debug|Win32">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\core_attr.obj" />
+			</FileConfiguration>
 			<FileConfiguration Name="Release|Windows Mobile 6 Professional SDK (ARMV4I)">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\core_attr.obj" />
+			</FileConfiguration>
+			<FileConfiguration Name="Release|Win32">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\core_attr.obj" />
 			</FileConfiguration>
 		</File>
@@ -141,7 +251,13 @@
 			<FileConfiguration Name="Debug|Windows Mobile 6 Professional SDK (ARMV4I)">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\core_cdatasection.obj" />
 			</FileConfiguration>
+			<FileConfiguration Name="Debug|Win32">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\core_cdatasection.obj" />
+			</FileConfiguration>
 			<FileConfiguration Name="Release|Windows Mobile 6 Professional SDK (ARMV4I)">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\core_cdatasection.obj" />
+			</FileConfiguration>
+			<FileConfiguration Name="Release|Win32">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\core_cdatasection.obj" />
 			</FileConfiguration>
 		</File>
@@ -149,7 +265,13 @@
 			<FileConfiguration Name="Debug|Windows Mobile 6 Professional SDK (ARMV4I)">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\core_characterdata.obj" />
 			</FileConfiguration>
+			<FileConfiguration Name="Debug|Win32">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\core_characterdata.obj" />
+			</FileConfiguration>
 			<FileConfiguration Name="Release|Windows Mobile 6 Professional SDK (ARMV4I)">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\core_characterdata.obj" />
+			</FileConfiguration>
+			<FileConfiguration Name="Release|Win32">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\core_characterdata.obj" />
 			</FileConfiguration>
 		</File>
@@ -157,7 +279,13 @@
 			<FileConfiguration Name="Debug|Windows Mobile 6 Professional SDK (ARMV4I)">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\core_comment.obj" />
 			</FileConfiguration>
+			<FileConfiguration Name="Debug|Win32">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\core_comment.obj" />
+			</FileConfiguration>
 			<FileConfiguration Name="Release|Windows Mobile 6 Professional SDK (ARMV4I)">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\core_comment.obj" />
+			</FileConfiguration>
+			<FileConfiguration Name="Release|Win32">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\core_comment.obj" />
 			</FileConfiguration>
 		</File>
@@ -165,7 +293,13 @@
 			<FileConfiguration Name="Debug|Windows Mobile 6 Professional SDK (ARMV4I)">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\core_doc_fragment.obj" />
 			</FileConfiguration>
+			<FileConfiguration Name="Debug|Win32">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\core_doc_fragment.obj" />
+			</FileConfiguration>
 			<FileConfiguration Name="Release|Windows Mobile 6 Professional SDK (ARMV4I)">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\core_doc_fragment.obj" />
+			</FileConfiguration>
+			<FileConfiguration Name="Release|Win32">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\core_doc_fragment.obj" />
 			</FileConfiguration>
 		</File>
@@ -173,7 +307,13 @@
 			<FileConfiguration Name="Debug|Windows Mobile 6 Professional SDK (ARMV4I)">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\core_document.obj" />
 			</FileConfiguration>
+			<FileConfiguration Name="Debug|Win32">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\core_document.obj" />
+			</FileConfiguration>
 			<FileConfiguration Name="Release|Windows Mobile 6 Professional SDK (ARMV4I)">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\core_document.obj" />
+			</FileConfiguration>
+			<FileConfiguration Name="Release|Win32">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\core_document.obj" />
 			</FileConfiguration>
 		</File>
@@ -181,7 +321,13 @@
 			<FileConfiguration Name="Debug|Windows Mobile 6 Professional SDK (ARMV4I)">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\core_document_type.obj" />
 			</FileConfiguration>
+			<FileConfiguration Name="Debug|Win32">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\core_document_type.obj" />
+			</FileConfiguration>
 			<FileConfiguration Name="Release|Windows Mobile 6 Professional SDK (ARMV4I)">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\core_document_type.obj" />
+			</FileConfiguration>
+			<FileConfiguration Name="Release|Win32">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\core_document_type.obj" />
 			</FileConfiguration>
 		</File>
@@ -189,7 +335,13 @@
 			<FileConfiguration Name="Debug|Windows Mobile 6 Professional SDK (ARMV4I)">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\core_element.obj" />
 			</FileConfiguration>
+			<FileConfiguration Name="Debug|Win32">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\core_element.obj" />
+			</FileConfiguration>
 			<FileConfiguration Name="Release|Windows Mobile 6 Professional SDK (ARMV4I)">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\core_element.obj" />
+			</FileConfiguration>
+			<FileConfiguration Name="Release|Win32">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\core_element.obj" />
 			</FileConfiguration>
 		</File>
@@ -197,7 +349,13 @@
 			<FileConfiguration Name="Debug|Windows Mobile 6 Professional SDK (ARMV4I)">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\core_entity_ref.obj" />
 			</FileConfiguration>
+			<FileConfiguration Name="Debug|Win32">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\core_entity_ref.obj" />
+			</FileConfiguration>
 			<FileConfiguration Name="Release|Windows Mobile 6 Professional SDK (ARMV4I)">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\core_entity_ref.obj" />
+			</FileConfiguration>
+			<FileConfiguration Name="Release|Win32">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\core_entity_ref.obj" />
 			</FileConfiguration>
 		</File>
@@ -205,7 +363,13 @@
 			<FileConfiguration Name="Debug|Windows Mobile 6 Professional SDK (ARMV4I)">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\core_implementation.obj" />
 			</FileConfiguration>
+			<FileConfiguration Name="Debug|Win32">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\core_implementation.obj" />
+			</FileConfiguration>
 			<FileConfiguration Name="Release|Windows Mobile 6 Professional SDK (ARMV4I)">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\core_implementation.obj" />
+			</FileConfiguration>
+			<FileConfiguration Name="Release|Win32">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\core_implementation.obj" />
 			</FileConfiguration>
 		</File>
@@ -213,7 +377,13 @@
 			<FileConfiguration Name="Debug|Windows Mobile 6 Professional SDK (ARMV4I)">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\core_namednodemap.obj" />
 			</FileConfiguration>
+			<FileConfiguration Name="Debug|Win32">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\core_namednodemap.obj" />
+			</FileConfiguration>
 			<FileConfiguration Name="Release|Windows Mobile 6 Professional SDK (ARMV4I)">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\core_namednodemap.obj" />
+			</FileConfiguration>
+			<FileConfiguration Name="Release|Win32">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\core_namednodemap.obj" />
 			</FileConfiguration>
 		</File>
@@ -221,7 +391,13 @@
 			<FileConfiguration Name="Debug|Windows Mobile 6 Professional SDK (ARMV4I)">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\core_node.obj" />
 			</FileConfiguration>
+			<FileConfiguration Name="Debug|Win32">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\core_node.obj" />
+			</FileConfiguration>
 			<FileConfiguration Name="Release|Windows Mobile 6 Professional SDK (ARMV4I)">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\core_node.obj" />
+			</FileConfiguration>
+			<FileConfiguration Name="Release|Win32">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\core_node.obj" />
 			</FileConfiguration>
 		</File>
@@ -229,7 +405,13 @@
 			<FileConfiguration Name="Debug|Windows Mobile 6 Professional SDK (ARMV4I)">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\core_nodelist.obj" />
 			</FileConfiguration>
+			<FileConfiguration Name="Debug|Win32">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\core_nodelist.obj" />
+			</FileConfiguration>
 			<FileConfiguration Name="Release|Windows Mobile 6 Professional SDK (ARMV4I)">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\core_nodelist.obj" />
+			</FileConfiguration>
+			<FileConfiguration Name="Release|Win32">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\core_nodelist.obj" />
 			</FileConfiguration>
 		</File>
@@ -237,7 +419,13 @@
 			<FileConfiguration Name="Debug|Windows Mobile 6 Professional SDK (ARMV4I)">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\core_pi.obj" />
 			</FileConfiguration>
+			<FileConfiguration Name="Debug|Win32">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\core_pi.obj" />
+			</FileConfiguration>
 			<FileConfiguration Name="Release|Windows Mobile 6 Professional SDK (ARMV4I)">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\core_pi.obj" />
+			</FileConfiguration>
+			<FileConfiguration Name="Release|Win32">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\core_pi.obj" />
 			</FileConfiguration>
 		</File>
@@ -245,7 +433,13 @@
 			<FileConfiguration Name="Debug|Windows Mobile 6 Professional SDK (ARMV4I)">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\core_string.obj" />
 			</FileConfiguration>
+			<FileConfiguration Name="Debug|Win32">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\core_string.obj" />
+			</FileConfiguration>
 			<FileConfiguration Name="Release|Windows Mobile 6 Professional SDK (ARMV4I)">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\core_string.obj" />
+			</FileConfiguration>
+			<FileConfiguration Name="Release|Win32">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\core_string.obj" />
 			</FileConfiguration>
 		</File>
@@ -253,7 +447,13 @@
 			<FileConfiguration Name="Debug|Windows Mobile 6 Professional SDK (ARMV4I)">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\core_text.obj" />
 			</FileConfiguration>
+			<FileConfiguration Name="Debug|Win32">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\core_text.obj" />
+			</FileConfiguration>
 			<FileConfiguration Name="Release|Windows Mobile 6 Professional SDK (ARMV4I)">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\core_text.obj" />
+			</FileConfiguration>
+			<FileConfiguration Name="Release|Win32">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\core_text.obj" />
 			</FileConfiguration>
 		</File>
@@ -261,7 +461,13 @@
 			<FileConfiguration Name="Debug|Windows Mobile 6 Professional SDK (ARMV4I)">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\core_tokenlist.obj" />
 			</FileConfiguration>
+			<FileConfiguration Name="Debug|Win32">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\core_tokenlist.obj" />
+			</FileConfiguration>
 			<FileConfiguration Name="Release|Windows Mobile 6 Professional SDK (ARMV4I)">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\core_tokenlist.obj" />
+			</FileConfiguration>
+			<FileConfiguration Name="Release|Win32">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\core_tokenlist.obj" />
 			</FileConfiguration>
 		</File>
@@ -269,7 +475,13 @@
 			<FileConfiguration Name="Debug|Windows Mobile 6 Professional SDK (ARMV4I)">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\core_typeinfo.obj" />
 			</FileConfiguration>
+			<FileConfiguration Name="Debug|Win32">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\core_typeinfo.obj" />
+			</FileConfiguration>
 			<FileConfiguration Name="Release|Windows Mobile 6 Professional SDK (ARMV4I)">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\core_typeinfo.obj" />
+			</FileConfiguration>
+			<FileConfiguration Name="Release|Win32">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\core_typeinfo.obj" />
 			</FileConfiguration>
 		</File>
@@ -277,7 +489,13 @@
 			<FileConfiguration Name="Debug|Windows Mobile 6 Professional SDK (ARMV4I)">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\events_custom_event.obj" />
 			</FileConfiguration>
+			<FileConfiguration Name="Debug|Win32">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\events_custom_event.obj" />
+			</FileConfiguration>
 			<FileConfiguration Name="Release|Windows Mobile 6 Professional SDK (ARMV4I)">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\events_custom_event.obj" />
+			</FileConfiguration>
+			<FileConfiguration Name="Release|Win32">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\events_custom_event.obj" />
 			</FileConfiguration>
 		</File>
@@ -285,7 +503,13 @@
 			<FileConfiguration Name="Debug|Windows Mobile 6 Professional SDK (ARMV4I)">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\events_dispatch.obj" />
 			</FileConfiguration>
+			<FileConfiguration Name="Debug|Win32">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\events_dispatch.obj" />
+			</FileConfiguration>
 			<FileConfiguration Name="Release|Windows Mobile 6 Professional SDK (ARMV4I)">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\events_dispatch.obj" />
+			</FileConfiguration>
+			<FileConfiguration Name="Release|Win32">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\events_dispatch.obj" />
 			</FileConfiguration>
 		</File>
@@ -293,7 +517,13 @@
 			<FileConfiguration Name="Debug|Windows Mobile 6 Professional SDK (ARMV4I)">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\events_document_event.obj" />
 			</FileConfiguration>
+			<FileConfiguration Name="Debug|Win32">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\events_document_event.obj" />
+			</FileConfiguration>
 			<FileConfiguration Name="Release|Windows Mobile 6 Professional SDK (ARMV4I)">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\events_document_event.obj" />
+			</FileConfiguration>
+			<FileConfiguration Name="Release|Win32">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\events_document_event.obj" />
 			</FileConfiguration>
 		</File>
@@ -301,7 +531,13 @@
 			<FileConfiguration Name="Debug|Windows Mobile 6 Professional SDK (ARMV4I)">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\events_event.obj" />
 			</FileConfiguration>
+			<FileConfiguration Name="Debug|Win32">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\events_event.obj" />
+			</FileConfiguration>
 			<FileConfiguration Name="Release|Windows Mobile 6 Professional SDK (ARMV4I)">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\events_event.obj" />
+			</FileConfiguration>
+			<FileConfiguration Name="Release|Win32">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\events_event.obj" />
 			</FileConfiguration>
 		</File>
@@ -309,7 +545,13 @@
 			<FileConfiguration Name="Debug|Windows Mobile 6 Professional SDK (ARMV4I)">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\events_event_listener.obj" />
 			</FileConfiguration>
+			<FileConfiguration Name="Debug|Win32">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\events_event_listener.obj" />
+			</FileConfiguration>
 			<FileConfiguration Name="Release|Windows Mobile 6 Professional SDK (ARMV4I)">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\events_event_listener.obj" />
+			</FileConfiguration>
+			<FileConfiguration Name="Release|Win32">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\events_event_listener.obj" />
 			</FileConfiguration>
 		</File>
@@ -317,7 +559,13 @@
 			<FileConfiguration Name="Debug|Windows Mobile 6 Professional SDK (ARMV4I)">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\events_event_target.obj" />
 			</FileConfiguration>
+			<FileConfiguration Name="Debug|Win32">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\events_event_target.obj" />
+			</FileConfiguration>
 			<FileConfiguration Name="Release|Windows Mobile 6 Professional SDK (ARMV4I)">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\events_event_target.obj" />
+			</FileConfiguration>
+			<FileConfiguration Name="Release|Win32">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\events_event_target.obj" />
 			</FileConfiguration>
 		</File>
@@ -325,7 +573,13 @@
 			<FileConfiguration Name="Debug|Windows Mobile 6 Professional SDK (ARMV4I)">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\events_keyboard_event.obj" />
 			</FileConfiguration>
+			<FileConfiguration Name="Debug|Win32">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\events_keyboard_event.obj" />
+			</FileConfiguration>
 			<FileConfiguration Name="Release|Windows Mobile 6 Professional SDK (ARMV4I)">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\events_keyboard_event.obj" />
+			</FileConfiguration>
+			<FileConfiguration Name="Release|Win32">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\events_keyboard_event.obj" />
 			</FileConfiguration>
 		</File>
@@ -333,7 +587,13 @@
 			<FileConfiguration Name="Debug|Windows Mobile 6 Professional SDK (ARMV4I)">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\events_mouse_event.obj" />
 			</FileConfiguration>
+			<FileConfiguration Name="Debug|Win32">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\events_mouse_event.obj" />
+			</FileConfiguration>
 			<FileConfiguration Name="Release|Windows Mobile 6 Professional SDK (ARMV4I)">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\events_mouse_event.obj" />
+			</FileConfiguration>
+			<FileConfiguration Name="Release|Win32">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\events_mouse_event.obj" />
 			</FileConfiguration>
 		</File>
@@ -341,7 +601,13 @@
 			<FileConfiguration Name="Debug|Windows Mobile 6 Professional SDK (ARMV4I)">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\events_mouse_multi_wheel_event.obj" />
 			</FileConfiguration>
+			<FileConfiguration Name="Debug|Win32">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\events_mouse_multi_wheel_event.obj" />
+			</FileConfiguration>
 			<FileConfiguration Name="Release|Windows Mobile 6 Professional SDK (ARMV4I)">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\events_mouse_multi_wheel_event.obj" />
+			</FileConfiguration>
+			<FileConfiguration Name="Release|Win32">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\events_mouse_multi_wheel_event.obj" />
 			</FileConfiguration>
 		</File>
@@ -349,7 +615,13 @@
 			<FileConfiguration Name="Debug|Windows Mobile 6 Professional SDK (ARMV4I)">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\events_mouse_wheel_event.obj" />
 			</FileConfiguration>
+			<FileConfiguration Name="Debug|Win32">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\events_mouse_wheel_event.obj" />
+			</FileConfiguration>
 			<FileConfiguration Name="Release|Windows Mobile 6 Professional SDK (ARMV4I)">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\events_mouse_wheel_event.obj" />
+			</FileConfiguration>
+			<FileConfiguration Name="Release|Win32">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\events_mouse_wheel_event.obj" />
 			</FileConfiguration>
 		</File>
@@ -357,7 +629,13 @@
 			<FileConfiguration Name="Debug|Windows Mobile 6 Professional SDK (ARMV4I)">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\events_mutation_event.obj" />
 			</FileConfiguration>
+			<FileConfiguration Name="Debug|Win32">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\events_mutation_event.obj" />
+			</FileConfiguration>
 			<FileConfiguration Name="Release|Windows Mobile 6 Professional SDK (ARMV4I)">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\events_mutation_event.obj" />
+			</FileConfiguration>
+			<FileConfiguration Name="Release|Win32">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\events_mutation_event.obj" />
 			</FileConfiguration>
 		</File>
@@ -365,7 +643,13 @@
 			<FileConfiguration Name="Debug|Windows Mobile 6 Professional SDK (ARMV4I)">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\events_mutation_name_event.obj" />
 			</FileConfiguration>
+			<FileConfiguration Name="Debug|Win32">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\events_mutation_name_event.obj" />
+			</FileConfiguration>
 			<FileConfiguration Name="Release|Windows Mobile 6 Professional SDK (ARMV4I)">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\events_mutation_name_event.obj" />
+			</FileConfiguration>
+			<FileConfiguration Name="Release|Win32">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\events_mutation_name_event.obj" />
 			</FileConfiguration>
 		</File>
@@ -373,7 +657,13 @@
 			<FileConfiguration Name="Debug|Windows Mobile 6 Professional SDK (ARMV4I)">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\events_text_event.obj" />
 			</FileConfiguration>
+			<FileConfiguration Name="Debug|Win32">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\events_text_event.obj" />
+			</FileConfiguration>
 			<FileConfiguration Name="Release|Windows Mobile 6 Professional SDK (ARMV4I)">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\events_text_event.obj" />
+			</FileConfiguration>
+			<FileConfiguration Name="Release|Win32">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\events_text_event.obj" />
 			</FileConfiguration>
 		</File>
@@ -381,7 +671,13 @@
 			<FileConfiguration Name="Debug|Windows Mobile 6 Professional SDK (ARMV4I)">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\events_ui_event.obj" />
 			</FileConfiguration>
+			<FileConfiguration Name="Debug|Win32">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\events_ui_event.obj" />
+			</FileConfiguration>
 			<FileConfiguration Name="Release|Windows Mobile 6 Professional SDK (ARMV4I)">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\events_ui_event.obj" />
+			</FileConfiguration>
+			<FileConfiguration Name="Release|Win32">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\events_ui_event.obj" />
 			</FileConfiguration>
 		</File>
@@ -389,7 +685,13 @@
 			<FileConfiguration Name="Debug|Windows Mobile 6 Professional SDK (ARMV4I)">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_anchor_element.obj" />
 			</FileConfiguration>
+			<FileConfiguration Name="Debug|Win32">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_anchor_element.obj" />
+			</FileConfiguration>
 			<FileConfiguration Name="Release|Windows Mobile 6 Professional SDK (ARMV4I)">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_anchor_element.obj" />
+			</FileConfiguration>
+			<FileConfiguration Name="Release|Win32">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_anchor_element.obj" />
 			</FileConfiguration>
 		</File>
@@ -397,7 +699,13 @@
 			<FileConfiguration Name="Debug|Windows Mobile 6 Professional SDK (ARMV4I)">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_applet_element.obj" />
 			</FileConfiguration>
+			<FileConfiguration Name="Debug|Win32">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_applet_element.obj" />
+			</FileConfiguration>
 			<FileConfiguration Name="Release|Windows Mobile 6 Professional SDK (ARMV4I)">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_applet_element.obj" />
+			</FileConfiguration>
+			<FileConfiguration Name="Release|Win32">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_applet_element.obj" />
 			</FileConfiguration>
 		</File>
@@ -405,7 +713,13 @@
 			<FileConfiguration Name="Debug|Windows Mobile 6 Professional SDK (ARMV4I)">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_area_element.obj" />
 			</FileConfiguration>
+			<FileConfiguration Name="Debug|Win32">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_area_element.obj" />
+			</FileConfiguration>
 			<FileConfiguration Name="Release|Windows Mobile 6 Professional SDK (ARMV4I)">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_area_element.obj" />
+			</FileConfiguration>
+			<FileConfiguration Name="Release|Win32">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_area_element.obj" />
 			</FileConfiguration>
 		</File>
@@ -413,7 +727,13 @@
 			<FileConfiguration Name="Debug|Windows Mobile 6 Professional SDK (ARMV4I)">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_base_element.obj" />
 			</FileConfiguration>
+			<FileConfiguration Name="Debug|Win32">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_base_element.obj" />
+			</FileConfiguration>
 			<FileConfiguration Name="Release|Windows Mobile 6 Professional SDK (ARMV4I)">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_base_element.obj" />
+			</FileConfiguration>
+			<FileConfiguration Name="Release|Win32">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_base_element.obj" />
 			</FileConfiguration>
 		</File>
@@ -421,7 +741,13 @@
 			<FileConfiguration Name="Debug|Windows Mobile 6 Professional SDK (ARMV4I)">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_basefont_element.obj" />
 			</FileConfiguration>
+			<FileConfiguration Name="Debug|Win32">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_basefont_element.obj" />
+			</FileConfiguration>
 			<FileConfiguration Name="Release|Windows Mobile 6 Professional SDK (ARMV4I)">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_basefont_element.obj" />
+			</FileConfiguration>
+			<FileConfiguration Name="Release|Win32">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_basefont_element.obj" />
 			</FileConfiguration>
 		</File>
@@ -429,7 +755,13 @@
 			<FileConfiguration Name="Debug|Windows Mobile 6 Professional SDK (ARMV4I)">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_body_element.obj" />
 			</FileConfiguration>
+			<FileConfiguration Name="Debug|Win32">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_body_element.obj" />
+			</FileConfiguration>
 			<FileConfiguration Name="Release|Windows Mobile 6 Professional SDK (ARMV4I)">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_body_element.obj" />
+			</FileConfiguration>
+			<FileConfiguration Name="Release|Win32">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_body_element.obj" />
 			</FileConfiguration>
 		</File>
@@ -437,7 +769,13 @@
 			<FileConfiguration Name="Debug|Windows Mobile 6 Professional SDK (ARMV4I)">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_br_element.obj" />
 			</FileConfiguration>
+			<FileConfiguration Name="Debug|Win32">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_br_element.obj" />
+			</FileConfiguration>
 			<FileConfiguration Name="Release|Windows Mobile 6 Professional SDK (ARMV4I)">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_br_element.obj" />
+			</FileConfiguration>
+			<FileConfiguration Name="Release|Win32">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_br_element.obj" />
 			</FileConfiguration>
 		</File>
@@ -445,7 +783,13 @@
 			<FileConfiguration Name="Debug|Windows Mobile 6 Professional SDK (ARMV4I)">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_button_element.obj" />
 			</FileConfiguration>
+			<FileConfiguration Name="Debug|Win32">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_button_element.obj" />
+			</FileConfiguration>
 			<FileConfiguration Name="Release|Windows Mobile 6 Professional SDK (ARMV4I)">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_button_element.obj" />
+			</FileConfiguration>
+			<FileConfiguration Name="Release|Win32">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_button_element.obj" />
 			</FileConfiguration>
 		</File>
@@ -453,7 +797,13 @@
 			<FileConfiguration Name="Debug|Windows Mobile 6 Professional SDK (ARMV4I)">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_canvas_element.obj" />
 			</FileConfiguration>
+			<FileConfiguration Name="Debug|Win32">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_canvas_element.obj" />
+			</FileConfiguration>
 			<FileConfiguration Name="Release|Windows Mobile 6 Professional SDK (ARMV4I)">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_canvas_element.obj" />
+			</FileConfiguration>
+			<FileConfiguration Name="Release|Win32">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_canvas_element.obj" />
 			</FileConfiguration>
 		</File>
@@ -461,7 +811,13 @@
 			<FileConfiguration Name="Debug|Windows Mobile 6 Professional SDK (ARMV4I)">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_collection.obj" />
 			</FileConfiguration>
+			<FileConfiguration Name="Debug|Win32">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_collection.obj" />
+			</FileConfiguration>
 			<FileConfiguration Name="Release|Windows Mobile 6 Professional SDK (ARMV4I)">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_collection.obj" />
+			</FileConfiguration>
+			<FileConfiguration Name="Release|Win32">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_collection.obj" />
 			</FileConfiguration>
 		</File>
@@ -469,7 +825,13 @@
 			<FileConfiguration Name="Debug|Windows Mobile 6 Professional SDK (ARMV4I)">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_directory_element.obj" />
 			</FileConfiguration>
+			<FileConfiguration Name="Debug|Win32">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_directory_element.obj" />
+			</FileConfiguration>
 			<FileConfiguration Name="Release|Windows Mobile 6 Professional SDK (ARMV4I)">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_directory_element.obj" />
+			</FileConfiguration>
+			<FileConfiguration Name="Release|Win32">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_directory_element.obj" />
 			</FileConfiguration>
 		</File>
@@ -477,7 +839,13 @@
 			<FileConfiguration Name="Debug|Windows Mobile 6 Professional SDK (ARMV4I)">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_div_element.obj" />
 			</FileConfiguration>
+			<FileConfiguration Name="Debug|Win32">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_div_element.obj" />
+			</FileConfiguration>
 			<FileConfiguration Name="Release|Windows Mobile 6 Professional SDK (ARMV4I)">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_div_element.obj" />
+			</FileConfiguration>
+			<FileConfiguration Name="Release|Win32">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_div_element.obj" />
 			</FileConfiguration>
 		</File>
@@ -485,7 +853,13 @@
 			<FileConfiguration Name="Debug|Windows Mobile 6 Professional SDK (ARMV4I)">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_dlist_element.obj" />
 			</FileConfiguration>
+			<FileConfiguration Name="Debug|Win32">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_dlist_element.obj" />
+			</FileConfiguration>
 			<FileConfiguration Name="Release|Windows Mobile 6 Professional SDK (ARMV4I)">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_dlist_element.obj" />
+			</FileConfiguration>
+			<FileConfiguration Name="Release|Win32">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_dlist_element.obj" />
 			</FileConfiguration>
 		</File>
@@ -493,7 +867,13 @@
 			<FileConfiguration Name="Debug|Windows Mobile 6 Professional SDK (ARMV4I)">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_document.obj" />
 			</FileConfiguration>
+			<FileConfiguration Name="Debug|Win32">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_document.obj" />
+			</FileConfiguration>
 			<FileConfiguration Name="Release|Windows Mobile 6 Professional SDK (ARMV4I)">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_document.obj" />
+			</FileConfiguration>
+			<FileConfiguration Name="Release|Win32">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_document.obj" />
 			</FileConfiguration>
 		</File>
@@ -501,7 +881,13 @@
 			<FileConfiguration Name="Debug|Windows Mobile 6 Professional SDK (ARMV4I)">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_element.obj" />
 			</FileConfiguration>
+			<FileConfiguration Name="Debug|Win32">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_element.obj" />
+			</FileConfiguration>
 			<FileConfiguration Name="Release|Windows Mobile 6 Professional SDK (ARMV4I)">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_element.obj" />
+			</FileConfiguration>
+			<FileConfiguration Name="Release|Win32">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_element.obj" />
 			</FileConfiguration>
 		</File>
@@ -509,7 +895,13 @@
 			<FileConfiguration Name="Debug|Windows Mobile 6 Professional SDK (ARMV4I)">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_fieldset_element.obj" />
 			</FileConfiguration>
+			<FileConfiguration Name="Debug|Win32">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_fieldset_element.obj" />
+			</FileConfiguration>
 			<FileConfiguration Name="Release|Windows Mobile 6 Professional SDK (ARMV4I)">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_fieldset_element.obj" />
+			</FileConfiguration>
+			<FileConfiguration Name="Release|Win32">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_fieldset_element.obj" />
 			</FileConfiguration>
 		</File>
@@ -517,7 +909,13 @@
 			<FileConfiguration Name="Debug|Windows Mobile 6 Professional SDK (ARMV4I)">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_font_element.obj" />
 			</FileConfiguration>
+			<FileConfiguration Name="Debug|Win32">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_font_element.obj" />
+			</FileConfiguration>
 			<FileConfiguration Name="Release|Windows Mobile 6 Professional SDK (ARMV4I)">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_font_element.obj" />
+			</FileConfiguration>
+			<FileConfiguration Name="Release|Win32">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_font_element.obj" />
 			</FileConfiguration>
 		</File>
@@ -525,7 +923,13 @@
 			<FileConfiguration Name="Debug|Windows Mobile 6 Professional SDK (ARMV4I)">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_form_element.obj" />
 			</FileConfiguration>
+			<FileConfiguration Name="Debug|Win32">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_form_element.obj" />
+			</FileConfiguration>
 			<FileConfiguration Name="Release|Windows Mobile 6 Professional SDK (ARMV4I)">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_form_element.obj" />
+			</FileConfiguration>
+			<FileConfiguration Name="Release|Win32">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_form_element.obj" />
 			</FileConfiguration>
 		</File>
@@ -533,7 +937,13 @@
 			<FileConfiguration Name="Debug|Windows Mobile 6 Professional SDK (ARMV4I)">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_frame_element.obj" />
 			</FileConfiguration>
+			<FileConfiguration Name="Debug|Win32">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_frame_element.obj" />
+			</FileConfiguration>
 			<FileConfiguration Name="Release|Windows Mobile 6 Professional SDK (ARMV4I)">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_frame_element.obj" />
+			</FileConfiguration>
+			<FileConfiguration Name="Release|Win32">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_frame_element.obj" />
 			</FileConfiguration>
 		</File>
@@ -541,7 +951,13 @@
 			<FileConfiguration Name="Debug|Windows Mobile 6 Professional SDK (ARMV4I)">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_frameset_element.obj" />
 			</FileConfiguration>
+			<FileConfiguration Name="Debug|Win32">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_frameset_element.obj" />
+			</FileConfiguration>
 			<FileConfiguration Name="Release|Windows Mobile 6 Professional SDK (ARMV4I)">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_frameset_element.obj" />
+			</FileConfiguration>
+			<FileConfiguration Name="Release|Win32">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_frameset_element.obj" />
 			</FileConfiguration>
 		</File>
@@ -549,7 +965,13 @@
 			<FileConfiguration Name="Debug|Windows Mobile 6 Professional SDK (ARMV4I)">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_head_element.obj" />
 			</FileConfiguration>
+			<FileConfiguration Name="Debug|Win32">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_head_element.obj" />
+			</FileConfiguration>
 			<FileConfiguration Name="Release|Windows Mobile 6 Professional SDK (ARMV4I)">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_head_element.obj" />
+			</FileConfiguration>
+			<FileConfiguration Name="Release|Win32">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_head_element.obj" />
 			</FileConfiguration>
 		</File>
@@ -557,7 +979,13 @@
 			<FileConfiguration Name="Debug|Windows Mobile 6 Professional SDK (ARMV4I)">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_heading_element.obj" />
 			</FileConfiguration>
+			<FileConfiguration Name="Debug|Win32">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_heading_element.obj" />
+			</FileConfiguration>
 			<FileConfiguration Name="Release|Windows Mobile 6 Professional SDK (ARMV4I)">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_heading_element.obj" />
+			</FileConfiguration>
+			<FileConfiguration Name="Release|Win32">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_heading_element.obj" />
 			</FileConfiguration>
 		</File>
@@ -565,7 +993,13 @@
 			<FileConfiguration Name="Debug|Windows Mobile 6 Professional SDK (ARMV4I)">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_hr_element.obj" />
 			</FileConfiguration>
+			<FileConfiguration Name="Debug|Win32">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_hr_element.obj" />
+			</FileConfiguration>
 			<FileConfiguration Name="Release|Windows Mobile 6 Professional SDK (ARMV4I)">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_hr_element.obj" />
+			</FileConfiguration>
+			<FileConfiguration Name="Release|Win32">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_hr_element.obj" />
 			</FileConfiguration>
 		</File>
@@ -573,7 +1007,13 @@
 			<FileConfiguration Name="Debug|Windows Mobile 6 Professional SDK (ARMV4I)">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_html_element.obj" />
 			</FileConfiguration>
+			<FileConfiguration Name="Debug|Win32">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_html_element.obj" />
+			</FileConfiguration>
 			<FileConfiguration Name="Release|Windows Mobile 6 Professional SDK (ARMV4I)">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_html_element.obj" />
+			</FileConfiguration>
+			<FileConfiguration Name="Release|Win32">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_html_element.obj" />
 			</FileConfiguration>
 		</File>
@@ -581,7 +1021,13 @@
 			<FileConfiguration Name="Debug|Windows Mobile 6 Professional SDK (ARMV4I)">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_iframe_element.obj" />
 			</FileConfiguration>
+			<FileConfiguration Name="Debug|Win32">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_iframe_element.obj" />
+			</FileConfiguration>
 			<FileConfiguration Name="Release|Windows Mobile 6 Professional SDK (ARMV4I)">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_iframe_element.obj" />
+			</FileConfiguration>
+			<FileConfiguration Name="Release|Win32">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_iframe_element.obj" />
 			</FileConfiguration>
 		</File>
@@ -589,7 +1035,13 @@
 			<FileConfiguration Name="Debug|Windows Mobile 6 Professional SDK (ARMV4I)">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_image_element.obj" />
 			</FileConfiguration>
+			<FileConfiguration Name="Debug|Win32">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_image_element.obj" />
+			</FileConfiguration>
 			<FileConfiguration Name="Release|Windows Mobile 6 Professional SDK (ARMV4I)">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_image_element.obj" />
+			</FileConfiguration>
+			<FileConfiguration Name="Release|Win32">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_image_element.obj" />
 			</FileConfiguration>
 		</File>
@@ -597,7 +1049,13 @@
 			<FileConfiguration Name="Debug|Windows Mobile 6 Professional SDK (ARMV4I)">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_input_element.obj" />
 			</FileConfiguration>
+			<FileConfiguration Name="Debug|Win32">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_input_element.obj" />
+			</FileConfiguration>
 			<FileConfiguration Name="Release|Windows Mobile 6 Professional SDK (ARMV4I)">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_input_element.obj" />
+			</FileConfiguration>
+			<FileConfiguration Name="Release|Win32">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_input_element.obj" />
 			</FileConfiguration>
 		</File>
@@ -605,7 +1063,13 @@
 			<FileConfiguration Name="Debug|Windows Mobile 6 Professional SDK (ARMV4I)">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_isindex_element.obj" />
 			</FileConfiguration>
+			<FileConfiguration Name="Debug|Win32">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_isindex_element.obj" />
+			</FileConfiguration>
 			<FileConfiguration Name="Release|Windows Mobile 6 Professional SDK (ARMV4I)">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_isindex_element.obj" />
+			</FileConfiguration>
+			<FileConfiguration Name="Release|Win32">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_isindex_element.obj" />
 			</FileConfiguration>
 		</File>
@@ -613,7 +1077,13 @@
 			<FileConfiguration Name="Debug|Windows Mobile 6 Professional SDK (ARMV4I)">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_label_element.obj" />
 			</FileConfiguration>
+			<FileConfiguration Name="Debug|Win32">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_label_element.obj" />
+			</FileConfiguration>
 			<FileConfiguration Name="Release|Windows Mobile 6 Professional SDK (ARMV4I)">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_label_element.obj" />
+			</FileConfiguration>
+			<FileConfiguration Name="Release|Win32">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_label_element.obj" />
 			</FileConfiguration>
 		</File>
@@ -621,7 +1091,13 @@
 			<FileConfiguration Name="Debug|Windows Mobile 6 Professional SDK (ARMV4I)">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_legend_element.obj" />
 			</FileConfiguration>
+			<FileConfiguration Name="Debug|Win32">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_legend_element.obj" />
+			</FileConfiguration>
 			<FileConfiguration Name="Release|Windows Mobile 6 Professional SDK (ARMV4I)">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_legend_element.obj" />
+			</FileConfiguration>
+			<FileConfiguration Name="Release|Win32">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_legend_element.obj" />
 			</FileConfiguration>
 		</File>
@@ -629,7 +1105,13 @@
 			<FileConfiguration Name="Debug|Windows Mobile 6 Professional SDK (ARMV4I)">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_li_element.obj" />
 			</FileConfiguration>
+			<FileConfiguration Name="Debug|Win32">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_li_element.obj" />
+			</FileConfiguration>
 			<FileConfiguration Name="Release|Windows Mobile 6 Professional SDK (ARMV4I)">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_li_element.obj" />
+			</FileConfiguration>
+			<FileConfiguration Name="Release|Win32">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_li_element.obj" />
 			</FileConfiguration>
 		</File>
@@ -637,7 +1119,13 @@
 			<FileConfiguration Name="Debug|Windows Mobile 6 Professional SDK (ARMV4I)">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_link_element.obj" />
 			</FileConfiguration>
+			<FileConfiguration Name="Debug|Win32">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_link_element.obj" />
+			</FileConfiguration>
 			<FileConfiguration Name="Release|Windows Mobile 6 Professional SDK (ARMV4I)">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_link_element.obj" />
+			</FileConfiguration>
+			<FileConfiguration Name="Release|Win32">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_link_element.obj" />
 			</FileConfiguration>
 		</File>
@@ -645,7 +1133,13 @@
 			<FileConfiguration Name="Debug|Windows Mobile 6 Professional SDK (ARMV4I)">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_map_element.obj" />
 			</FileConfiguration>
+			<FileConfiguration Name="Debug|Win32">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_map_element.obj" />
+			</FileConfiguration>
 			<FileConfiguration Name="Release|Windows Mobile 6 Professional SDK (ARMV4I)">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_map_element.obj" />
+			</FileConfiguration>
+			<FileConfiguration Name="Release|Win32">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_map_element.obj" />
 			</FileConfiguration>
 		</File>
@@ -653,7 +1147,13 @@
 			<FileConfiguration Name="Debug|Windows Mobile 6 Professional SDK (ARMV4I)">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_menu_element.obj" />
 			</FileConfiguration>
+			<FileConfiguration Name="Debug|Win32">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_menu_element.obj" />
+			</FileConfiguration>
 			<FileConfiguration Name="Release|Windows Mobile 6 Professional SDK (ARMV4I)">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_menu_element.obj" />
+			</FileConfiguration>
+			<FileConfiguration Name="Release|Win32">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_menu_element.obj" />
 			</FileConfiguration>
 		</File>
@@ -661,7 +1161,13 @@
 			<FileConfiguration Name="Debug|Windows Mobile 6 Professional SDK (ARMV4I)">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_meta_element.obj" />
 			</FileConfiguration>
+			<FileConfiguration Name="Debug|Win32">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_meta_element.obj" />
+			</FileConfiguration>
 			<FileConfiguration Name="Release|Windows Mobile 6 Professional SDK (ARMV4I)">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_meta_element.obj" />
+			</FileConfiguration>
+			<FileConfiguration Name="Release|Win32">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_meta_element.obj" />
 			</FileConfiguration>
 		</File>
@@ -669,7 +1175,13 @@
 			<FileConfiguration Name="Debug|Windows Mobile 6 Professional SDK (ARMV4I)">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_mod_element.obj" />
 			</FileConfiguration>
+			<FileConfiguration Name="Debug|Win32">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_mod_element.obj" />
+			</FileConfiguration>
 			<FileConfiguration Name="Release|Windows Mobile 6 Professional SDK (ARMV4I)">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_mod_element.obj" />
+			</FileConfiguration>
+			<FileConfiguration Name="Release|Win32">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_mod_element.obj" />
 			</FileConfiguration>
 		</File>
@@ -677,7 +1189,13 @@
 			<FileConfiguration Name="Debug|Windows Mobile 6 Professional SDK (ARMV4I)">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_object_element.obj" />
 			</FileConfiguration>
+			<FileConfiguration Name="Debug|Win32">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_object_element.obj" />
+			</FileConfiguration>
 			<FileConfiguration Name="Release|Windows Mobile 6 Professional SDK (ARMV4I)">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_object_element.obj" />
+			</FileConfiguration>
+			<FileConfiguration Name="Release|Win32">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_object_element.obj" />
 			</FileConfiguration>
 		</File>
@@ -685,7 +1203,13 @@
 			<FileConfiguration Name="Debug|Windows Mobile 6 Professional SDK (ARMV4I)">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_olist_element.obj" />
 			</FileConfiguration>
+			<FileConfiguration Name="Debug|Win32">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_olist_element.obj" />
+			</FileConfiguration>
 			<FileConfiguration Name="Release|Windows Mobile 6 Professional SDK (ARMV4I)">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_olist_element.obj" />
+			</FileConfiguration>
+			<FileConfiguration Name="Release|Win32">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_olist_element.obj" />
 			</FileConfiguration>
 		</File>
@@ -693,7 +1217,13 @@
 			<FileConfiguration Name="Debug|Windows Mobile 6 Professional SDK (ARMV4I)">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_opt_group_element.obj" />
 			</FileConfiguration>
+			<FileConfiguration Name="Debug|Win32">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_opt_group_element.obj" />
+			</FileConfiguration>
 			<FileConfiguration Name="Release|Windows Mobile 6 Professional SDK (ARMV4I)">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_opt_group_element.obj" />
+			</FileConfiguration>
+			<FileConfiguration Name="Release|Win32">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_opt_group_element.obj" />
 			</FileConfiguration>
 		</File>
@@ -701,7 +1231,13 @@
 			<FileConfiguration Name="Debug|Windows Mobile 6 Professional SDK (ARMV4I)">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_option_element.obj" />
 			</FileConfiguration>
+			<FileConfiguration Name="Debug|Win32">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_option_element.obj" />
+			</FileConfiguration>
 			<FileConfiguration Name="Release|Windows Mobile 6 Professional SDK (ARMV4I)">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_option_element.obj" />
+			</FileConfiguration>
+			<FileConfiguration Name="Release|Win32">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_option_element.obj" />
 			</FileConfiguration>
 		</File>
@@ -709,7 +1245,13 @@
 			<FileConfiguration Name="Debug|Windows Mobile 6 Professional SDK (ARMV4I)">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_options_collection.obj" />
 			</FileConfiguration>
+			<FileConfiguration Name="Debug|Win32">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_options_collection.obj" />
+			</FileConfiguration>
 			<FileConfiguration Name="Release|Windows Mobile 6 Professional SDK (ARMV4I)">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_options_collection.obj" />
+			</FileConfiguration>
+			<FileConfiguration Name="Release|Win32">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_options_collection.obj" />
 			</FileConfiguration>
 		</File>
@@ -717,7 +1259,13 @@
 			<FileConfiguration Name="Debug|Windows Mobile 6 Professional SDK (ARMV4I)">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_paragraph_element.obj" />
 			</FileConfiguration>
+			<FileConfiguration Name="Debug|Win32">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_paragraph_element.obj" />
+			</FileConfiguration>
 			<FileConfiguration Name="Release|Windows Mobile 6 Professional SDK (ARMV4I)">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_paragraph_element.obj" />
+			</FileConfiguration>
+			<FileConfiguration Name="Release|Win32">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_paragraph_element.obj" />
 			</FileConfiguration>
 		</File>
@@ -725,7 +1273,13 @@
 			<FileConfiguration Name="Debug|Windows Mobile 6 Professional SDK (ARMV4I)">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_param_element.obj" />
 			</FileConfiguration>
+			<FileConfiguration Name="Debug|Win32">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_param_element.obj" />
+			</FileConfiguration>
 			<FileConfiguration Name="Release|Windows Mobile 6 Professional SDK (ARMV4I)">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_param_element.obj" />
+			</FileConfiguration>
+			<FileConfiguration Name="Release|Win32">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_param_element.obj" />
 			</FileConfiguration>
 		</File>
@@ -733,7 +1287,13 @@
 			<FileConfiguration Name="Debug|Windows Mobile 6 Professional SDK (ARMV4I)">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_pre_element.obj" />
 			</FileConfiguration>
+			<FileConfiguration Name="Debug|Win32">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_pre_element.obj" />
+			</FileConfiguration>
 			<FileConfiguration Name="Release|Windows Mobile 6 Professional SDK (ARMV4I)">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_pre_element.obj" />
+			</FileConfiguration>
+			<FileConfiguration Name="Release|Win32">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_pre_element.obj" />
 			</FileConfiguration>
 		</File>
@@ -741,7 +1301,13 @@
 			<FileConfiguration Name="Debug|Windows Mobile 6 Professional SDK (ARMV4I)">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_quote_element.obj" />
 			</FileConfiguration>
+			<FileConfiguration Name="Debug|Win32">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_quote_element.obj" />
+			</FileConfiguration>
 			<FileConfiguration Name="Release|Windows Mobile 6 Professional SDK (ARMV4I)">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_quote_element.obj" />
+			</FileConfiguration>
+			<FileConfiguration Name="Release|Win32">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_quote_element.obj" />
 			</FileConfiguration>
 		</File>
@@ -749,7 +1315,13 @@
 			<FileConfiguration Name="Debug|Windows Mobile 6 Professional SDK (ARMV4I)">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_script_element.obj" />
 			</FileConfiguration>
+			<FileConfiguration Name="Debug|Win32">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_script_element.obj" />
+			</FileConfiguration>
 			<FileConfiguration Name="Release|Windows Mobile 6 Professional SDK (ARMV4I)">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_script_element.obj" />
+			</FileConfiguration>
+			<FileConfiguration Name="Release|Win32">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_script_element.obj" />
 			</FileConfiguration>
 		</File>
@@ -757,7 +1329,13 @@
 			<FileConfiguration Name="Debug|Windows Mobile 6 Professional SDK (ARMV4I)">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_select_element.obj" />
 			</FileConfiguration>
+			<FileConfiguration Name="Debug|Win32">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_select_element.obj" />
+			</FileConfiguration>
 			<FileConfiguration Name="Release|Windows Mobile 6 Professional SDK (ARMV4I)">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_select_element.obj" />
+			</FileConfiguration>
+			<FileConfiguration Name="Release|Win32">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_select_element.obj" />
 			</FileConfiguration>
 		</File>
@@ -765,7 +1343,13 @@
 			<FileConfiguration Name="Debug|Windows Mobile 6 Professional SDK (ARMV4I)">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_style_element.obj" />
 			</FileConfiguration>
+			<FileConfiguration Name="Debug|Win32">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_style_element.obj" />
+			</FileConfiguration>
 			<FileConfiguration Name="Release|Windows Mobile 6 Professional SDK (ARMV4I)">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_style_element.obj" />
+			</FileConfiguration>
+			<FileConfiguration Name="Release|Win32">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_style_element.obj" />
 			</FileConfiguration>
 		</File>
@@ -773,7 +1357,13 @@
 			<FileConfiguration Name="Debug|Windows Mobile 6 Professional SDK (ARMV4I)">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_table_element.obj" />
 			</FileConfiguration>
+			<FileConfiguration Name="Debug|Win32">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_table_element.obj" />
+			</FileConfiguration>
 			<FileConfiguration Name="Release|Windows Mobile 6 Professional SDK (ARMV4I)">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_table_element.obj" />
+			</FileConfiguration>
+			<FileConfiguration Name="Release|Win32">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_table_element.obj" />
 			</FileConfiguration>
 		</File>
@@ -781,7 +1371,13 @@
 			<FileConfiguration Name="Debug|Windows Mobile 6 Professional SDK (ARMV4I)">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_tablecaption_element.obj" />
 			</FileConfiguration>
+			<FileConfiguration Name="Debug|Win32">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_tablecaption_element.obj" />
+			</FileConfiguration>
 			<FileConfiguration Name="Release|Windows Mobile 6 Professional SDK (ARMV4I)">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_tablecaption_element.obj" />
+			</FileConfiguration>
+			<FileConfiguration Name="Release|Win32">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_tablecaption_element.obj" />
 			</FileConfiguration>
 		</File>
@@ -789,7 +1385,13 @@
 			<FileConfiguration Name="Debug|Windows Mobile 6 Professional SDK (ARMV4I)">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_tablecell_element.obj" />
 			</FileConfiguration>
+			<FileConfiguration Name="Debug|Win32">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_tablecell_element.obj" />
+			</FileConfiguration>
 			<FileConfiguration Name="Release|Windows Mobile 6 Professional SDK (ARMV4I)">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_tablecell_element.obj" />
+			</FileConfiguration>
+			<FileConfiguration Name="Release|Win32">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_tablecell_element.obj" />
 			</FileConfiguration>
 		</File>
@@ -797,7 +1399,13 @@
 			<FileConfiguration Name="Debug|Windows Mobile 6 Professional SDK (ARMV4I)">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_tablecol_element.obj" />
 			</FileConfiguration>
+			<FileConfiguration Name="Debug|Win32">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_tablecol_element.obj" />
+			</FileConfiguration>
 			<FileConfiguration Name="Release|Windows Mobile 6 Professional SDK (ARMV4I)">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_tablecol_element.obj" />
+			</FileConfiguration>
+			<FileConfiguration Name="Release|Win32">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_tablecol_element.obj" />
 			</FileConfiguration>
 		</File>
@@ -805,7 +1413,13 @@
 			<FileConfiguration Name="Debug|Windows Mobile 6 Professional SDK (ARMV4I)">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_tablerow_element.obj" />
 			</FileConfiguration>
+			<FileConfiguration Name="Debug|Win32">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_tablerow_element.obj" />
+			</FileConfiguration>
 			<FileConfiguration Name="Release|Windows Mobile 6 Professional SDK (ARMV4I)">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_tablerow_element.obj" />
+			</FileConfiguration>
+			<FileConfiguration Name="Release|Win32">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_tablerow_element.obj" />
 			</FileConfiguration>
 		</File>
@@ -813,7 +1427,13 @@
 			<FileConfiguration Name="Debug|Windows Mobile 6 Professional SDK (ARMV4I)">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_tablesection_element.obj" />
 			</FileConfiguration>
+			<FileConfiguration Name="Debug|Win32">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_tablesection_element.obj" />
+			</FileConfiguration>
 			<FileConfiguration Name="Release|Windows Mobile 6 Professional SDK (ARMV4I)">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_tablesection_element.obj" />
+			</FileConfiguration>
+			<FileConfiguration Name="Release|Win32">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_tablesection_element.obj" />
 			</FileConfiguration>
 		</File>
@@ -821,7 +1441,13 @@
 			<FileConfiguration Name="Debug|Windows Mobile 6 Professional SDK (ARMV4I)">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_text_area_element.obj" />
 			</FileConfiguration>
+			<FileConfiguration Name="Debug|Win32">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_text_area_element.obj" />
+			</FileConfiguration>
 			<FileConfiguration Name="Release|Windows Mobile 6 Professional SDK (ARMV4I)">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_text_area_element.obj" />
+			</FileConfiguration>
+			<FileConfiguration Name="Release|Win32">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_text_area_element.obj" />
 			</FileConfiguration>
 		</File>
@@ -829,7 +1455,13 @@
 			<FileConfiguration Name="Debug|Windows Mobile 6 Professional SDK (ARMV4I)">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_title_element.obj" />
 			</FileConfiguration>
+			<FileConfiguration Name="Debug|Win32">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_title_element.obj" />
+			</FileConfiguration>
 			<FileConfiguration Name="Release|Windows Mobile 6 Professional SDK (ARMV4I)">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_title_element.obj" />
+			</FileConfiguration>
+			<FileConfiguration Name="Release|Win32">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_title_element.obj" />
 			</FileConfiguration>
 		</File>
@@ -837,7 +1469,13 @@
 			<FileConfiguration Name="Debug|Windows Mobile 6 Professional SDK (ARMV4I)">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_ulist_element.obj" />
 			</FileConfiguration>
+			<FileConfiguration Name="Debug|Win32">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_ulist_element.obj" />
+			</FileConfiguration>
 			<FileConfiguration Name="Release|Windows Mobile 6 Professional SDK (ARMV4I)">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_ulist_element.obj" />
+			</FileConfiguration>
+			<FileConfiguration Name="Release|Win32">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\html_html_ulist_element.obj" />
 			</FileConfiguration>
 		</File>
@@ -845,7 +1483,13 @@
 			<FileConfiguration Name="Debug|Windows Mobile 6 Professional SDK (ARMV4I)">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\utils_character_valid.obj" />
 			</FileConfiguration>
+			<FileConfiguration Name="Debug|Win32">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\utils_character_valid.obj" />
+			</FileConfiguration>
 			<FileConfiguration Name="Release|Windows Mobile 6 Professional SDK (ARMV4I)">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\utils_character_valid.obj" />
+			</FileConfiguration>
+			<FileConfiguration Name="Release|Win32">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\utils_character_valid.obj" />
 			</FileConfiguration>
 		</File>
@@ -853,7 +1497,13 @@
 			<FileConfiguration Name="Debug|Windows Mobile 6 Professional SDK (ARMV4I)">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\utils_hashtable.obj" />
 			</FileConfiguration>
+			<FileConfiguration Name="Debug|Win32">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\utils_hashtable.obj" />
+			</FileConfiguration>
 			<FileConfiguration Name="Release|Windows Mobile 6 Professional SDK (ARMV4I)">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\utils_hashtable.obj" />
+			</FileConfiguration>
+			<FileConfiguration Name="Release|Win32">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\utils_hashtable.obj" />
 			</FileConfiguration>
 		</File>
@@ -861,7 +1511,13 @@
 			<FileConfiguration Name="Debug|Windows Mobile 6 Professional SDK (ARMV4I)">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\utils_namespace.obj" />
 			</FileConfiguration>
+			<FileConfiguration Name="Debug|Win32">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\utils_namespace.obj" />
+			</FileConfiguration>
 			<FileConfiguration Name="Release|Windows Mobile 6 Professional SDK (ARMV4I)">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\utils_namespace.obj" />
+			</FileConfiguration>
+			<FileConfiguration Name="Release|Win32">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\utils_namespace.obj" />
 			</FileConfiguration>
 		</File>
@@ -869,7 +1525,13 @@
 			<FileConfiguration Name="Debug|Windows Mobile 6 Professional SDK (ARMV4I)">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\utils_validate.obj" />
 			</FileConfiguration>
+			<FileConfiguration Name="Debug|Win32">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\utils_validate.obj" />
+			</FileConfiguration>
 			<FileConfiguration Name="Release|Windows Mobile 6 Professional SDK (ARMV4I)">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\utils_validate.obj" />
+			</FileConfiguration>
+			<FileConfiguration Name="Release|Win32">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\utils_validate.obj" />
 			</FileConfiguration>
 		</File>
@@ -877,7 +1539,13 @@
 			<FileConfiguration Name="Debug|Windows Mobile 6 Professional SDK (ARMV4I)">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\utils_walk.obj" />
 			</FileConfiguration>
+			<FileConfiguration Name="Debug|Win32">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\utils_walk.obj" />
+			</FileConfiguration>
 			<FileConfiguration Name="Release|Windows Mobile 6 Professional SDK (ARMV4I)">
+				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\utils_walk.obj" />
+			</FileConfiguration>
+			<FileConfiguration Name="Release|Win32">
 				<Tool Name="VCCLCompilerTool" ObjectFile="$(IntDir)\utils_walk.obj" />
 			</FileConfiguration>
 		</File>

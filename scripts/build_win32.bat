@@ -26,19 +26,40 @@ if not defined DEVENV goto :missing
 if exist "%LOG%" del /Q "%LOG%"
 echo VS2008: "%DEVENV%"
 echo Solution: "%SLN%"
-echo Action: %ACTION% "%CFG%|%PLATFORM%"
+echo Action: %ACTION% "%CFG%|%PLATFORM%" (sequential project order)
 echo Log: "%LOG%"
 echo.
 
-"%DEVENV%" "%SLN%" /%ACTION% "%CFG%|%PLATFORM%" /Out "%LOG%"
-set "RC=%ERRORLEVEL%"
+rem Build in strict topological order to avoid VS2008 parallel VCBuildHelper deadlocks/races.
+for %%P in (
+    positron_json
+    positron_archive
+    positron_script
+    positron_tls
+    positron_db
+    positron_runtime
+    positron_http
+    positron_browser
+    positron_expat
+    positron_libjpeg
+    positron_netsurf
+    positron_hubbub
+    positron_libcss
+    positron_libdom
+    positron_libsvgtiny
+    positron_image
+    positron_core
+) do (
+    echo [Win32/%CFG%] %ACTION% %%P ...
+    "%DEVENV%" "%SLN%" /%ACTION% "%CFG%|%PLATFORM%" /Project "%%P" /Out "%LOG%"
+    if errorlevel 1 (
+        echo WIN32 BUILD FAILED on %%P. See "%LOG%".
+        exit /b 1
+    )
+)
 
 echo.
-if not "%RC%"=="0" (
-    echo WIN32 BUILD FAILED with exit code %RC%. See "%LOG%".
-    exit /b %RC%
-)
-echo WIN32 BUILD SUCCEEDED. See "%LOG%".
+echo WIN32 BUILD SUCCEEDED (17 projects). See "%LOG%".
 exit /b 0
 
 :usage

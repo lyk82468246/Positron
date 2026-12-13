@@ -32,11 +32,13 @@ void positron_GetSystemTimeAsFileTime(FILETIME *file_time)
     SystemTimeToFileTime(&system_time, file_time);
 }
 
+#ifdef _WIN32_WCE
 char *getenv(const char *name)
 {
     (void) name;
     return NULL;
 }
+#endif
 
 bool writeRandomBytes_rand_s(void *target, size_t count)
 {

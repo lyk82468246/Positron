@@ -5,6 +5,7 @@
  * stable C ABI so C89 applications never depend on IImage directly.
  */
 
+#ifdef _WIN32_WCE
 #include <windows.h>
 #include <objbase.h>
 #include <ole2.h>
@@ -625,3 +626,4 @@ extern "C" PIMAGE_API void PImage_BitmapLastError(int *out_stage,
         *out_hr = (unsigned long) g_bitmap_last_hr;
     }
 }
+#endif /* _WIN32_WCE */

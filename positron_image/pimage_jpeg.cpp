@@ -1,5 +1,5 @@
 /* libjpeg-turbo encoder adapter for retained Windows Mobile images. */
-
+#ifdef _WIN32_WCE
 #include <windows.h>
 #include <imaging.h>
 #include <limits.h>
@@ -191,3 +191,4 @@ HRESULT pimage_jpeg_encode_444(IImagingFactory *factory, IImage *image,
     *out_len = (int) destination.length;
     return S_OK;
 }
+#endif /* _WIN32_WCE */
