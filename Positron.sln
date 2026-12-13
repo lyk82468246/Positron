@@ -329,6 +329,10 @@ Global
 		{9DF1016C-F4CF-44D1-B972-B98FF30D4DEB}.Debug|Win32.Build.0 = Debug|Win32
 		{9DF1016C-F4CF-44D1-B972-B98FF30D4DEB}.Release|Win32.ActiveCfg = Release|Win32
 		{9DF1016C-F4CF-44D1-B972-B98FF30D4DEB}.Release|Win32.Build.0 = Release|Win32
+		{6D6E1A60-3E69-4A79-B2A1-9CE4A0E1F7C2}.Debug|Win32.ActiveCfg = Debug|Win32
+		{6D6E1A60-3E69-4A79-B2A1-9CE4A0E1F7C2}.Debug|Win32.Build.0 = Debug|Win32
+		{6D6E1A60-3E69-4A79-B2A1-9CE4A0E1F7C2}.Release|Win32.ActiveCfg = Release|Win32
+		{6D6E1A60-3E69-4A79-B2A1-9CE4A0E1F7C2}.Release|Win32.Build.0 = Release|Win32
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

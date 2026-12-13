@@ -6,8 +6,10 @@ $ErrorActionPreference = 'Stop'
 $output = [IO.Path]::GetFullPath($OutputDirectory).TrimEnd('\')
 $debug = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot 'bin\Debug'))
 $release = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot 'bin\Release'))
-if ($output -ne $debug -and $output -ne $release) {
-    throw 'Resource output must be this project bin/Debug or bin/Release.'
+$w32debug = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot 'bin\Win32\Debug'))
+$w32release = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot 'bin\Win32\Release'))
+if ($output -ne $debug -and $output -ne $release -and $output -ne $w32debug -and $output -ne $w32release) {
+    throw 'Resource output must be this project bin/Debug, bin/Release, or bin/Win32/{Debug,Release}.'
 }
 $resource = Join-Path $output 'positron_app.res'
 if (!(Test-Path -LiteralPath $resource)) { exit 0 }

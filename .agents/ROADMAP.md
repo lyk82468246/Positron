@@ -218,10 +218,10 @@ Browser 的默认页面 JS 预算维持 `1.5 MiB`，应用级/上限已借 `0x42
 
 #### Engineering. WM/CE 工程基建与 VS2008 Win32 双目标敏捷迭代
 
-**状态：方法论与 P0–P4 路线已沉淀至 [WM/CE 工程方法论与分步落地指南](../docs/WM_CE_ENGINEERING_PLAYBOOK.md)；P1（`dumpbin` 构建期 PE 门禁与 32 位 RAPI 自举）与 P2 Wave 2A（全部 11 个公共 DLL + 7 静态库 + `test_host.exe` 共 19 工程的 VS2008 `Win32` Debug/Release 构建及 `scripts/run_win32_tests.ps1` 宿主机 23 项全栈回归）已落地。**
+**状态：方法论与 P0–P4 路线已沉淀至 [WM/CE 工程方法论与分步落地指南](../docs/WM_CE_ENGINEERING_PLAYBOOK.md)；P1（`dumpbin` 构建期 PE 门禁与 32 位 RAPI 自举）与 P2（全部 20 个工程：11 公共 DLL + 7 静态库 + `test_host.exe` + `positron.exe` 桌面壳的 VS2008 `Win32` Debug/Release 双目标构建、`scripts/run_win32_tests.ps1` 23 项宿主机回归及 `positron.exe --selftest-cookies` 实测）均已落地。**
 
-- **P2 剩余（Wave 2B）**：补齐 `positron.exe` 桌面 Win32 壳（薄 `aygshell` 适配），解锁桌面交互调试、CRT 堆泄漏检测与 CPU Profiler。
-- **P3 / P4（按需推进）**：下载/播放防休眠电源锁与写前空间预检、`positron.exe` 实窗自拍像素门禁、真实 `wceload.exe` CAB 升级留存门、按需向下兼容 `5.00`/动态 `aygshell.dll`，以及基于真机热点证据的 SEH 多 ISA 加速插件。
+- **P3（下一步稳定性与发版门禁）**：3A：`positron_app` 下载/播放期间接入防休眠电源锁（`SystemIdleTimerReset` + 动态 `SetPowerRequirement("BKL1:")`）与写前 `GetDiskFreeSpaceExW` 空间预检；3B：`positron.exe` `--gui-capture` 实窗像素门禁与真实 `wceload.exe` CAB 升级留存门；3C（按需）：向下兼容 `/SUBSYSTEM:WINDOWSCE,5.00` + 动态 `aygshell.dll`（带序数回退）。
+- **P4（按测量立项）**：基于真机热点证据引入纯 C ABI + SEH 实测探针的 ARMv5TE/v6/v7 整数加速插件。
 
 #### Runtime. 纯资源应用与隔离存储
 

@@ -24,6 +24,18 @@ if not defined DEVENV if exist "%ProgramFiles%\Microsoft Visual Studio 9.0\Commo
 if not defined DEVENV goto :missing
 
 if exist "%LOG%" del /Q "%LOG%"
+if /I not "%ACTION%"=="Clean" (
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%ROOT%\positron_app\prepare_resources.ps1" -OutputDirectory "%ROOT%\positron_app\bin\Win32\%CFG%"
+    if errorlevel 1 exit /b 1
+)
+if /I "%CFG%"=="Debug" if /I "%ACTION%"=="Build" (
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%ROOT%\positron_app\write_build_time.ps1" -OutputDirectory "%ROOT%\positron_app\bin\Win32\%CFG%" -IfDirty
+    if errorlevel 1 exit /b 1
+)
+if /I "%CFG%"=="Debug" if /I "%ACTION%"=="Rebuild" (
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%ROOT%\positron_app\write_build_time.ps1" -OutputDirectory "%ROOT%\positron_app\bin\Win32\%CFG%"
+    if errorlevel 1 exit /b 1
+)
 echo VS2008: "%DEVENV%"
 echo Solution: "%SLN%"
 echo Action: %ACTION% "%CFG%|%PLATFORM%" (sequential project order)
@@ -51,6 +63,7 @@ for %%P in (
     positron_core
     positron_media
     test_host
+    positron_app
 ) do (
     echo [Win32/%CFG%] %ACTION% %%P ...
     "%DEVENV%" "%SLN%" /%ACTION% "%CFG%|%PLATFORM%" /Project "%%P" /Out "%LOG%"
@@ -61,7 +74,7 @@ for %%P in (
 )
 
 echo.
-echo WIN32 BUILD SUCCEEDED (19 projects). See "%LOG%".
+echo WIN32 BUILD SUCCEEDED (20 projects). See "%LOG%".
 exit /b 0
 
 :usage

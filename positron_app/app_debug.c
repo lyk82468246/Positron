@@ -69,6 +69,10 @@ static void app_debug_write_file(const char *message)
 void AppDebug_BeginSession(void)
 {
     char message[160];
+#ifndef _WIN32_WCE
+    WCHAR log_path[MAX_PATH];
+    DWORD tlen;
+#endif
 
     if (!g_app_debug_lock_ready) {
         InitializeCriticalSection(&g_app_debug_lock);
@@ -79,9 +83,21 @@ void AppDebug_BeginSession(void)
         CloseHandle(g_app_debug_file);
     }
     g_app_debug_bytes = 0;
+#ifdef _WIN32_WCE
     g_app_debug_file = CreateFileW(APP_DEBUG_LOG_PATH, GENERIC_WRITE,
             FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, CREATE_ALWAYS,
             FILE_ATTRIBUTE_NORMAL, NULL);
+#else
+    tlen = GetTempPathW(MAX_PATH - 24, log_path);
+    if (tlen > 0 && tlen < MAX_PATH - 24) {
+        wcscpy(log_path + tlen, L"positron-debug.log");
+    } else {
+        wcscpy(log_path, APP_DEBUG_LOG_PATH);
+    }
+    g_app_debug_file = CreateFileW(log_path, GENERIC_WRITE,
+            FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, CREATE_ALWAYS,
+            FILE_ATTRIBUTE_NORMAL, NULL);
+#endif
     LeaveCriticalSection(&g_app_debug_lock);
     _snprintf(message, sizeof(message) - 1,
             "positron debug-session pid=%lu tick=%lu\r\n",

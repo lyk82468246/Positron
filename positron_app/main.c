@@ -2471,7 +2471,11 @@ static int app_file_input_at(HANDLE document, int x, int y,
 static int app_file_picker_system(HWND owner, WCHAR *file_path,
         int file_path_capacity, WCHAR *file_title, int file_title_capacity)
 {
+#ifdef _WIN32_WCE
     OPENFILENAMEEX picker;
+#else
+    OPENFILENAMEW picker;
+#endif
     WCHAR title[APP_WIDE_TEXT_MAX];
     WCHAR filter[128];
     int filter_length;
@@ -2506,8 +2510,12 @@ static int app_file_picker_system(HWND owner, WCHAR *file_path,
     picker.nMaxFileTitle = (DWORD) file_title_capacity;
     picker.lpstrTitle = title;
     picker.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST;
+#ifdef _WIN32_WCE
     picker.ExFlags = OFN_EXFLAG_NOFILECREATE;
     return GetOpenFileNameEx(&picker) ? 1 : 0;
+#else
+    return GetOpenFileNameW(&picker) ? 1 : 0;
+#endif
 }
 
 static void app_file_picker_clear(void)
@@ -3668,6 +3676,7 @@ static int app_init_shell_dialog(HWND hwnd)
 
 static int app_create_menu_bar(HWND hwnd)
 {
+#ifdef _WIN32_WCE
     SHMENUBARINFO menu_info;
 
     memset(&menu_info, 0, sizeof(menu_info));
@@ -3686,6 +3695,41 @@ static int app_create_menu_bar(HWND hwnd)
     }
     AppHostContext_SetMenuBar(&g_app, menu_info.hwndMB);
     return 0;
+#else
+    HINSTANCE res_inst;
+    UINT bar_id;
+    UINT menu_id;
+    HMENU menu;
+    WCHAR left_label[64];
+    WCHAR right_label[64];
+
+    res_inst = (g_instance != NULL) ? g_instance : GetModuleHandleW(NULL);
+    bar_id = AppI18n_MenuBarResource();
+    menu_id = (bar_id == IDR_APP_MENUBAR_ZH) ? IDR_APP_MENU_ZH : IDR_APP_MENU_EN;
+    menu = LoadMenuW(res_inst, MAKEINTRESOURCEW(menu_id));
+    if (menu == NULL) {
+        AppHostContext_SetMenuBar(&g_app, NULL);
+        return 1;
+    }
+    if (LoadStringW(res_inst,
+            (bar_id == IDR_APP_MENUBAR_ZH) ? IDS_APP_TABS_ZH : IDS_APP_TABS_EN,
+            left_label, 64) <= 0) {
+        wcscpy(left_label, L"Tabs");
+    }
+    if (LoadStringW(res_inst,
+            (bar_id == IDR_APP_MENUBAR_ZH) ? IDS_APP_MENU_ZH : IDS_APP_MENU_EN,
+            right_label, 64) <= 0) {
+        wcscpy(right_label, L"Menu");
+    }
+    ModifyMenuW(menu, 0, MF_BYPOSITION | MF_POPUP | MF_STRING,
+            (UINT_PTR) GetSubMenu(menu, 0), left_label);
+    ModifyMenuW(menu, 1, MF_BYPOSITION | MF_POPUP | MF_STRING,
+            (UINT_PTR) GetSubMenu(menu, 1), right_label);
+    SetMenu(hwnd, menu);
+    DrawMenuBar(hwnd);
+    AppHostContext_SetMenuBar(&g_app, hwnd);
+    return 0;
+#endif
 }
 
 static void app_update_history_buttons(void)
@@ -9795,6 +9839,14 @@ static LRESULT CALLBACK app_window_proc(HWND hwnd, UINT message,
     case WM_INITMENUPOPUP:
         app_tabs_update_menu();
         break;
+#ifndef _WIN32_WCE
+    case SHCMBM_GETSUBMENU:
+        {
+            HMENU bar = GetMenu(hwnd);
+            if (bar == NULL) return 0;
+            return (LRESULT) GetSubMenu(bar, (lparam == (LPARAM) APP_CMD_MENU) ? 1 : 0);
+        }
+#endif
     case WM_SIZE:
         app_reposition_controls(hwnd);
         app_reposition_page(hwnd);
@@ -11756,8 +11808,13 @@ done:
 }
 #endif
 
+#ifdef _WIN32_WCE
 int WINAPI WinMain(HINSTANCE instance, HINSTANCE previous,
         LPWSTR command_line, int show_command)
+#else
+int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous,
+        LPWSTR command_line, int show_command)
+#endif
 {
     WNDCLASSW window_class;
     HWND hwnd;
@@ -11981,6 +12038,7 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE previous,
         app_show_error(APP_TEXT_ERROR_CLASS_REGISTER);
         return 1;
     }
+#ifdef _WIN32_WCE
     hwnd = CreateWindowExW(WS_EX_CONTROLPARENT,
             L"PositronBrowserWindow", L"Positron",
             WS_OVERLAPPED | WS_SYSMENU | WS_CLIPCHILDREN |
@@ -11988,6 +12046,14 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE previous,
             CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT,
             NULL, NULL,
             g_instance, NULL);
+#else
+    hwnd = CreateWindowExW(WS_EX_CONTROLPARENT,
+            L"PositronBrowserWindow", L"Positron",
+            WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN | WS_CLIPSIBLINGS,
+            CW_USEDEFAULT, CW_USEDEFAULT, 480, 720,
+            NULL, NULL,
+            g_instance, NULL);
+#endif
     if (hwnd == NULL) {
         app_cookie_jar_shutdown();
         AppHostContext_Shutdown(&g_app);

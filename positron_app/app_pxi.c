@@ -46,12 +46,19 @@ static void *pxi_debug_user;
 void AppPxi_DebugHook(void (*hook)(const char *,void *),void *user)
 { pxi_debug_hook=hook; pxi_debug_user=user; }
 #endif
+#ifdef _WIN32_WCE
+#define PXI_INFO_OID(info) ((info).dwOID)
+#define PXI_FIND_OID(data) ((data).dwOID)
+#else
+#define PXI_INFO_OID(info) ((info).nFileIndexLow)
+#define PXI_FIND_OID(data) (((data).ftCreationTime.dwLowDateTime) | 1UL)
+#endif
 static int pxi_cancelled(AppPxi *p) { return p->cancelled && p->cancelled(p->user); }
 static int pxi_same_input(AppPxi *p)
 {
     BY_HANDLE_FILE_INFORMATION now,*old;
     old=&p->input_info;
-    return GetFileInformationByHandle(p->input,&now) && now.dwOID==old->dwOID &&
+    return GetFileInformationByHandle(p->input,&now) && PXI_INFO_OID(now)==PXI_INFO_OID(*old) &&
         now.nFileIndexLow==old->nFileIndexLow && now.nFileIndexHigh==old->nFileIndexHigh &&
         now.dwVolumeSerialNumber==old->dwVolumeSerialNumber && now.nFileSizeLow==old->nFileSizeLow &&
         now.nFileSizeHigh==old->nFileSizeHigh && now.dwFileAttributes==old->dwFileAttributes &&
@@ -87,10 +94,10 @@ static int pxi_record(AppPxi *p,const WCHAR *path,int directory)
     WIN32_FIND_DATAW data;
     WCHAR canonical[MAX_PATH];
     PxiObject *item;
-    if(pxi_observe(path,&data)!=PRUNTIME_OK || !data.dwOID ||
+    if(pxi_observe(path,&data)!=PRUNTIME_OK || !PXI_FIND_OID(data) ||
         AppRuntimePlatform_CanonicalPath(path,canonical,directory)!=PRUNTIME_OK || wcscmp(path,canonical)) return PRUNTIME_IO;
     item=&p->objects[p->count-1];
-    item->oid=data.dwOID; item->attributes=data.dwFileAttributes;
+    item->oid=PXI_FIND_OID(data); item->attributes=data.dwFileAttributes;
     return PRUNTIME_OK;
 }
 /* Reserve BEFORE creating, so even an observation failure remembers the path.
@@ -109,7 +116,7 @@ static int pxi_directory(AppPxi *p,const WCHAR *path)
     WCHAR canonical[MAX_PATH];
     for(n=0;n<p->count;++n) if(!wcscmp(p->objects[n].path,path)) {
         if(!(p->objects[n].attributes & FILE_ATTRIBUTE_DIRECTORY) ||
-            pxi_observe(path,&data)!=PRUNTIME_OK || data.dwOID!=p->objects[n].oid ||
+            pxi_observe(path,&data)!=PRUNTIME_OK || PXI_FIND_OID(data)!=p->objects[n].oid ||
             AppRuntimePlatform_CanonicalPath(path,canonical,1)!=PRUNTIME_OK || wcscmp(path,canonical)) return PRUNTIME_IO;
         return PRUNTIME_OK;
     }
@@ -201,7 +208,7 @@ static int pxi_extract_entry(AppPxi *p,unsigned int index,PArchiveEntry *entry)
         if(result==PRUNTIME_OK) {
             item->pin=CreateFileW(path,GENERIC_READ,FILE_SHARE_READ,NULL,OPEN_EXISTING,0,NULL);
             if(item->pin==INVALID_HANDLE_VALUE) { item->pin=NULL; result=PRUNTIME_IO; }
-            else if(!GetFileInformationByHandle(item->pin,&now) || now.dwOID!=info.dwOID ||
+            else if(!GetFileInformationByHandle(item->pin,&now) || PXI_INFO_OID(now)!=PXI_INFO_OID(info) ||
                 now.nFileIndexLow!=info.nFileIndexLow || now.nFileIndexHigh!=info.nFileIndexHigh ||
                 now.nFileSizeLow!=total || now.nFileSizeHigh || now.nNumberOfLinks>1 ||
                 now.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY|0x400)) result=PRUNTIME_IO;
@@ -290,12 +297,12 @@ int AppPxi_RecordOwnership(AppPxi *p)
         PxiObject *item;
         item=&p->objects[n];
         if(pxi_observe(item->path,&data)!=PRUNTIME_OK || !item->oid ||
-                item->oid!=data.dwOID || item->attributes!=data.dwFileAttributes ||
+                item->oid!=PXI_FIND_OID(data) || item->attributes!=data.dwFileAttributes ||
                 !WideCharToMultiByte(CP_UTF8,0,item->path+wcslen(p->objects[0].path),-1,
                     relative,sizeof(relative),NULL,NULL) ||
                 strpbrk(relative,"\r\n\t")) { rc=PRUNTIME_IO; break; }
         length=sprintf(line,"%lu\t%lu\t%lu\t%lu\t%lu\t%lu\t%s\n",
-                (unsigned long)data.dwOID,(unsigned long)data.dwFileAttributes,
+                (unsigned long)PXI_FIND_OID(data),(unsigned long)data.dwFileAttributes,
                 (unsigned long)data.nFileSizeHigh,(unsigned long)data.nFileSizeLow,
                 (unsigned long)data.ftLastWriteTime.dwHighDateTime,
                 (unsigned long)data.ftLastWriteTime.dwLowDateTime,relative);
@@ -378,7 +385,7 @@ static int pxi_ledger_entry(const WCHAR *root,char *line,int first,int allow_mis
     }
     if(AppRuntimePlatform_CanonicalPath(path,canonical,directory)!=PRUNTIME_OK ||
             wcscmp(path,canonical) ||
-            observed.dwOID!=fields[0] || observed.dwFileAttributes!=fields[1] ||
+            PXI_FIND_OID(observed)!=fields[0] || observed.dwFileAttributes!=fields[1] ||
             observed.nFileSizeHigh!=fields[2] || observed.nFileSizeLow!=fields[3])
         return PRUNTIME_IO;
     /* Deleting child files inside a directory updates directory mtime on FAT/CE.
@@ -718,7 +725,7 @@ static int pxi_reclaim_root_locked(AppSettingsStore *store,const WCHAR *root,
             if(AppRuntimePlatform_CanonicalPath(item->path,w->verify_path,directory)!=PRUNTIME_OK ||
                     wcscmp(w->verify_path,item->path) ||
                     pxi_observe(item->path,&observed)!=PRUNTIME_OK ||
-                    observed.dwOID!=item->oid ||
+                    PXI_FIND_OID(observed)!=item->oid ||
                     observed.dwFileAttributes!=item->attributes ||
                     observed.nFileSizeHigh!=item->size_high ||
                     observed.nFileSizeLow!=item->size_low ||
@@ -865,7 +872,7 @@ int AppPxi_Close(AppPxi **slot)
         if(item->pin) CloseHandle(item->pin);
         if(p->retained) continue;
         directory=(item->attributes & FILE_ATTRIBUTE_DIRECTORY)!=0;
-        if(!item->oid || pxi_observe(item->path,&data)!=PRUNTIME_OK || data.dwOID!=item->oid ||
+        if(!item->oid || pxi_observe(item->path,&data)!=PRUNTIME_OK || PXI_FIND_OID(data)!=item->oid ||
             AppRuntimePlatform_CanonicalPath(item->path,canonical,directory)!=PRUNTIME_OK || wcscmp(canonical,item->path) ||
             (directory ? !RemoveDirectoryW(item->path) : !DeleteFileW(item->path))) rc=PRUNTIME_IO;
     }

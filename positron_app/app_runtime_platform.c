@@ -156,7 +156,9 @@ static int app_runtime_file_unchanged(AppRuntimeFile *file)
             now.nFileIndexHigh == file->info.nFileIndexHigh &&
             now.nFileIndexLow == file->info.nFileIndexLow &&
             now.dwVolumeSerialNumber == file->info.dwVolumeSerialNumber &&
+#ifdef _WIN32_WCE
             now.dwOID == file->info.dwOID &&
+#endif
             !memcmp(&now.ftLastWriteTime, &file->info.ftLastWriteTime,
             sizeof(FILETIME));
 }
@@ -228,8 +230,11 @@ static int app_runtime_scan(AppRuntimeRoot *root, const WCHAR *directory,
                 (file->info.dwFileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT |
                 FILE_ATTRIBUTE_DIRECTORY)) ||
                 file->info.nFileSizeHigh != found.nFileSizeHigh ||
-                file->info.nFileSizeLow != found.nFileSizeLow ||
-                (found.dwOID && file->info.dwOID != found.dwOID)) {
+                file->info.nFileSizeLow != found.nFileSizeLow
+#ifdef _WIN32_WCE
+                || (found.dwOID && file->info.dwOID != found.dwOID)
+#endif
+                ) {
 #ifdef _DEBUG
             char detail[384];
 
@@ -239,7 +244,11 @@ static int app_runtime_scan(AppRuntimeRoot *root, const WCHAR *directory,
                     file->info.nNumberOfLinks, file->info.dwFileAttributes,
                     file->info.nFileSizeHigh, file->info.nFileSizeLow,
                     found.nFileSizeHigh, found.nFileSizeLow,
+#ifdef _WIN32_WCE
                     file->info.dwOID, found.dwOID);
+#else
+                    file->info.nFileIndexLow, 0UL);
+#endif
             detail[sizeof(detail) - 1] = '\0';
             AppDebug_Log(detail);
 #endif
@@ -703,7 +712,9 @@ static int revision_capture(void *user,const char *directory,unsigned int bytes,
     if(rc==PRUNTIME_OK) for(i=0;i<root->count;++i) {
         for(j=0;j<check->count;++j) if(!wcscmp(root->files[i].path,check->files[j].path)) break;
         if(j==check->count || !app_runtime_file_unchanged(&root->files[i]) ||
+#ifdef _WIN32_WCE
                 check->files[j].info.dwOID!=root->files[i].info.dwOID ||
+#endif
                 check->files[j].info.nFileIndexLow!=root->files[i].info.nFileIndexLow ||
                 check->files[j].info.nFileIndexHigh!=root->files[i].info.nFileIndexHigh ||
                 check->files[j].info.dwVolumeSerialNumber!=root->files[i].info.dwVolumeSerialNumber ||
