@@ -213,6 +213,7 @@
 			<File RelativePath=".\text_input_height_tests.c"></File>
 			<File RelativePath=".\db_tests.c"></File>
 			<File RelativePath=".\db_restricted_tests.c"></File>
+			<File RelativePath=".\db_sync_e2e_tests.c"></File>
 			<File RelativePath=".\archive_tests.c"></File>
 			<File RelativePath=".\archive_writer_tests.c"></File>
 			<File RelativePath=".\runtime_manifest_tests.c"></File>

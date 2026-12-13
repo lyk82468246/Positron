@@ -61,6 +61,8 @@
 
 extern BOOL test1390_cookie_contract(void (*progress)(const char*));
 extern const char* test1390_cookie_error(void);
+extern BOOL test1391_db_http_sync_e2e_contract(void);
+extern const char* test1391_db_http_sync_e2e_last_error(void);
 extern BOOL test1312_media_wav_callback_contract(void);
 extern BOOL test1331_media_io_pcm_contract(void (*progress)(const char *));
 extern const char *test1331_media_last_error(void);
@@ -1384,7 +1386,19 @@ static BOOL test1389_media_contract_guarded(void)
     return ok;
 }
 
-#define TEST_MAX_NUMBER 1390
+static BOOL test1391_db_http_sync_e2e_guarded(void)
+{
+    BOOL ok;
+    ok = FALSE;
+    __try {
+        ok = test1391_db_http_sync_e2e_contract();
+    } __except(media_log_exception(GetExceptionInformation())) {
+        ok = FALSE;
+    }
+    return ok;
+}
+
+#define TEST_MAX_NUMBER 1391
 #define TEST_COMPLETION_BEEP_NUMBER 999
 
 /* The Browser native-EDIT transaction stores input data in a bounded
@@ -118637,6 +118651,11 @@ static int run_configured_tests(const unsigned char *selected,
             ok = test1390_cookie_contract(test1390_log_progress);
             if (ok) show_info(L"TEST 1390 OK", "HTTP cookie policy, login redirect, HttpOnly and logout contract passed.");
             else show_error(L"TEST 1390 FAIL", test1390_cookie_error());
+            break;
+        case 1391:
+            ok = test1391_db_http_sync_e2e_guarded();
+            if (ok) { show_info(L"TEST 1391 OK", "DB + HTTP(S) REST sync E2E contract passed."); }
+            else { show_error(L"TEST 1391 FAIL", test1391_db_http_sync_e2e_last_error()); }
             break;
         case 1389:
             ok = test1389_media_contract_guarded();

@@ -2134,9 +2134,13 @@ static int wininet_fetch(const char* method, const char* host, int port,
                 }
                 continue;
             }
-            MultiByteToWideChar(CP_UTF8, 0, headers[i], -1, wh, 512);
-            HttpAddRequestHeadersW(hReq, wh, (DWORD)-1,
-                    HTTP_ADDREQ_FLAG_ADD | HTTP_ADDREQ_FLAG_REPLACE);
+            wlen = MultiByteToWideChar(CP_UTF8, 0, headers[i], -1, wh, 512);
+            if (wlen <= 0 || !HttpAddRequestHeadersW(hReq, wh, (DWORD)-1,
+                    HTTP_ADDREQ_FLAG_ADD | HTTP_ADDREQ_FLAG_REPLACE)) {
+                resp_set_error(resp, "invalid request header");
+                phttp_observer_note_failure(observer, "INVALID_ARGUMENT");
+                goto wdone;
+            }
         }
     }
 

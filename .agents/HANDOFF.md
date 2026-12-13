@@ -369,11 +369,7 @@ SQL authorizer 保护私有表与连接策略；每文件的 DDL/DML/version 原
 严格版本类型/长度/内容、DDL/DML/COMMIT 回滚、预算/取消/reentry 与输出不变性。
 首次 DB 门及三次 devenv 访问冲突/正式恢复证据归 Git 和本地日志，不追认失败或改变工具链。
 
-TEST1321 的 local/sync、sticky 错误/事务状态及内存 FULL 仍通过；不改变 no-WAL/no-mmap。
-文件冷重开、双存储跨进程锁与受控终止后的 journal 恢复，及 FULL/I/O/故障未验收边界统一见
-[DB 文件验收清单](DB_FILE_ACCEPTANCE.md)，不在此重复每进程证据；正常回滚不等于 VFS 故障或
-物理断电恢复。映射 SD 的 SQLITE_IOERR_TRUNCATE 仍使文件 FULL 整体 FAIL，用户已挂起，
-不重跑或要求换设备；迁移文件故障/HTTPS worker 仍待专门门，旧清理失败不追认为成功。
+TEST1321 的 local/sync、sticky 错误/事务状态及内存 FULL 仍通过；不改变 no-WAL/no-mmap。`PDb_SyncApplyResponse` 现拒绝含嵌入 NUL 的同步响应，`positron_http` WinInet 路径现检查请求头编码/添加失败（不静默丢弃），均不改 ABI。TEST1391 在真实文件库与进程内 loopback HTTP/HTTPS REST fixture 上覆盖 Bearer、`PHttpObserver`、`op_id` 幂等、多页拉取、双冲突策略、墓碑/重开持久化、401/409/schema/500/400、截断/超长正文、嵌入 NUL/超长请求头与 `positron_tls` HTTPS 同步：Debug `tmp/device-runs/20261213-111648-next222/` 与 Release `tmp/device-runs/20261213-111756-next222/` 均 `1321,1342,1350,1366,1390,1391,999` 7/7 PASS，唯一 PASS、零 ERROR/FAIL、holders=0 unavailable=0、0 新增 dump，已删远端目录。文件冷重开、双存储跨进程锁、journal 恢复与 FULL/I/O 未验收边界见 [DB 文件验收清单](DB_FILE_ACCEPTANCE.md)；映射 SD 的 SQLITE_IOERR_TRUNCATE 仍使文件 FULL 挂起，`positron_app` DB 同步 worker 接线及真实断电/VFS 故障仍待专门门。
 
 ### HTTP 下载预检与旧流式合同已验收
 
@@ -427,6 +423,6 @@ WMDC 连接由用户手动完成，只使用当前唯一目标；新部署不覆
 
 ## 路线图复核与唯一下一步
 
-路线图已复核（含本轮 P0 UI/UX、v7 SIP 独立设置与 Core 统一方向键聚焦验收）。HTTP Cookie jar、逐跳会话请求及 Browser Cookie adapter 通过双配置定向门，证据见 [Cookie 验收](../docs/history/HTTP_COOKIE_ACCEPTANCE.md)。下一步由 EXE 共享同一 jar，接入导航、子资源和 document.cookie；PSL 数据与持久化仍未完成。
+路线图已复核（含本轮 P0 UI/UX、v7 SIP 独立设置、Core 统一聚焦与 DB+HTTP(S) 同步 E2E `TEST1391` 双配置验收）。HTTP Cookie jar、逐跳会话请求及 Browser Cookie adapter 通过双配置定向门，证据见 [Cookie 验收](../docs/history/HTTP_COOKIE_ACCEPTANCE.md)。下一步由 EXE 共享同一 jar，接入导航、子资源和 document.cookie；PSL 数据、Cookie 持久化及 `positron_app` DB 同步 worker 仍待后续批次。
 
 全栈性能（Waves 1–3、P4–6 与方案 A：HTTP gzip/Keep-Alive + App 3并发抓取，已修 CE 栈帧/TLS并发锁/WaitForSingleObject）过双配置真机门与实机浏览：Rel 21/21+10/10、Dbg 10/10、用户实测无FC且提速，0 dump。

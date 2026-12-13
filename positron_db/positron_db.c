@@ -3777,6 +3777,10 @@ static int pdb_api_PDb_SyncApplyResponse(PDbHandle db, int http_status,
         pdb_set_error(db, "HTTP sync response exceeds the body budget");
         return PDB_LIMIT;
     }
+    if (memchr(body, '\0', (size_t)body_length) != NULL) {
+        pdb_set_error(db, "invalid JSON sync response");
+        return PDB_ERROR;
+    }
     input = (char*)malloc((size_t)body_length + 1);
     if (input == NULL) {
         return PDB_NOMEM;

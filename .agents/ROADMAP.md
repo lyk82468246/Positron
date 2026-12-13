@@ -308,22 +308,11 @@ edit-list 和 Main/B 帧偏移仍须独立取证，不能把原包 PTS 异常等
 
 #### DB. REST fixture 与宿主同步 worker 集成
 
-**状态：`positron_db.dll` 的本地 SQLite、migration、同步表/outbox、typed row JSON、游标、
-tombstone、服务器权威冲突和原子响应应用已有完整 Debug/Release ARMV4I 离线契约门；独立 REST
-fixture 已加入，宿主 DB worker 和真实设备网络/断电门仍待完成。**
+**状态：`positron_db.dll` 本地 SQLite、migration、同步协议与 DB/HTTP(S) 端到端 REST 同步合同（含 `scripts/db_sync_fixture.py`、TEST1321 及覆盖 HTTP/HTTPS loopback、分页、冲突、墓碑、401/409/5xx、截断/超长/嵌入 NUL 与非法请求头加固的 TEST1391）均已过双配置真机门；`positron_app` DB 同步 worker 接线及真实断电/VFS 故障门仍待完成。**
 
-- **Owner：** `positron_db.dll` 拥有事务、schema、行状态、outbox、冲突和协议编码/解码；宿主
-  拥有 DB handle 所在线程、`positron_http.dll` 调度、HTTPS Bearer Token、重试退避和 UI 消息；
-  `test_host` 只提供 fixture 与断言。
-- **边界：** SQLite 3.53.4、rollback journal、同步数据库只允许版本化 migration；v1 只支持
-  单列 INTEGER/TEXT 主键，单次 SQL 约 32 KiB、同步 body 约 1 MiB、数据库约 16 MiB，不发送
-  SQL，不在 DLL 内创建网络线程。
-- **最小 fixture：** `scripts/db_sync_fixture.py` 已覆盖 Bearer Token、`op_id` 幂等、分页/游标、
-  accepted/conflict/tombstone；TEST1321 覆盖本地创建、typed bind、outbox、pull、冲突和
-  retry-local。宿主仍需把 malformed/超大响应、401/5xx/超时、重启恢复接入同一 worker 门。
-- **门：** C89、仓库审计、Debug/Release ARMV4I、host fixture 后，再接入 `positron_app` DB
-  worker，完成离线启动/写入、重连同步、Bearer Token 错误处理、真实设备 journal 恢复和强制
-  重启验证；服务器实现不进入产品 DLL 或 `test_host`。
+- **Owner：** `positron_db.dll` 拥有事务、schema、行状态、outbox、冲突和协议编解码；宿主拥有 DB 线程、`positron_http.dll` 调度、Bearer Token、重试退避和 UI 消息；`test_host` 只提供 fixture 与断言。
+- **边界：** SQLite 3.53.4、rollback journal、版本化 migration；v1 单列 INTEGER/TEXT 主键，SQL 32 KiB、同步 body 1 MiB、库 16 MiB，不发 SQL，DLL 内不建网络线程。
+- **剩余门：** 后续按需将同步 worker 接入 `positron_app`，验证离线启动/写入、重连同步、Token 错误处理及真实设备 journal/强制重启恢复；服务器实现不入产品 DLL 或 `test_host`。
 
 #### 应用存储与真实下载
 
