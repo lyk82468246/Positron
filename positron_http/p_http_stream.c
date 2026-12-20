@@ -438,7 +438,7 @@ static int stream_execute(HANDLE handle, int probe_only)
         rc = PHTTP_STREAM_MEMORY;
         if (wire == NULL) { break; }
         bytes = _snprintf(wire, 12288, "GET %s HTTP/1.1\r\nHost: %s:%d\r\nConnection: close\r\n"
-                "Accept-Encoding: identity\r\nUser-Agent: Positron/stream\r\n%s\r\n",
+                "Accept-Encoding: identity\r\nUser-Agent: " PHTTP_DEFAULT_USER_AGENT "\r\n%s\r\n",
                 path, host, port, request->request_headers);
         rc = PHTTP_STREAM_LIMIT;
         if (bytes < 0 || bytes >= 12288) { break; }

@@ -1722,22 +1722,22 @@ static nserror gdi_font_split(const struct plot_font_style *fstyle,
     }
 
     fit = 0;
-    while (fit < measured && dx[fit] <= x) {
+    while (fit < measured && dx[fit] < x) {
         fit++;
     }
     if (measured < wl) {
         int fast_sp = -1;
         if (fit < measured && wbuf[fit] != L' ') {
-            for (i = fit - 1; i >= 0; i--) {
-                if (wbuf[i] == L' ') {
+            for (i = fit - 1; i > 0; i--) {
+                if (wbuf[i] == L' ' && dx[i - 1] < x) {
                     fast_sp = i;
                     break;
                 }
             }
         }
-        if (fast_sp >= 0) {
-            *char_offset = (size_t) byteofs[fast_sp + 1];
-            *actual_x = dx[fast_sp];
+        if (fast_sp > 0) {
+            *char_offset = (size_t) byteofs[fast_sp];
+            *actual_x = dx[fast_sp - 1];
             if (*char_offset == 0) {
                 *char_offset = length;
             }
@@ -1765,7 +1765,7 @@ static nserror gdi_font_split(const struct plot_font_style *fstyle,
                 }
                 return NSERROR_OK;
             }
-            if (need_len < orig_wl && dx[need_len - 1] <= x) {
+            if (need_len < orig_wl && dx[need_len - 1] < x) {
                 /* Defensive fallback if GDI lpnFit underestimated width. */
                 if (!pcore_measure_wide_limit(fstyle, wbuf, orig_wl, dx, NULL,
                         0, &measured)) {
@@ -1780,7 +1780,7 @@ static nserror gdi_font_split(const struct plot_font_style *fstyle,
             }
             wl = need_len;
             fit = 0;
-            while (fit < wl && dx[fit] <= x) {
+            while (fit < wl && dx[fit] < x) {
                 fit++;
             }
         }
@@ -1791,26 +1791,29 @@ static nserror gdi_font_split(const struct plot_font_style *fstyle,
         *char_offset = length;
         *actual_x = dx[wl - 1];
     } else {
-        /* Prefer the last space at/before the fit boundary (actual_x <= x). */
+        /* NetSurf's layout_text_box_split expects *char_offset to point AT
+         * the space character and *actual_x to be the width BEFORE the space,
+         * and layout_line compares (x1 - x0 <= x + space_before + w).
+         * Prefer the last space whose preceding text strictly fits (< x). */
         sp = -1;
-        for (i = fit; i >= 0; i--) {
-            if (i < wl && wbuf[i] == L' ') {
+        for (i = (fit < wl ? fit : wl - 1); i > 0; i--) {
+            if (wbuf[i] == L' ' && dx[i - 1] < x) {
                 sp = i;
                 break;
             }
         }
         if (sp < 0) {
-            /* No break fits: first space after x (actual_x > x). */
-            for (i = fit; i < wl; i++) {
+            /* No break fits: first space after x (actual_x >= x). */
+            for (i = (fit > 0 ? fit : 1); i < wl; i++) {
                 if (wbuf[i] == L' ') {
                     sp = i;
                     break;
                 }
             }
         }
-        if (sp >= 0) {
-            *char_offset = (size_t) byteofs[sp + 1];  /* first char after sp */
-            *actual_x = dx[sp];
+        if (sp > 0) {
+            *char_offset = (size_t) byteofs[sp];
+            *actual_x = dx[sp - 1];
         } else {
             *char_offset = length;                    /* unsplittable */
             *actual_x = dx[wl - 1];

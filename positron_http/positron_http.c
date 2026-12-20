@@ -767,7 +767,9 @@ static char* build_request(const char* method, const char* host,
         if (bb_append(&b, "Connection: keep-alive\r\n", 24) != 0) goto fail;
     }
     if (!phttp_headers_have(headers, "User-Agent")) {
-        if (bb_append(&b, "User-Agent: Positron/0.2 (WinCE)\r\n", 34) != 0) goto fail;
+        static const char default_ua[] =
+            "User-Agent: " PHTTP_DEFAULT_USER_AGENT "\r\n";
+        if (bb_append(&b, default_ua, sizeof(default_ua) - 1) != 0) goto fail;
     }
     if (!phttp_headers_have(headers, "Accept-Encoding")) {
         if (bb_append(&b, "Accept-Encoding: gzip, identity\r\n", 33) != 0) goto fail;
@@ -2129,7 +2131,8 @@ static int wininet_fetch(const char* method, const char* host, int port,
     MultiByteToWideChar(CP_UTF8, 0, path, -1, wpath, 1024);
     MultiByteToWideChar(CP_UTF8, 0, method, -1, wmethod, 8);
 
-    hInet = InternetOpenW(L"Positron", jar ? INTERNET_OPEN_TYPE_DIRECT : INTERNET_OPEN_TYPE_PRECONFIG,
+    hInet = InternetOpenW(PHTTP_DEFAULT_USER_AGENT_W,
+                          jar ? INTERNET_OPEN_TYPE_DIRECT : INTERNET_OPEN_TYPE_PRECONFIG,
                           NULL, NULL, 0);
     if (hInet == NULL) {
         resp_set_error(resp, "InternetOpen failed");

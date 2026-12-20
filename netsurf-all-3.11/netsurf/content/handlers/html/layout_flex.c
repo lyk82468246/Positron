@@ -112,6 +112,7 @@ struct flex_line_data {
 
 	size_t first;
 	size_t count;
+	size_t in_flow_count;
 	size_t frozen;
 };
 
@@ -128,10 +129,14 @@ struct flex_ctx {
 
 	int available_main;
 	int available_cross;
+	int main_gap;
+	int cross_gap;
 
 	bool horizontal;
 	bool main_reversed;
 	enum css_flex_wrap_e wrap;
+	enum css_justify_content_e justify_content;
+	enum css_align_content_e align_content;
 
 	struct flex_items {
 		size_t count;
@@ -197,8 +202,24 @@ static struct flex_ctx *layout_flex_ctx__create(
 	ctx->unit_len_ctx = &content->unit_len_ctx;
 
 	ctx->wrap = css_computed_flex_wrap(flex->style);
+	ctx->justify_content = css_computed_justify_content(flex->style);
+	ctx->align_content = css_computed_align_content(flex->style);
 	ctx->horizontal = lh__flex_main_is_horizontal(flex);
 	ctx->main_reversed = lh__flex_direction_reversed(flex);
+	{
+		css_fixed gap_len = 0;
+		css_unit gap_unit = CSS_UNIT_PX;
+		if (css_computed_column_gap(flex->style, &gap_len, &gap_unit) ==
+				CSS_COLUMN_GAP_SET && gap_unit != CSS_UNIT_PCT) {
+			int gpx = FIXTOINT(css_unit_len2device_px(
+					flex->style, ctx->unit_len_ctx,
+					gap_len, gap_unit));
+			if (gpx > 0) {
+				ctx->main_gap = gpx;
+				ctx->cross_gap = gpx;
+			}
+		}
+	}
 
 	return ctx;
 }
@@ -319,9 +340,33 @@ static inline bool layout_flex__base_and_main_sizes(
 
 	if (ctx->horizontal == false) {
 		if (b->width == AUTO) {
-			b->width = min(max(content_min_width, available_width),
-					content_max_width);
-			b->width -= lh__delta_outer_width(b);
+			enum css_align_self_e align =
+					lh__box_align_self(ctx->flex, b);
+			if ((align == CSS_ALIGN_SELF_STRETCH ||
+			     align == CSS_ALIGN_SELF_AUTO) &&
+			    b->margin[LEFT] != AUTO &&
+			    b->margin[RIGHT] != AUTO &&
+			    available_width != AUTO &&
+			    available_width != UNKNOWN_WIDTH) {
+				b->width = available_width -
+						lh__delta_outer_width(b);
+				if (item->max_cross > 0 &&
+				    b->width > item->max_cross) {
+					b->width = item->max_cross;
+				}
+				if (item->min_cross > 0 &&
+				    b->width < item->min_cross) {
+					b->width = item->min_cross;
+				}
+				if (b->width < 0) {
+					b->width = 0;
+				}
+			} else {
+				b->width = min(max(content_min_width,
+						available_width),
+						content_max_width);
+				b->width -= lh__delta_outer_width(b);
+			}
 		}
 
 		if (!layout_flex_item(ctx, item, b->width)) {
@@ -499,6 +544,8 @@ static struct flex_line_data *layout_flex__build_line(struct flex_ctx *ctx,
 	while (item_index < ctx->item.count) {
 		struct flex_item_data *item = &ctx->item.data[item_index];
 		struct box *b = item->box;
+		bool is_abs = lh__box_is_absolute(item->box);
+		int gap_add = (!is_abs && line->in_flow_count > 0) ? ctx->main_gap : 0;
 		int pos_main;
 
 		pos_main = ctx->horizontal ?
@@ -506,12 +553,12 @@ static struct flex_line_data *layout_flex__build_line(struct flex_ctx *ctx,
 				b->height + lh__delta_outer_main(ctx->flex, b);
 
 		if (ctx->wrap == CSS_FLEX_WRAP_NOWRAP ||
-		    pos_main + used_main <= ctx->available_main ||
-		    lh__box_is_absolute(item->box) ||
+		    pos_main + used_main + gap_add <= ctx->available_main ||
+		    is_abs ||
 		    ctx->available_main == AUTO ||
 		    line->count == 0 ||
 		    pos_main == 0) {
-			if (lh__box_is_absolute(item->box) == false) {
+			if (is_abs == false) {
 				/* With an indefinite main size, a column flex container
 				 * must contribute the laid-out content height to its own
 				 * auto height.  flex-basis:0 is still the item's flex base
@@ -519,11 +566,12 @@ static struct flex_line_data *layout_flex__build_line(struct flex_ctx *ctx,
 				 * item is being positioned from its intrinsic height. */
 				if (ctx->horizontal == false &&
 				    ctx->available_main == AUTO) {
-					line->main_size += pos_main;
+					line->main_size += pos_main + gap_add;
 				} else {
-					line->main_size += item->main_size;
+					line->main_size += item->main_size + gap_add;
 				}
-				used_main += pos_main;
+				used_main += pos_main + gap_add;
+				line->in_flow_count++;
 
 				if (b->margin[start_side] == AUTO) {
 					line->main_auto_margin_count++;
@@ -793,6 +841,8 @@ static bool layout_flex__resolve_line(
 	size_t i;
 	size_t item_count = line->first + line->count;
 	int available_main = ctx->available_main;
+	int gap_total = (line->in_flow_count > 1) ?
+			(int)(line->in_flow_count - 1) * ctx->main_gap : 0;
 	int initial_free_main;
 	bool grow;
 
@@ -801,6 +851,12 @@ static bool layout_flex__resolve_line(
 	}
 
 	grow = (line->main_size < available_main);
+	if (available_main != INT_MAX && gap_total > 0) {
+		available_main -= gap_total;
+		if (available_main < 0) {
+			available_main = 0;
+		}
+	}
 	initial_free_main = available_main;
 
 	NSLOG(flex, DEEPDEBUG, "box %p: line %zu: first: %zu, count: %zu",
@@ -877,6 +933,7 @@ static bool layout_flex__resolve_line(
 		}
 	}
 
+	line->used_main_size += gap_total;
 	return true;
 }
 
@@ -898,6 +955,10 @@ static bool layout_flex__place_line_items_main(
 	size_t item_count = line->first + line->count;
 	int extra_remainder = 0;
 	int extra = 0;
+	int lead_offset = 0;
+	int jc_gap = 0;
+	int jc_gap_rem = 0;
+	size_t placed_in_flow = 0;
 
 	if (ctx->main_reversed) {
 		/* Box width/height is the content size. For a reversed main axis,
@@ -911,12 +972,43 @@ static bool layout_flex__place_line_items_main(
 	if (ctx->available_main != AUTO &&
 	    ctx->available_main != UNKNOWN_WIDTH &&
 	    ctx->available_main > line->used_main_size) {
+		int free_space = ctx->available_main - line->used_main_size;
 		if (line->main_auto_margin_count > 0) {
-			extra = ctx->available_main - line->used_main_size;
+			extra = free_space;
 
 			extra_remainder = extra % line->main_auto_margin_count;
 			extra /= line->main_auto_margin_count;
+		} else if (line->in_flow_count > 0) {
+			switch (ctx->justify_content) {
+			case CSS_JUSTIFY_CONTENT_FLEX_END:
+				lead_offset = free_space;
+				break;
+			case CSS_JUSTIFY_CONTENT_CENTER:
+				lead_offset = free_space / 2;
+				break;
+			case CSS_JUSTIFY_CONTENT_SPACE_BETWEEN:
+				if (line->in_flow_count > 1) {
+					jc_gap = free_space / (int)(line->in_flow_count - 1);
+					jc_gap_rem = free_space % (int)(line->in_flow_count - 1);
+				}
+				break;
+			case CSS_JUSTIFY_CONTENT_SPACE_AROUND:
+				jc_gap = free_space / (int)line->in_flow_count;
+				jc_gap_rem = free_space % (int)line->in_flow_count;
+				lead_offset = jc_gap / 2;
+				break;
+			case CSS_JUSTIFY_CONTENT_SPACE_EVENLY:
+				jc_gap = free_space / (int)(line->in_flow_count + 1);
+				jc_gap_rem = free_space % (int)(line->in_flow_count + 1);
+				lead_offset = jc_gap;
+				break;
+			default:
+				break;
+			}
 		}
+	}
+	if (lead_offset != 0) {
+		main_pos += ctx->main_reversed ? -lead_offset : lead_offset;
 	}
 
 	for (i = line->first; i < item_count; i++) {
@@ -943,6 +1035,14 @@ static bool layout_flex__place_line_items_main(
 		box_pos_main = ctx->horizontal ? &b->x : &b->y;
 
 		if (!lh__box_is_absolute(b)) {
+			if (placed_in_flow > 0) {
+				int step_gap = ctx->main_gap + jc_gap;
+				if (jc_gap_rem > 0) {
+					step_gap++;
+					jc_gap_rem--;
+				}
+				main_pos += ctx->main_reversed ? -step_gap : step_gap;
+			}
 			if (b->margin[main_start] == AUTO) {
 				extra_pre = extra + extra_remainder;
 			}
@@ -967,6 +1067,7 @@ static bool layout_flex__place_line_items_main(
 			main_pos += post_multiplier *
 					(extra_total + box_size_main +
 					 lh__delta_outer_main(ctx->flex, b));
+			placed_in_flow++;
 
 			cross_size = box_size_cross + lh__delta_outer_cross(
 					ctx->flex, b);
@@ -1019,6 +1120,21 @@ static bool layout_flex__collect_items_into_lines(
 		}
 	}
 
+	if (ctx->line.count > 1 && ctx->cross_gap > 0) {
+		ctx->cross_size += (int)(ctx->line.count - 1) * ctx->cross_gap;
+	}
+
+	/* CSS Flexbox §9.4 Step 8: a single-line flex container with a definite
+	 * cross size gives its sole line the container's inner cross size so
+	 * one overflowing child does not stretch sibling items off-screen. */
+	if (ctx->wrap == CSS_FLEX_WRAP_NOWRAP &&
+	    ctx->available_cross != AUTO &&
+	    ctx->available_cross != UNKNOWN_WIDTH &&
+	    ctx->line.count == 1) {
+		ctx->line.data[0].cross_size = ctx->available_cross;
+		ctx->cross_size = ctx->available_cross;
+	}
+
 	return true;
 }
 
@@ -1053,12 +1169,28 @@ static void layout_flex__place_line_items_cross(struct flex_ctx *ctx,
 		default:
 			/* Fall through. */
 		case CSS_ALIGN_SELF_STRETCH:
-			if (lh__box_size_cross_is_auto(ctx->horizontal, b)) {
-				*box_size_cross += cross_free_space;
-
-				/* Relayout children for stretch. */
-				if (!layout_flex_item(ctx, item, b->width)) {
-					return;
+			if (lh__box_size_cross_is_auto(ctx->horizontal, b) &&
+			    cross_free_space != 0) {
+				int next_cross = *box_size_cross +
+						cross_free_space;
+				if (item->max_cross > 0 &&
+				    next_cross > item->max_cross) {
+					next_cross = item->max_cross;
+				}
+				if (item->min_cross > 0 &&
+				    next_cross < item->min_cross) {
+					next_cross = item->min_cross;
+				}
+				if (next_cross < 0) {
+					next_cross = 0;
+				}
+				if (next_cross != *box_size_cross) {
+					*box_size_cross = next_cross;
+					/* Relayout children for stretch. */
+					if (!layout_flex_item(ctx, item,
+							b->width)) {
+						return;
+					}
 				}
 			}
 			/* Fall through. */
@@ -1102,26 +1234,67 @@ static void layout_flex__place_lines(struct flex_ctx *ctx)
 	int pre_multiplier = reversed ? -1 : 0;
 	int extra_remainder = 0;
 	int extra = 0;
+	int lead_cross = 0;
+	int ac_gap = 0;
+	int ac_gap_rem = 0;
 
 	if (ctx->available_cross != AUTO &&
 	    ctx->available_cross > ctx->cross_size &&
 	    ctx->line.count > 0) {
-		extra = ctx->available_cross - ctx->cross_size;
-
-		extra_remainder = extra % ctx->line.count;
-		extra /= ctx->line.count;
+		int free_cross = ctx->available_cross - ctx->cross_size;
+		switch (ctx->align_content) {
+		case CSS_ALIGN_CONTENT_FLEX_START:
+			break;
+		case CSS_ALIGN_CONTENT_FLEX_END:
+			lead_cross = free_cross;
+			break;
+		case CSS_ALIGN_CONTENT_CENTER:
+			lead_cross = free_cross / 2;
+			break;
+		case CSS_ALIGN_CONTENT_SPACE_BETWEEN:
+			if (ctx->line.count > 1) {
+				ac_gap = free_cross / (int)(ctx->line.count - 1);
+				ac_gap_rem = free_cross % (int)(ctx->line.count - 1);
+			}
+			break;
+		case CSS_ALIGN_CONTENT_SPACE_AROUND:
+			ac_gap = free_cross / (int)ctx->line.count;
+			ac_gap_rem = free_cross % (int)ctx->line.count;
+			lead_cross = ac_gap / 2;
+			break;
+		case CSS_ALIGN_CONTENT_SPACE_EVENLY:
+			ac_gap = free_cross / (int)(ctx->line.count + 1);
+			ac_gap_rem = free_cross % (int)(ctx->line.count + 1);
+			lead_cross = ac_gap;
+			break;
+		case CSS_ALIGN_CONTENT_STRETCH:
+		default:
+			extra = free_cross / (int)ctx->line.count;
+			extra_remainder = free_cross % (int)ctx->line.count;
+			break;
+		}
+	}
+	if (lead_cross != 0) {
+		line_pos += reversed ? -lead_cross : lead_cross;
 	}
 
 	for (i = 0; i < ctx->line.count; i++) {
 		struct flex_line_data *line = &ctx->line.data[i];
+		int line_extra = extra + (extra_remainder > 0 ? 1 : 0);
 
+		if (i > 0) {
+			int step_cross = ctx->cross_gap + ac_gap;
+			if (ac_gap_rem > 0) {
+				step_cross++;
+				ac_gap_rem--;
+			}
+			line_pos += reversed ? -step_cross : step_cross;
+		}
 		line_pos += pre_multiplier * line->cross_size;
 		line->pos = line_pos;
-		line_pos += post_multiplier * line->cross_size +
-				extra + extra_remainder;
+		line_pos += post_multiplier * (line->cross_size + line_extra);
 
-		layout_flex__place_line_items_cross(ctx, line,
-				extra + extra_remainder);
+		layout_flex__place_line_items_cross(ctx, line, line_extra);
 
 		if (extra_remainder > 0) {
 			extra_remainder--;

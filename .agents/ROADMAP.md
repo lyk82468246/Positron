@@ -588,8 +588,7 @@ live collection、MutationObserver、Range/Selection、shadow DOM、worker/modul
 
 ### Layout、绘制与字体
 
-- 用真实页面优先修复严重错位、内容不可达、错误滚动和交互几何；不做脱离语料的全面 CSS
-  扩张。
+- 用真实页面（配合 Win32 x86 同画幅/同 UA Edge 对照）优先修复严重错位、内容不可达、错误滚动和交互几何；不做脱离语料的全面 CSS 扩张。当前已补齐浮动、表现属性、`<br>`、实体合并、`gdi_font_split`、隐藏/`0x0` 表单抑制、`mask-image` 回退、`body` 溢出视口传播、无 `alt` 静默、文档/块级 CSS 变量、Color 4 `rgb/hsl`、`calc/min/max/clamp`、`@layer`/正向 `@supports` 解包、`:is()/:where()` 展平、LTR 逻辑属性、`-webkit-line-clamp`、离屏 `transform` 抽屉隐藏、Flex `justify-content`/`align-content`/`gap`/列交叉轴隔离、`BOX_FLEX`/`BOX_TABLE` 外边距隔离、512 KiB 样式缓存与内联 `<svg>`（`TEST1396`）；后续待取证方向：有限 CSS Grid、Flex 按钮内文本绘制（`go.dev`）、`position:sticky`/`border-radius` 及资源事务预算策略。
 - 继续保护 nested overflow 的有限 reveal、坐标换算、layout/paint 资源峰值和失败清理。
 - 多 viewport/DPI 截图应与语义断言分开；字体、触摸和 OEM 视觉进入人工矩阵。
 

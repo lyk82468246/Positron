@@ -55,8 +55,8 @@ void box_coords(struct box *box, int *x, int *y)
     *y = box->y;
     while (box->parent != NULL) {
         if (pcore_box_is_float(box)) {
-            assert(box->float_container != NULL);
-            box = box->float_container;
+            box = (box->float_container != NULL) ?
+                    box->float_container : box->parent;
         } else {
             box = box->parent;
         }

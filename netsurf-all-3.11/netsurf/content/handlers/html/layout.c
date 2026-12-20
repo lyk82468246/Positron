@@ -759,7 +759,7 @@ layout_minmax_line(struct box *first,
 
 		/* height */
 		htype = css_computed_height(b->style, &value, &unit);
-		if (htype == CSS_HEIGHT_SET) {
+		if (htype == CSS_HEIGHT_SET && unit != CSS_UNIT_PCT) {
 			height = FIXTOINT(css_unit_len2device_px(
 					b->style,
 					&content->unit_len_ctx,
@@ -1248,6 +1248,8 @@ layout_next_margin_block(const css_unit_ctx *unit_len_ctx,
 			/* Check whether box is the box current margin collapses
 			 * to */
 			if (box->flags & MAKE_HEIGHT ||
+					box->type == BOX_FLEX ||
+					box->type == BOX_TABLE ||
 					box->border[TOP].width ||
 					box->padding[TOP] ||
 					(box->style &&
@@ -1609,13 +1611,27 @@ layout_block_find_dimensions(const css_unit_ctx *unit_len_ctx,
  * \param  box	  Box to apply scrollbar space too. Must be BOX_BLOCK.
  * \param  which  Which scrollbar to make space for. Must be RIGHT or BOTTOM.
  */
+static bool layout_box_propagates_body_overflow(const struct box *box)
+{
+	if (box == NULL || box->parent == NULL || box->parent->parent != NULL)
+		return false;
+	if (box->type != BOX_BLOCK)
+		return false;
+	if (box->parent->style != NULL &&
+			(css_computed_overflow_x(box->parent->style) != CSS_OVERFLOW_VISIBLE ||
+			 css_computed_overflow_y(box->parent->style) != CSS_OVERFLOW_VISIBLE))
+		return false;
+	return true;
+}
+
 static void layout_block_add_scrollbar(struct box *box, int which)
 {
 	enum css_overflow_e overflow_x, overflow_y;
 
 	assert(box->type == BOX_BLOCK && (which == RIGHT || which == BOTTOM));
 
-	if (box->style == NULL)
+	if (box->style == NULL || box->parent == NULL ||
+			layout_box_propagates_body_overflow(box))
 		return;
 
 	overflow_x = css_computed_overflow_x(box->style);
@@ -5739,6 +5755,12 @@ layout_update_descendant_bbox(
 	if (child->style != NULL) {
 		overflow_x = css_computed_overflow_x(child->style);
 		overflow_y = css_computed_overflow_y(child->style);
+		if (layout_box_propagates_body_overflow(child)) {
+			if (overflow_x == CSS_OVERFLOW_SCROLL || overflow_x == CSS_OVERFLOW_AUTO)
+				overflow_x = CSS_OVERFLOW_VISIBLE;
+			if (overflow_y == CSS_OVERFLOW_SCROLL || overflow_y == CSS_OVERFLOW_AUTO)
+				overflow_y = CSS_OVERFLOW_VISIBLE;
+		}
 	}
 
 	/* Get child's border edge */

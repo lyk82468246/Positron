@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "positron_core.h"
+#include "positron_http.h"
 
 static char g_wrap_error[256];
 static const char g_wrap_url[] =
@@ -287,4 +288,728 @@ const char *test1345_core_text_wrap_last_error(void)
 {
     g_wrap_error[sizeof(g_wrap_error) - 1] = '\0';
     return g_wrap_error;
+}
+
+static char g_compat1396_error[256];
+
+static int compat1396_rect(HANDLE doc, const char *id,
+        int *x, int *y, int *w, int *h)
+{
+    int rx = 0, ry = 0, rw = 0, rh = 0;
+    if (PCore_NodeRelationById(doc, id, PCORE_NODE_RELATION_LAYOUT_RECT_X, 0, NULL, 0, NULL, &rx) != 0 ||
+            PCore_NodeRelationById(doc, id, PCORE_NODE_RELATION_LAYOUT_RECT_Y, 0, NULL, 0, NULL, &ry) != 0 ||
+            PCore_NodeRelationById(doc, id, PCORE_NODE_RELATION_LAYOUT_RECT_WIDTH, 0, NULL, 0, NULL, &rw) != 0 ||
+            PCore_NodeRelationById(doc, id, PCORE_NODE_RELATION_LAYOUT_RECT_HEIGHT, 0, NULL, 0, NULL, &rh) != 0) {
+        return 0;
+    }
+    if (x) { *x = rx; }
+    if (y) { *y = ry; }
+    if (w) { *w = rw; }
+    if (h) { *h = rh; }
+    return 1;
+}
+
+static int compat1396_big_css_fetch(void *pw, const char *url,
+        char **out_data, int *out_len)
+{
+    int *calls = (int *) pw;
+    size_t cap = 310000;
+    char *buf;
+    size_t pos = 0;
+
+    if (url == NULL || strcmp(url, "big300k.css") != 0) {
+        return 1;
+    }
+    buf = (char *) malloc(cap);
+    if (buf == NULL) {
+        return 1;
+    }
+    while (pos + 64 < 300000) {
+        memcpy(buf + pos, "/* pad pad pad pad pad pad pad pad pad pad pad pad pad pad */\n", 62);
+        pos += 62;
+    }
+    pos += (size_t) _snprintf(buf + pos, cap - pos - 1,
+            "#big_ok{inline-size:77px;block-size:14px;}\n");
+    buf[pos] = '\0';
+    if (calls != NULL) { (*calls)++; }
+    *out_data = buf;
+    *out_len = (int) pos;
+    return 0;
+}
+
+static void compat1396_big_css_free(void *pw, char *data)
+{
+    (void) pw;
+    free(data);
+}
+
+BOOL test1396_web_layout_compat(void)
+{
+    HANDLE doc = NULL;
+    HANDLE doc2 = NULL;
+    HANDLE doc3 = NULL;
+    HANDLE doc4 = NULL;
+    HANDLE doc5 = NULL;
+    HDC screen = NULL;
+    HDC dc = NULL;
+    HBITMAP bmp = NULL;
+    HBITMAP old = NULL;
+    COLORREF px;
+    int x1, y1, w1, h1;
+    int x2, y2, w2, h2;
+    int ok = 0;
+
+    static const char k_html[] =
+        "<!doctype html><html><head><style>"
+        "html{background:light-dark(#eeeeee,#222222);}"
+        "body{margin:0;font-family:sans-serif;font-size:14px;}"
+        "#hdr{display:flow-root;background:#f0f2f4;}"
+        "#f1,#f2{float:left;width:80px;height:20px;}"
+        "@media (width >= 300px){#mq{height:42px;}}"
+        "</style></head><body>"
+        "<div id='hdr'><div id='f1'>A</div><div id='f2'>B</div></div>"
+        "<div id='mq'>MQ</div>"
+        "<center><table id='tbl' width='85%' bgcolor='#f6f6ef' cellpadding='4' cellspacing='0'>"
+        "<tr><td id='c1' bgcolor='#ff6600'>Header</td></tr>"
+        "<tr><td id='c2'><a href='#v'><div id='arrow' style='width:10px;height:10px;background:#828282;'></div></a></td></tr>"
+        "</table></center>"
+        "<div id='single'>Line one</div>"
+        "<div id='brbox'>Line one<br>Line two</div>"
+        "<div id='apos1' style='width:190px'>repurpose an old system that can&#x27;t run the latest</div>"
+        "<div id='apos2' style='width:190px'>repurpose an old system that can't run the latest</div>"
+        "<ul><li id='li1'><a id='a1' href='#1'>\n        "
+        "Trump vetoes new Epstein files bill, setting up override vote Thursday\n    "
+        "</a></li></ul>"
+        "</body></html>";
+
+    g_compat1396_error[0] = '\0';
+
+    /* 1. Unified mobile UA check */
+    if (strstr(PHTTP_DEFAULT_USER_AGENT, "Mozilla/5.0") == NULL ||
+            strstr(PHTTP_DEFAULT_USER_AGENT, "Windows CE") == NULL ||
+            strstr(PHTTP_DEFAULT_USER_AGENT, "Mobile") == NULL ||
+            strstr(PHTTP_DEFAULT_USER_AGENT, "Positron/") == NULL ||
+            strstr(PHTTP_DEFAULT_USER_AGENT, "Mobile Safari/") == NULL) {
+        strcpy(g_compat1396_error, "PHTTP_DEFAULT_USER_AGENT missing required tokens");
+        return FALSE;
+    }
+
+    doc = PCore_ParseHTML(k_html, (unsigned int) strlen(k_html));
+    if (doc == NULL) {
+        strcpy(g_compat1396_error, "PCore_ParseHTML failed");
+        goto done;
+    }
+    PCore_SetDeviceViewport(480, 640, 96);
+    if (PCore_StyleDocument(doc, NULL) != 0 ||
+            PCore_LayoutDocument(doc, 480, 640) != 0) {
+        strcpy(g_compat1396_error, "style/layout failed");
+        goto done;
+    }
+
+    /* 2. Floats + display:flow-root BFC */
+    if (!compat1396_rect(doc, "f1", &x1, &y1, &w1, &h1) ||
+            !compat1396_rect(doc, "f2", &x2, &y2, &w2, &h2)) {
+        strcpy(g_compat1396_error, "float rects unavailable");
+        goto done;
+    }
+    if (x2 < x1 + 78 || y2 != y1) {
+        _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                "floats not horizontal: f1=%d,%d f2=%d,%d", x1, y1, x2, y2);
+        goto done;
+    }
+    if (!compat1396_rect(doc, "hdr", &x1, &y1, &w1, &h1) || h1 < 20) {
+        _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                "flow-root did not contain floats: h=%d", h1);
+        goto done;
+    }
+
+    /* 3. Media Queries Level 4 (width >= 300px) */
+    if (!compat1396_rect(doc, "mq", &x1, &y1, &w1, &h1) || h1 != 42) {
+        _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                "media range (width >= 300px) failed: h=%d", h1);
+        goto done;
+    }
+
+    /* 4. <center><table> rows + block inside inline <a><div> */
+    if (!compat1396_rect(doc, "c1", &x1, &y1, &w1, &h1) ||
+            !compat1396_rect(doc, "c2", &x2, &y2, &w2, &h2) ||
+            y2 <= y1) {
+        _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                "center/table collapsed: c1.y=%d c2.y=%d", y1, y2);
+        goto done;
+    }
+    if (!compat1396_rect(doc, "arrow", &x1, &y1, &w1, &h1) ||
+            w1 != 10 || h1 != 10) {
+        _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                "block-in-inline arrow lost dimensions: %dx%d", w1, h1);
+        goto done;
+    }
+
+    /* 5. <br> produces a line break */
+    if (!compat1396_rect(doc, "single", &x1, &y1, &w1, &h1) ||
+            !compat1396_rect(doc, "brbox", &x2, &y2, &w2, &h2) ||
+            h2 <= h1) {
+        _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                "<br> did not break line: single.h=%d br.h=%d", h1, h2);
+        goto done;
+    }
+
+    /* 6. Entity text merge (&#x27; matches literal ') */
+    if (!compat1396_rect(doc, "apos1", &x1, &y1, &w1, &h1) ||
+            !compat1396_rect(doc, "apos2", &x2, &y2, &w2, &h2) ||
+            h1 != h2) {
+        _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                "entity apostrophe wrap mismatch: h1=%d h2=%d", h1, h2);
+        goto done;
+    }
+
+    /* 7. List item leading whitespace + font_split: no phantom blank line */
+    if (!compat1396_rect(doc, "li1", &x1, &y1, &w1, &h1) ||
+            !compat1396_rect(doc, "a1", &x2, &y2, &w2, &h2) ||
+            y2 > y1 + 4) {
+        _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                "list item phantom blank line: li.y=%d a.y=%d", y1, y2);
+        goto done;
+    }
+
+    /* 8. Pixel check: light-dark(#eeeeee,#222222) and bgcolor='#ff6600' */
+    screen = GetDC(NULL);
+    dc = CreateCompatibleDC(screen);
+    bmp = CreateCompatibleBitmap(screen, 480, 640);
+    if (screen == NULL || dc == NULL || bmp == NULL) {
+        strcpy(g_compat1396_error, "GDI surface creation failed");
+        goto done;
+    }
+    old = (HBITMAP) SelectObject(dc, bmp);
+    PCore_PaintDocument(doc, dc, 0, 0);
+    px = GetPixel(dc, 2, 600);
+    if (GetRValue(px) < 0xe0 || GetRValue(px) > 0xf4 ||
+            GetGValue(px) < 0xe0 || GetGValue(px) > 0xf4 ||
+            GetBValue(px) < 0xe0 || GetBValue(px) > 0xf4) {
+        _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                "light-dark(#eee,#222) bg pixel mismatch: 0x%06lx",
+                (unsigned long) px);
+        goto done;
+    }
+    if (!compat1396_rect(doc, "c1", &x1, &y1, &w1, &h1)) {
+        strcpy(g_compat1396_error, "c1 rect unavailable for pixel check");
+        goto done;
+    }
+    px = GetPixel(dc, x1 + 2, y1 + 2);
+    if (GetRValue(px) < 0xf0 || GetGValue(px) < 0x55 || GetGValue(px) > 0x78 ||
+            GetBValue(px) > 0x10) {
+        _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                "table bgcolor='#ff6600' pixel mismatch: 0x%06lx",
+                (unsigned long) px);
+        goto done;
+    }
+
+    /* 9. Round 2 real-site invariants:
+     *    - visibility:hidden / opacity:0 native control zero geometry
+     *    - 0x0 submit button + empty value="" submit button zero text bleed
+     *    - calc(1rem + 4px) == 20px + mask-image transparent background override
+     *    - html,body{height:100%} + body{overflow-y:scroll} viewport propagation
+     *    - broken <img> without alt does not dump raw src URL into width */
+    {
+        static const char k_html2[] =
+            "<!doctype html><html><head><style>"
+            "html,body{height:100%;margin:0;background:#eeeeee;}"
+            "body{overflow-y:scroll;font-family:sans-serif;font-size:14px;}"
+            ".icon--menu{mask-image:url(https://example.invalid/menu.svg);}"
+            ".icon{display:inline-block;width:calc(1rem + 4px);height:calc(1rem + 4px);background-color:#54595d;}"
+            "#ta_hid{visibility:hidden;width:120px;height:40px;}"
+            "#ta_vis{width:120px;height:40px;}"
+            "#cb_hid{opacity:0;width:24px;height:24px;}"
+            "#sub_zero{position:absolute;left:10px;top:60px;width:0;height:0;padding:0;border:0;}"
+            "#sub_empty{position:absolute;left:10px;top:90px;width:44px;height:20px;padding:0;border:0;background:#eeeeee;color:#000000;}"
+            "#tall{height:1200px;width:100px;}"
+            "</style></head><body>"
+            "<span id='ico' class='icon icon--menu'></span>"
+            "<textarea id='ta_hid'></textarea>"
+            "<textarea id='ta_vis'></textarea>"
+            "<input id='cb_hid' type='checkbox'>"
+            "<input id='sub_zero' type='submit'>"
+            "<input id='sub_empty' type='submit' value=''>"
+            "<img src='//example.invalid/very/long/unbreakable/url/that/should/never/blow/up/layout/width/0123456789abcdef0123456789abcdef0123456789abcdef.png'>"
+            "<div id='tall'></div>"
+            "</body></html>";
+        PCoreTextInputInfo ti;
+        int f_kind = 0;
+        int f_sel = 0;
+        int f_dis = 0;
+        int doc_h;
+        int doc_w;
+        int sx;
+        int sy;
+
+        doc2 = PCore_ParseHTML(k_html2, (unsigned int) strlen(k_html2));
+        if (doc2 == NULL) {
+            strcpy(g_compat1396_error, "doc2 PCore_ParseHTML failed");
+            goto done;
+        }
+        PCore_SetDeviceViewport(480, 640, 96);
+        if (PCore_StyleDocument(doc2, NULL) != 0 ||
+                PCore_LayoutDocument(doc2, 480, 640) != 0) {
+            strcpy(g_compat1396_error, "doc2 style/layout failed");
+            goto done;
+        }
+        if (!compat1396_rect(doc2, "ico", &x1, &y1, &w1, &h1) ||
+                w1 != 20 || h1 != 20) {
+            _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                    "calc(1rem + 4px) icon size mismatch: %dx%d", w1, h1);
+            goto done;
+        }
+        memset(&ti, 0, sizeof(ti));
+        if (PCore_TextInputInfo(doc2, 0U, &ti, NULL, 0) != 0 ||
+                ti.width != 0 || ti.height != 0) {
+            _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                    "visibility:hidden textarea not zero-sized: %dx%d",
+                    ti.width, ti.height);
+            goto done;
+        }
+        memset(&ti, 0, sizeof(ti));
+        if (PCore_TextInputInfo(doc2, 1U, &ti, NULL, 0) != 0 ||
+                ti.width <= 0 || ti.height <= 0) {
+            _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                    "visible textarea lost size: %dx%d", ti.width, ti.height);
+            goto done;
+        }
+        if (PCore_TextInputInfo(doc2, 2U, &ti, NULL, 0) == 0) {
+            strcpy(g_compat1396_error, "unexpected third text input");
+            goto done;
+        }
+        if (PCore_FormControlInfoById(doc2, "cb_hid", &x2, &y2, &w2, &h2,
+                &f_kind, &f_sel, &f_dis) != 0 || w2 != 0 || h2 != 0) {
+            _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                    "opacity:0 checkbox not zero-sized: %dx%d", w2, h2);
+            goto done;
+        }
+        doc_h = PCore_DocumentHeight(doc2);
+        doc_w = PCore_DocumentWidth(doc2);
+        if (doc_h < 1200) {
+            _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                    "body overflow-y:scroll trapped doc height: %d", doc_h);
+            goto done;
+        }
+        if (doc_w > 480) {
+            _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                    "broken img without alt blew out doc width: %d", doc_w);
+            goto done;
+        }
+        PCore_PaintDocument(doc2, dc, 0, 0);
+        /* mask-image icon must not paint solid #54595d fallback block */
+        px = GetPixel(dc, x1 + 10, y1 + 10);
+        if (GetRValue(px) < 0xe0 || GetGValue(px) < 0xe0 || GetBValue(px) < 0xe0) {
+            _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                    "mask-image icon still painted solid bg: 0x%06lx",
+                    (unsigned long) px);
+            goto done;
+        }
+        /* 0x0 submit button and empty-value submit button must paint no dark text */
+        for (sy = 60; sy < 110; sy += 2) {
+            for (sx = 10; sx < 65; sx += 2) {
+                px = GetPixel(dc, sx, sy);
+                if (GetRValue(px) < 0xe0 || GetGValue(px) < 0xe0 ||
+                        GetBValue(px) < 0xe0) {
+                    _snprintf(g_compat1396_error,
+                            sizeof(g_compat1396_error) - 1,
+                            "hidden/empty submit bled dark pixel at (%d,%d): 0x%06lx",
+                            sx, sy, (unsigned long) px);
+                    goto done;
+                }
+            }
+        }
+    }
+
+    /* 10. Round 3 real-site invariants:
+     *     - document-wide cross-stylesheet html custom properties + inline var()
+     *     - CSS Color 4 space-separated rgb()/hsl()/alpha
+     *     - min()/max()/clamp() and nested calc(max(...) + ...)
+     *     - Flexbox gap, justify-content (space-between/center), align-content
+     *     - BOX_FLEX margin-collapse isolation with negative-margin sibling */
+    {
+        static const char k_html3[] =
+            "<!doctype html><html><head><style>"
+            "body{margin:0;background:#eeeeee;font-family:sans-serif;font-size:14px;}"
+            "#c_rgb{width:20px;height:20px;background:var(--link-rgb);}"
+            "#c_hsl{width:20px;height:20px;background:var(--hsl-green);}"
+            "#c_rgba{width:20px;height:20px;background:rgb(255 0 0 / 50%);}"
+            "#m_min{width:min(30px, 1rem);height:10px;}"
+            "#m_max{width:max(1rem, 10px);height:10px;}"
+            "#m_clamp{width:clamp(10px, 2rem, 24px);height:10px;}"
+            "#m_calc{width:calc(max(1rem, 10px) + 4px);height:10px;}"
+            "#fgap{display:flex;width:200px;gap:var(--gap-sz);}"
+            "#fg1,#fg2,#fjb1,#fjb2,#fjc1{width:40px;height:10px;}"
+            "#fjb{display:flex;width:200px;justify-content:space-between;}"
+            "#fjc{display:flex;width:200px;justify-content:center;}"
+            "#fac{display:flex;flex-wrap:wrap;width:100px;height:80px;align-content:center;}"
+            "#fac1,#fac2{width:80px;height:20px;}"
+            "#fpar{padding:16px;background:#ffffff;}"
+            "#fhdr{display:flex;height:30px;margin-bottom:8px;}"
+            "#nsib{margin-top:-38px;padding-top:38px;height:20px;}"
+            "</style></head><body>"
+            "<div id='c_rgb'></div><div id='c_hsl'></div><div id='c_rgba'></div>"
+            "<div id='inl' style='width:var(--mnf);height:10px;'></div>"
+            "<div id='m_min'></div><div id='m_max'></div>"
+            "<div id='m_clamp'></div><div id='m_calc'></div>"
+            "<div id='fgap'><div id='fg1'></div><div id='fg2'></div></div>"
+            "<div id='fjb'><div id='fjb1'></div><div id='fjb2'></div></div>"
+            "<div id='fjc'><div id='fjc1'></div></div>"
+            "<div id='fac'><div id='fac1'></div><div id='fac2'></div></div>"
+            "<div id='fpar'><div id='fhdr'><span>H</span></div>"
+            "<div id='nsib'><span>N</span></div></div>"
+            "<style>html{--mnf:16px;--link-rgb:rgb(28 89 209);"
+            "--gap-sz:10px;--hsl-green:hsl(120 100% 50%);}</style>"
+            "</body></html>";
+        int px3, py3, pw3, ph3;
+
+        doc3 = PCore_ParseHTML(k_html3, (unsigned int) strlen(k_html3));
+        if (doc3 == NULL) {
+            strcpy(g_compat1396_error, "doc3 PCore_ParseHTML failed");
+            goto done;
+        }
+        PCore_SetDeviceViewport(480, 640, 96);
+        if (PCore_StyleDocument(doc3, NULL) != 0 ||
+                PCore_LayoutDocument(doc3, 480, 640) != 0) {
+            strcpy(g_compat1396_error, "doc3 style/layout failed");
+            goto done;
+        }
+        if (!compat1396_rect(doc3, "inl", &x1, &y1, &w1, &h1) || w1 != 16) {
+            _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                    "inline var(--mnf) width mismatch: %d", w1);
+            goto done;
+        }
+        if (!compat1396_rect(doc3, "m_min", &x1, &y1, &w1, &h1) || w1 != 16 ||
+                !compat1396_rect(doc3, "m_max", &x1, &y1, &w1, &h1) || w1 != 16 ||
+                !compat1396_rect(doc3, "m_clamp", &x1, &y1, &w1, &h1) || w1 != 24 ||
+                !compat1396_rect(doc3, "m_calc", &x1, &y1, &w1, &h1) || w1 != 20) {
+            _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                    "CSS min/max/clamp/calc mismatch: last_w=%d", w1);
+            goto done;
+        }
+        if (!compat1396_rect(doc3, "fg1", &x1, &y1, &w1, &h1) ||
+                !compat1396_rect(doc3, "fg2", &x2, &y2, &w2, &h2) ||
+                x2 != x1 + 50) {
+            _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                    "flex gap mismatch: fg1.x=%d fg2.x=%d", x1, x2);
+            goto done;
+        }
+        if (!compat1396_rect(doc3, "fjb1", &x1, &y1, &w1, &h1) ||
+                !compat1396_rect(doc3, "fjb2", &x2, &y2, &w2, &h2) ||
+                x1 != 0 || x2 != 160) {
+            _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                    "flex justify-content:space-between mismatch: x1=%d x2=%d",
+                    x1, x2);
+            goto done;
+        }
+        if (!compat1396_rect(doc3, "fjc1", &x1, &y1, &w1, &h1) || x1 != 80) {
+            _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                    "flex justify-content:center mismatch: x1=%d", x1);
+            goto done;
+        }
+        if (!compat1396_rect(doc3, "fac", &px3, &py3, &pw3, &ph3) ||
+                !compat1396_rect(doc3, "fac1", &x1, &y1, &w1, &h1) ||
+                !compat1396_rect(doc3, "fac2", &x2, &y2, &w2, &h2) ||
+                y1 != py3 + 20 || y2 != py3 + 40) {
+            _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                    "flex align-content:center mismatch: fac.y=%d y1=%d y2=%d",
+                    py3, y1, y2);
+            goto done;
+        }
+        if (!compat1396_rect(doc3, "fpar", &px3, &py3, &pw3, &ph3) ||
+                !compat1396_rect(doc3, "fhdr", &x1, &y1, &w1, &h1) ||
+                !compat1396_rect(doc3, "nsib", &x2, &y2, &w2, &h2) ||
+                y1 != py3 + 16 || y2 > y1 + 4) {
+            _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                    "BOX_FLEX margin-collapse regression: par=%d hdr=%d sib=%d",
+                    py3, y1, y2);
+            goto done;
+        }
+        PCore_PaintDocument(doc3, dc, 0, 0);
+        if (!compat1396_rect(doc3, "c_rgb", &x1, &y1, &w1, &h1)) {
+            strcpy(g_compat1396_error, "c_rgb rect unavailable");
+            goto done;
+        }
+        px = GetPixel(dc, x1 + 10, y1 + 10);
+        if (GetRValue(px) < 20 || GetRValue(px) > 36 ||
+                GetGValue(px) < 81 || GetGValue(px) > 97 ||
+                GetBValue(px) < 201 || GetBValue(px) > 217) {
+            _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                    "Color 4 var(--link-rgb) pixel mismatch: 0x%06lx",
+                    (unsigned long) px);
+            goto done;
+        }
+        if (!compat1396_rect(doc3, "c_hsl", &x1, &y1, &w1, &h1)) {
+            strcpy(g_compat1396_error, "c_hsl rect unavailable");
+            goto done;
+        }
+        px = GetPixel(dc, x1 + 10, y1 + 10);
+        if (GetRValue(px) > 10 || GetGValue(px) < 245 || GetBValue(px) > 10) {
+            _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                    "Color 4 hsl(120 100%% 50%%) pixel mismatch: 0x%06lx",
+                    (unsigned long) px);
+            goto done;
+        }
+        if (!compat1396_rect(doc3, "c_rgba", &x1, &y1, &w1, &h1)) {
+            strcpy(g_compat1396_error, "c_rgba rect unavailable");
+            goto done;
+        }
+        px = GetPixel(dc, x1 + 10, y1 + 10);
+        if (GetRValue(px) < 220 || GetGValue(px) > 160 || GetBValue(px) > 160) {
+            _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                    "Color 4 rgb(255 0 0 / 50%%) pixel mismatch: 0x%06lx",
+                    (unsigned long) px);
+            goto done;
+        }
+    }
+
+    /* 11. Round 4 real-site invariants:
+     *     - @layer statement strip + block unwrap + :root var collection
+     *     - @supports (color:light-dark(...)) unwrap vs @supports not (...) skip
+     *     - :is(...) / :where(...) + nested selector flattening
+     *     - block-local --var scoping (no leak) + calc(var(--offset)*-1) + fallback
+     *     - CSS Logical Properties (inline-size, block-size, padding-inline, inset)
+     *     - >256 KiB external CSS retained across PCore_StyleDocument(doc, NULL) */
+    {
+        static const char k_html4[] =
+            "<!doctype html><html><head>"
+            "<link rel='stylesheet' href='big300k.css'>"
+            "<style>"
+            "@layer reset, base;"
+            "@layer base{ :root{--lay-bg:#112233;} #lay{width:44px;height:20px;background:var(--lay-bg);} }"
+            "@supports (color:light-dark(red,red)){ :root{--sup-c:light-dark(#2277cc,#eeeeee);} #sup_ok{width:30px;height:24px;background:var(--sup-c);} }"
+            "@supports not (color:light-dark(tan,tan)){ #sup_ok{height:99px;background:#ff0000;} }"
+            ":is(.g1,.g2) .t_is{width:72px;height:12px;}"
+            ":where(:is(.g1,.g3) .t_nest){width:88px;height:12px;}"
+            ".loc_hide{--offset:20em;position:absolute;top:calc(var(--offset)*-1);width:40px;height:20px;}"
+            "#loc_fb{width:var(--does-not-exist, 66px);height:10px;}"
+            "#loc_noleak{width:var(--offset, 33px);height:10px;}"
+            "#log_box{inline-size:120px;block-size:40px;padding-inline:10px 20px;margin-block:8px 4px;}"
+            "#log_abs{position:relative;width:100px;height:60px;}"
+            "#log_in{position:absolute;inset:10px 15px;}"
+            "body{margin:0;font-size:16px;}"
+            "</style></head><body>"
+            "<div id='lay'></div><div id='sup_ok'></div>"
+            "<div class='g2'><div id='t_is' class='t_is'></div></div>"
+            "<div class='g3'><div id='t_nest' class='t_nest'></div></div>"
+            "<div id='loc_hide' class='loc_hide'>Skip</div>"
+            "<div id='loc_fb'></div><div id='loc_noleak'></div>"
+            "<div id='log_box'></div>"
+            "<div id='log_abs'><div id='log_in'></div></div>"
+            "<div id='big_ok'></div>"
+            "</body></html>";
+        int fetch_calls = 0;
+
+        doc4 = PCore_ParseHTML(k_html4, (unsigned int) strlen(k_html4));
+        if (doc4 == NULL) {
+            strcpy(g_compat1396_error, "doc4 PCore_ParseHTML failed");
+            goto done;
+        }
+        PCore_SetDeviceViewport(480, 640, 96);
+        if (PCore_StyleDocumentEx(doc4, NULL, compat1396_big_css_fetch,
+                compat1396_big_css_free, &fetch_calls) != 0 ||
+                fetch_calls != 1) {
+            _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                    "doc4 initial StyleDocumentEx failed: calls=%d",
+                    fetch_calls);
+            goto done;
+        }
+        /* Relayout pass without fetch callback must retain 300 KiB stylesheet. */
+        if (PCore_StyleDocument(doc4, NULL) != 0 ||
+                PCore_LayoutDocument(doc4, 480, 640) != 0) {
+            strcpy(g_compat1396_error, "doc4 relayout style/layout failed");
+            goto done;
+        }
+        if (!compat1396_rect(doc4, "big_ok", &x1, &y1, &w1, &h1) ||
+                w1 != 77 || h1 != 14) {
+            _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                    "300KiB CSS lost on relayout: %dx%d", w1, h1);
+            goto done;
+        }
+        if (!compat1396_rect(doc4, "lay", &x1, &y1, &w1, &h1) || w1 != 44) {
+            _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                    "@layer rule width mismatch: %d", w1);
+            goto done;
+        }
+        if (!compat1396_rect(doc4, "sup_ok", &x1, &y1, &w1, &h1) || h1 != 24) {
+            _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                    "@supports unwrap/not-skip mismatch: h=%d", h1);
+            goto done;
+        }
+        if (!compat1396_rect(doc4, "t_is", &x1, &y1, &w1, &h1) || w1 != 72 ||
+                !compat1396_rect(doc4, "t_nest", &x2, &y2, &w2, &h2) || w2 != 88) {
+            _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                    ":is()/:where() flattening mismatch: w1=%d w2=%d", w1, w2);
+            goto done;
+        }
+        if (!compat1396_rect(doc4, "loc_hide", &x1, &y1, &w1, &h1) ||
+                y1 > -200) {
+            _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                    "block-local --offset calc(-20em) failed: y=%d", y1);
+            goto done;
+        }
+        if (!compat1396_rect(doc4, "loc_fb", &x1, &y1, &w1, &h1) || w1 != 66 ||
+                !compat1396_rect(doc4, "loc_noleak", &x2, &y2, &w2, &h2) ||
+                w2 != 33) {
+            _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                    "var fallback/no-leak mismatch: fb=%d noleak=%d", w1, w2);
+            goto done;
+        }
+        if (!compat1396_rect(doc4, "log_box", &x1, &y1, &w1, &h1) ||
+                w1 != 150 || h1 != 40) {
+            _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                    "logical inline-size/padding-inline mismatch: %dx%d",
+                    w1, h1);
+            goto done;
+        }
+        if (!compat1396_rect(doc4, "log_abs", &x1, &y1, &w1, &h1) ||
+                !compat1396_rect(doc4, "log_in", &x2, &y2, &w2, &h2) ||
+                x2 != x1 + 15 || y2 != y1 + 10 || w2 != 70 || h2 != 40) {
+            _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                    "logical inset mismatch: abs=(%d,%d) in=(%d,%d %dx%d)",
+                    x1, y1, x2, y2, w2, h2);
+            goto done;
+        }
+        PCore_PaintDocument(doc4, dc, 0, 0);
+        if (!compat1396_rect(doc4, "lay", &x1, &y1, &w1, &h1)) {
+            strcpy(g_compat1396_error, "lay rect unavailable");
+            goto done;
+        }
+        px = GetPixel(dc, x1 + 10, y1 + 10);
+        if (GetRValue(px) < 10 || GetRValue(px) > 25 ||
+                GetGValue(px) < 26 || GetGValue(px) > 42 ||
+                GetBValue(px) < 43 || GetBValue(px) > 59) {
+            _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                    "@layer :root var bg pixel mismatch: 0x%06lx",
+                    (unsigned long) px);
+            goto done;
+        }
+        if (!compat1396_rect(doc4, "sup_ok", &x1, &y1, &w1, &h1)) {
+            strcpy(g_compat1396_error, "sup_ok rect unavailable");
+            goto done;
+        }
+        px = GetPixel(dc, x1 + 10, y1 + 10);
+        if (GetRValue(px) < 24 || GetRValue(px) > 44 ||
+                GetGValue(px) < 110 || GetGValue(px) > 128 ||
+                GetBValue(px) < 194 || GetBValue(px) > 214) {
+            _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                    "@supports light-dark :root var pixel mismatch: 0x%06lx",
+                    (unsigned long) px);
+            goto done;
+        }
+    }
+
+    /* 12. Round 5 real-site invariants:
+     *     - Column flex §9.4 cross-size isolation (wide sibling does not blow
+     *       out sibling width or push margin:0 auto off-screen)
+     *     - Off-screen transform drawer suppression + translateX(0) restore
+     *     - -webkit-line-clamp: 2 max-height clamping
+     *     - Inline <svg> box geometry, viewBox restoration & currentColor paint */
+    {
+        static const char k_html5[] =
+            "<!doctype html><html><head><style>"
+            "body{margin:0;background:#eeeeee;font-family:sans-serif;font-size:16px;}"
+            "@keyframes slide_in{from{transform:translateX(-100%);}to{transform:translateX(0);}}"
+            "#cflex{display:flex;flex-direction:column;width:200px;}"
+            "#cf_center{width:100px;height:10px;margin:0 auto;}"
+            "#cf_wide_inner{width:600px;height:10px;}"
+            "#drw_closed{position:absolute;left:0;top:0;width:60px;height:60px;"
+            "background:#ff0000;transform:translateX(100%);}"
+            "#drw_open{position:absolute;left:0;top:70px;width:40px;height:20px;"
+            "background:#00aa00;transform:translateX(100%);}"
+            "#drw_open.active{transform:translateX(0);}"
+            "#clamp2{width:90px;font-size:16px;display:-webkit-box;"
+            "-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;}"
+            "#svg_wrap{margin-top:100px;color:#1155cc;}"
+            "</style></head><body>"
+            "<div id='cflex'>"
+            "<div id='cf_sib'><div id='cf_center'></div></div>"
+            "<div id='cf_wide'><div id='cf_wide_inner'></div></div>"
+            "</div>"
+            "<div id='drw_closed'>Drawer</div>"
+            "<div id='drw_open' class='active'></div>"
+            "<div id='clamp2'>alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu</div>"
+            "<div id='svg_wrap'><svg id='isvg' width='32' height='24' viewBox='0 0 32 24'>"
+            "<title>Ignored</title><rect x='0' y='0' width='32' height='24' fill='currentColor'/>"
+            "</svg></div>"
+            "</body></html>";
+
+        doc5 = PCore_ParseHTML(k_html5, (unsigned int) strlen(k_html5));
+        if (doc5 == NULL) {
+            strcpy(g_compat1396_error, "doc5 PCore_ParseHTML failed");
+            goto done;
+        }
+        PCore_SetDeviceViewport(480, 640, 96);
+        if (PCore_StyleDocument(doc5, NULL) != 0 ||
+                PCore_LayoutDocument(doc5, 480, 640) != 0) {
+            strcpy(g_compat1396_error, "doc5 style/layout failed");
+            goto done;
+        }
+        if (!compat1396_rect(doc5, "cf_sib", &x1, &y1, &w1, &h1) ||
+                !compat1396_rect(doc5, "cf_center", &x2, &y2, &w2, &h2) ||
+                w1 != 200 || x2 != 50) {
+            _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                    "column flex cross-size leak: sib.w=%d center.x=%d",
+                    w1, x2);
+            goto done;
+        }
+        if (!compat1396_rect(doc5, "clamp2", &x1, &y1, &w1, &h1) ||
+                h1 <= 0 || h1 > 50) {
+            _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                    "-webkit-line-clamp:2 height mismatch: h=%d", h1);
+            goto done;
+        }
+        if (!compat1396_rect(doc5, "isvg", &x1, &y1, &w1, &h1) ||
+                w1 != 32 || h1 != 24) {
+            _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                    "inline <svg> size mismatch: %dx%d", w1, h1);
+            goto done;
+        }
+        PCore_PaintDocument(doc5, dc, 0, 0);
+        /* Closed transform:translateX(100%) drawer must not paint red. */
+        px = GetPixel(dc, 20, 20);
+        if (GetRValue(px) < 0xe0 || GetGValue(px) < 0xe0 || GetBValue(px) < 0xe0) {
+            _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                    "off-screen transform drawer bled pixel: 0x%06lx",
+                    (unsigned long) px);
+            goto done;
+        }
+        /* Active translateX(0) drawer must restore visible green. */
+        px = GetPixel(dc, 20, 80);
+        if (GetRValue(px) > 20 || GetGValue(px) < 150 || GetBValue(px) > 20) {
+            _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                    "active translateX(0) drawer not visible: 0x%06lx",
+                    (unsigned long) px);
+            goto done;
+        }
+        /* Inline <svg> rect with currentColor must paint #1155cc blue. */
+        px = GetPixel(dc, x1 + 16, y1 + 12);
+        if (GetRValue(px) > 35 || GetGValue(px) < 65 || GetGValue(px) > 105 ||
+                GetBValue(px) < 185) {
+            _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                    "inline <svg> currentColor pixel mismatch: 0x%06lx",
+                    (unsigned long) px);
+            goto done;
+        }
+    }
+
+    ok = 1;
+
+done:
+    if (dc != NULL && old != NULL) { SelectObject(dc, old); }
+    if (bmp != NULL) { DeleteObject(bmp); }
+    if (dc != NULL) { DeleteDC(dc); }
+    if (screen != NULL) { ReleaseDC(NULL, screen); }
+    if (doc5 != NULL) { PCore_FreeDocument(doc5); }
+    if (doc4 != NULL) { PCore_FreeDocument(doc4); }
+    if (doc3 != NULL) { PCore_FreeDocument(doc3); }
+    if (doc2 != NULL) { PCore_FreeDocument(doc2); }
+    if (doc != NULL) { PCore_FreeDocument(doc); }
+    return ok ? TRUE : FALSE;
+}
+
+const char *test1396_web_layout_compat_error(void)
+{
+    g_compat1396_error[sizeof(g_compat1396_error) - 1] = '\0';
+    return g_compat1396_error;
 }

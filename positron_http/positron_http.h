@@ -36,6 +36,17 @@ extern "C" {
  * by PHttp_ResponseGetFinalUrl. */
 #define PHTTP_URL_MAX 2048
 
+/* Default User-Agent string shared across direct HTTP/1.1, WinInet, and
+ * streaming GET paths unless the caller supplies an explicit User-Agent header.
+ * Keeps truthful Windows CE + Mobile + Positron identity while presenting
+ * standards-compatible Mozilla/5.0 + Mobile Safari tokens so mobile-aware
+ * sites serve lightweight mobile layouts instead of rejecting bare UAs or
+ * falling back to broken legacy IE/WAP paths. */
+#define PHTTP_DEFAULT_USER_AGENT \
+    "Mozilla/5.0 (Windows CE; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Positron/0.2 Mobile Safari/537.36"
+#define PHTTP_DEFAULT_USER_AGENT_W \
+    L"Mozilla/5.0 (Windows CE; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Positron/0.2 Mobile Safari/537.36"
+
 /* One-shot streaming GET. Legacy response/body ABI and 1 MiB ceiling remain
  * unchanged. New path is direct IPv4 TCP/TLS, not WinInet/proxy/cache aware. */
 #define PHTTP_STREAM_VERSION 1

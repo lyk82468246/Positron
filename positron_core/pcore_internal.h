@@ -47,10 +47,30 @@ void pcore_plot_context_end(pcore_plot_ctx *ctx);
 #define PCORE_IMAGE_SOURCE_MAX_CSS_PX     1000000
 
 struct pcore_css_resolve_recorder;
+struct pcore_css_doc_vars;
+
+struct pcore_css_doc_vars *pcore_css_doc_vars_create(void);
+void pcore_css_doc_vars_destroy(struct pcore_css_doc_vars *dv);
+void pcore_css_doc_vars_collect(struct pcore_css_doc_vars *dv,
+        const char *css, unsigned int len, const char *source_url);
+unsigned int pcore_css_doc_vars_count(const struct pcore_css_doc_vars *dv);
+int pcore_css_doc_vars_has_other_source(const struct pcore_css_doc_vars *dv,
+        const char *url);
+int pcore_css_has_var_call(const char *css, unsigned int len);
 
 css_stylesheet *pcore_parse_css_recorded(const char *css, unsigned int len,
         const char *url, PCoreResolveUrlFn resolve, void *resolve_pw,
         struct pcore_css_resolve_recorder *recorder, css_error *out_done);
+
+css_stylesheet *pcore_parse_css_recorded_vars(const char *css,
+        unsigned int len, const char *url, PCoreResolveUrlFn resolve,
+        void *resolve_pw, struct pcore_css_resolve_recorder *recorder,
+        const struct pcore_css_doc_vars *doc_vars, css_error *out_done);
+
+css_stylesheet *pcore_parse_inline_css_vars(const char *css,
+        unsigned int len, const char *url, PCoreResolveUrlFn resolve,
+        void *resolve_pw, const struct pcore_css_doc_vars *doc_vars,
+        css_error *out_done);
 
 int pcore_css_resolve_one(PCoreResolveUrlFn resolve, void *pw,
         const char *base, const char *rel, char *out, size_t out_cap);

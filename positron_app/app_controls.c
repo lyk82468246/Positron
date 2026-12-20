@@ -211,8 +211,8 @@ static int app_controls_item_geometry(AppControlsContext *context,
         }
         item->x = info.x;
         item->y = info.y;
-        item->width = info.width > 0 ? info.width : 1;
-        item->height = info.height > 0 ? info.height : 1;
+        item->width = info.width > 0 ? info.width : 0;
+        item->height = info.height > 0 ? info.height : 0;
     } else if (item->kind == APP_CONTROLS_KIND_SELECT) {
         memset(&select_info, 0, sizeof(select_info));
         if (PCore_SelectInfo(context->document, item->select_index,
@@ -221,8 +221,8 @@ static int app_controls_item_geometry(AppControlsContext *context,
         }
         item->x = select_info.x;
         item->y = select_info.y;
-        item->width = select_info.width > 0 ? select_info.width : 1;
-        item->height = select_info.height > 0 ? select_info.height : 1;
+        item->width = select_info.width > 0 ? select_info.width : 0;
+        item->height = select_info.height > 0 ? select_info.height : 0;
     } else if (item->kind == APP_CONTROLS_KIND_TOGGLE) {
         if (PCore_FormControlInfo(context->document, item->form_index,
                 &item->x, &item->y, &item->width, &item->height,
@@ -231,8 +231,8 @@ static int app_controls_item_geometry(AppControlsContext *context,
                 form_kind != PBROWSER_SCRIPT_NATIVE_TOGGLE_RADIO)) {
             return 0;
         }
-        item->width = item->width > 0 ? item->width : 1;
-        item->height = item->height > 0 ? item->height : 1;
+        item->width = item->width > 0 ? item->width : 0;
+        item->height = item->height > 0 ? item->height : 0;
         item->toggle_kind = form_kind;
         item->selected = selected ? 1 : 0;
         item->disabled = disabled ? 1 : 0;
@@ -249,9 +249,9 @@ static int app_controls_item_geometry(AppControlsContext *context,
         item->x = contenteditable_info.x;
         item->y = contenteditable_info.y;
         item->width = contenteditable_info.width > 0 ?
-                contenteditable_info.width : 1;
+                contenteditable_info.width : 0;
         item->height = contenteditable_info.height > 0 ?
-                contenteditable_info.height : 1;
+                contenteditable_info.height : 0;
     } else {
         return 0;
     }
@@ -2864,7 +2864,10 @@ static int app_controls_rebuild_item(AppControlsContext *context,
         free(edit_value);
         return 1;
     }
-    style = WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_BORDER | ES_LEFT;
+    style = WS_CHILD | WS_TABSTOP | WS_BORDER | ES_LEFT;
+    if (info.width > 0 && info.height > 0) {
+        style |= WS_VISIBLE;
+    }
     if (multiline) {
         style |= ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN |
                 WS_VSCROLL;
@@ -2896,8 +2899,8 @@ static int app_controls_rebuild_item(AppControlsContext *context,
     item->disabled = info.disabled ? 1 : 0;
     item->x = info.x;
     item->y = info.y;
-    item->width = info.width > 0 ? info.width : 1;
-    item->height = info.height > 0 ? info.height : 1;
+    item->width = info.width > 0 ? info.width : 0;
+    item->height = info.height > 0 ? info.height : 0;
     original_proc = (WNDPROC) SetWindowLong(hwnd, GWL_WNDPROC,
             (LONG) app_controls_edit_proc);
     item->original_proc = original_proc;
@@ -2978,8 +2981,11 @@ static int app_controls_rebuild_contenteditable_item(
         free(edit_value);
         return 1;
     }
-    style = WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_LEFT | ES_MULTILINE |
+    style = WS_CHILD | WS_TABSTOP | ES_LEFT | ES_MULTILINE |
             ES_AUTOVSCROLL | ES_WANTRETURN | WS_VSCROLL;
+    if (info.width > 0 && info.height > 0) {
+        style |= WS_VISIBLE;
+    }
     hwnd = CreateWindowW(L"EDIT", wide_value, style,
             info.x - scroll_x, info.y - scroll_y,
             info.width > 0 ? info.width : 1,
@@ -3000,8 +3006,8 @@ static int app_controls_rebuild_contenteditable_item(
     item->multiline = 1;
     item->x = info.x;
     item->y = info.y;
-    item->width = info.width > 0 ? info.width : 1;
-    item->height = info.height > 0 ? info.height : 1;
+    item->width = info.width > 0 ? info.width : 0;
+    item->height = info.height > 0 ? info.height : 0;
     memcpy(item->contenteditable_id, element_id,
             strlen(element_id) + 1);
     original_proc = (WNDPROC) SetWindowLong(hwnd, GWL_WNDPROC,
@@ -3041,13 +3047,16 @@ static int app_controls_rebuild_select_item(AppControlsContext *context,
     }
     if (info.multiple) {
         class_name = L"LISTBOX";
-        style = WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_VSCROLL |
+        style = WS_CHILD | WS_TABSTOP | WS_VSCROLL |
                 WS_BORDER | LBS_NOTIFY | LBS_MULTIPLESEL |
                 LBS_NOINTEGRALHEIGHT;
     } else {
         class_name = L"COMBOBOX";
-        style = WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_VSCROLL |
+        style = WS_CHILD | WS_TABSTOP | WS_VSCROLL |
                 CBS_DROPDOWNLIST;
+    }
+    if (info.width > 0 && info.height > 0) {
+        style |= WS_VISIBLE;
     }
     hwnd = CreateWindowW(class_name, L"", style,
             info.x - scroll_x, info.y - scroll_y,
@@ -3069,8 +3078,8 @@ static int app_controls_rebuild_select_item(AppControlsContext *context,
     item->option_count = info.option_count;
     item->x = info.x;
     item->y = info.y;
-    item->width = info.width > 0 ? info.width : 1;
-    item->height = info.height > 0 ? info.height : 1;
+    item->width = info.width > 0 ? info.width : 0;
+    item->height = info.height > 0 ? info.height : 0;
     original_proc = (WNDPROC) SetWindowLong(hwnd, GWL_WNDPROC,
             (LONG) app_controls_select_proc);
     item->original_proc = original_proc;
@@ -3152,7 +3161,10 @@ static int app_controls_rebuild_toggle_item(AppControlsContext *context,
             PBROWSER_SCRIPT_NATIVE_TOGGLE_RADIO)) {
         return 1;
     }
-    style = WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_NOTIFY;
+    style = WS_CHILD | WS_TABSTOP | BS_NOTIFY;
+    if (width > 0 && height > 0) {
+        style |= WS_VISIBLE;
+    }
     style |= kind == PBROWSER_SCRIPT_NATIVE_TOGGLE_RADIO ?
             BS_RADIOBUTTON : BS_CHECKBOX;
     hwnd = CreateWindowW(L"BUTTON", L"", style,
@@ -3174,8 +3186,8 @@ static int app_controls_rebuild_toggle_item(AppControlsContext *context,
     item->disabled = disabled ? 1 : 0;
     item->x = x;
     item->y = y;
-    item->width = width > 0 ? width : 1;
-    item->height = height > 0 ? height : 1;
+    item->width = width > 0 ? width : 0;
+    item->height = height > 0 ? height : 0;
     original_proc = (WNDPROC) SetWindowLong(hwnd, GWL_WNDPROC,
             (LONG) app_controls_toggle_proc);
     item->original_proc = original_proc;
@@ -3921,7 +3933,8 @@ static void app_controls_reposition(AppControlsContext *context,
                 height = app_controls_select_window_height(&select_info);
             }
         }
-        if (x + width <= client.left || x >= client.right ||
+        if (width <= 0 || visible_height <= 0 ||
+                x + width <= client.left || x >= client.right ||
                 y + visible_height <= client.top || y >= client.bottom) {
             if (IsWindowVisible(item->hwnd)) {
                 ShowWindow(item->hwnd, SW_HIDE);

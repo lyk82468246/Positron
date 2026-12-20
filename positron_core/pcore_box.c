@@ -33,6 +33,7 @@
 #include <string.h>
 
 #include <dom/dom.h>
+#include <dom/core/namednodemap.h>
 #include <dom/html/html_button_element.h>
 #include <dom/html/html_area_element.h>
 #include <dom/html/html_collection.h>
@@ -1108,7 +1109,7 @@ static int pcore_make_button_control(struct box *box,
             talloc_free(label);
         }
         if (!pcore_node_name_is(node, "button") &&
-                gadget->value[0] != '\0') {
+                pcore_node_has_attr(node, "value")) {
             label = talloc_strdup(gadget, gadget->value);
         } else {
             label = talloc_strdup(gadget, default_label);
@@ -1558,30 +1559,13 @@ static struct box *pcore_make_owned_text_box(dom_node *owner,
     return b;
 }
 
-static struct box *pcore_make_literal_text_box(dom_node *owner,
-        css_computed_style *style, void *ctx, const char *text)
-{
-    char *copy;
-    size_t len;
-
-    if (text == NULL) {
-        return NULL;
-    }
-    len = strlen(text);
-    if (len == 0) {
-        return NULL;
-    }
-    copy = (char *) talloc_memdup(ctx, text, len);
-    return pcore_make_owned_text_box(owner, style, ctx, copy, len);
-}
-
 /* The portable NetSurf part of an image is a replaced box with an object.
  * Our object is the small nsshim image carrier. Encoded bytes are owned by the
  * document cache; retained bitmap/SVG state is released by its destructor.
  * layout.c reads its intrinsic dimensions through
  * content_get_width/height; redraw.c reaches plot_bitmap through
  * content_redraw. Return NULL for absent/cache-miss/undecodable resources so
- * the caller can retain the established alt/src fallback. */
+ * the caller can retain the established alt fallback. */
 static int pcore_bitmap_destroy(struct bitmap *bitmap)
 {
     if (bitmap != NULL && bitmap->owns_retained &&
@@ -1824,6 +1808,399 @@ static struct box *pcore_make_cached_image_box(dom_node *node,
     return box;
 }
 
+#define PCORE_INLINE_SVG_MAX_BYTES 16384U
+#define PCORE_INLINE_SVG_MAX_NODES 128U
+#define PCORE_INLINE_SVG_MAX_DEPTH 12U
+
+typedef struct pcore_svg_buf {
+    char *data;
+    unsigned int len;
+    unsigned int cap;
+    unsigned int nodes;
+    char current_color[8];
+} pcore_svg_buf;
+
+static int pcore_svg_buf_append(pcore_svg_buf *b, const char *s,
+        unsigned int n)
+{
+    if (n == 0U) {
+        return 1;
+    }
+    if (b->len > b->cap || n >= b->cap - b->len) {
+        return 0;
+    }
+    memcpy(b->data + b->len, s, n);
+    b->len += n;
+    b->data[b->len] = '\0';
+    return 1;
+}
+
+static int pcore_svg_buf_append_cstr(pcore_svg_buf *b, const char *s)
+{
+    return pcore_svg_buf_append(b, s, (unsigned int) strlen(s));
+}
+
+static int pcore_svg_buf_append_escaped(pcore_svg_buf *b, const char *s,
+        unsigned int n)
+{
+    unsigned int i;
+    for (i = 0; i < n; i++) {
+        char c = s[i];
+        if (c == '&') {
+            if (!pcore_svg_buf_append(b, "&amp;", 5U)) return 0;
+        } else if (c == '"') {
+            if (!pcore_svg_buf_append(b, "&quot;", 6U)) return 0;
+        } else if (c == '<') {
+            if (!pcore_svg_buf_append(b, "&lt;", 4U)) return 0;
+        } else if (c == '>') {
+            if (!pcore_svg_buf_append(b, "&gt;", 4U)) return 0;
+        } else {
+            if (!pcore_svg_buf_append(b, &c, 1U)) return 0;
+        }
+    }
+    return 1;
+}
+
+/* HTML5 DOM parsing lowercases SVG tag and attribute names; restore the
+ * canonical camelCase names expected by XML SVG parsers (libsvgtiny/NanoSVG). */
+static const char *pcore_svg_canonical_name(const char *lower,
+        unsigned int len, int is_tag)
+{
+    static const struct { const char *lo; const char *ca; } k_tags[] = {
+        { "lineargradient", "linearGradient" },
+        { "radialgradient", "radialGradient" },
+        { "clippath", "clipPath" },
+        { "foreignobject", "foreignObject" }
+    };
+    static const struct { const char *lo; const char *ca; } k_attrs[] = {
+        { "viewbox", "viewBox" },
+        { "preserveaspectratio", "preserveAspectRatio" },
+        { "gradientunits", "gradientUnits" },
+        { "gradienttransform", "gradientTransform" },
+        { "spreadmethod", "spreadMethod" },
+        { "clippathunits", "clipPathUnits" },
+        { "patternunits", "patternUnits" },
+        { "patterntransform", "patternTransform" },
+        { "maskunits", "maskUnits" },
+        { "stddeviation", "stdDeviation" }
+    };
+    unsigned int k;
+    char tmp[32];
+
+    if (len == 0U || len >= sizeof(tmp)) {
+        return NULL;
+    }
+    for (k = 0; k < len; k++) {
+        char c = lower[k];
+        if (c >= 'A' && c <= 'Z') { c = (char) (c + ('a' - 'A')); }
+        tmp[k] = c;
+    }
+    tmp[len] = '\0';
+    if (is_tag) {
+        for (k = 0; k < sizeof(k_tags) / sizeof(k_tags[0]); k++) {
+            if (strcmp(tmp, k_tags[k].lo) == 0) {
+                return k_tags[k].ca;
+            }
+        }
+    } else {
+        for (k = 0; k < sizeof(k_attrs) / sizeof(k_attrs[0]); k++) {
+            if (strcmp(tmp, k_attrs[k].lo) == 0) {
+                return k_attrs[k].ca;
+            }
+        }
+    }
+    return NULL;
+}
+
+static int pcore_svg_str_ci_eq(const char *s, unsigned int len,
+        const char *lit)
+{
+    unsigned int llen = (unsigned int) strlen(lit);
+    unsigned int k;
+    if (len != llen) {
+        return 0;
+    }
+    for (k = 0; k < len; k++) {
+        char c = s[k];
+        if (c >= 'A' && c <= 'Z') { c = (char) (c + ('a' - 'A')); }
+        if (c != lit[k]) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static int pcore_svg_serialize_node(pcore_svg_buf *b, dom_node *node,
+        unsigned int depth, int is_root)
+{
+    dom_node_type ntype;
+    dom_string *name = NULL;
+    const char *ndata;
+    unsigned int nlen;
+    const char *canon_tag;
+    char tag_copy[48];
+    dom_namednodemap *attrs = NULL;
+    dom_ulong alen = 0;
+    dom_ulong ai;
+    int has_xmlns = 0;
+    int has_fill = 0;
+    dom_node *child = NULL;
+
+    if (depth >= PCORE_INLINE_SVG_MAX_DEPTH ||
+            b->nodes >= PCORE_INLINE_SVG_MAX_NODES) {
+        return 0;
+    }
+    if (dom_node_get_node_type(node, &ntype) != DOM_NO_ERR) {
+        return 0;
+    }
+    if (ntype == DOM_TEXT_NODE) {
+        dom_string *txt = NULL;
+        int ok = 1;
+        if (dom_node_get_text_content(node, &txt) == DOM_NO_ERR &&
+                txt != NULL) {
+            ok = pcore_svg_buf_append_escaped(b, dom_string_data(txt),
+                    (unsigned int) dom_string_byte_length(txt));
+            dom_string_unref(txt);
+        }
+        return ok;
+    }
+    if (ntype != DOM_ELEMENT_NODE) {
+        return 1;
+    }
+    if (dom_node_get_node_name(node, &name) != DOM_NO_ERR || name == NULL) {
+        return 0;
+    }
+    ndata = dom_string_data(name);
+    nlen = (unsigned int) dom_string_byte_length(name);
+    if (ndata == NULL || nlen == 0U || nlen >= sizeof(tag_copy)) {
+        dom_string_unref(name);
+        return 0;
+    }
+    /* Skip non-visual metadata / script children inside inline SVG. */
+    if (!is_root && (pcore_svg_str_ci_eq(ndata, nlen, "title") ||
+            pcore_svg_str_ci_eq(ndata, nlen, "desc") ||
+            pcore_svg_str_ci_eq(ndata, nlen, "metadata") ||
+            pcore_svg_str_ci_eq(ndata, nlen, "script") ||
+            pcore_svg_str_ci_eq(ndata, nlen, "style"))) {
+        dom_string_unref(name);
+        return 1;
+    }
+    canon_tag = pcore_svg_canonical_name(ndata, nlen, 1);
+    if (canon_tag != NULL) {
+        strcpy(tag_copy, canon_tag);
+    } else {
+        unsigned int k;
+        for (k = 0; k < nlen; k++) {
+            char c = ndata[k];
+            if (c >= 'A' && c <= 'Z') { c = (char) (c + ('a' - 'A')); }
+            tag_copy[k] = c;
+        }
+        tag_copy[nlen] = '\0';
+    }
+    dom_string_unref(name);
+    b->nodes++;
+
+    if (!pcore_svg_buf_append(b, "<", 1U) ||
+            !pcore_svg_buf_append_cstr(b, tag_copy)) {
+        return 0;
+    }
+
+    if (dom_node_get_attributes(node, &attrs) == DOM_NO_ERR &&
+            attrs != NULL) {
+        if (dom_namednodemap_get_length(attrs, &alen) == DOM_NO_ERR) {
+            for (ai = 0; ai < alen && ai < 64U; ai++) {
+                dom_node *attr = NULL;
+                dom_string *aname = NULL;
+                dom_string *aval = NULL;
+                const char *ad;
+                unsigned int al;
+                const char *vd;
+                unsigned int vl;
+                const char *canon_attr;
+
+                if (dom_namednodemap_item(attrs, ai, &attr) != DOM_NO_ERR ||
+                        attr == NULL) {
+                    continue;
+                }
+                if (dom_node_get_node_name(attr, &aname) == DOM_NO_ERR &&
+                        aname != NULL &&
+                        dom_node_get_text_content(attr, &aval) == DOM_NO_ERR &&
+                        aval != NULL) {
+                    ad = dom_string_data(aname);
+                    al = (unsigned int) dom_string_byte_length(aname);
+                    vd = dom_string_data(aval);
+                    vl = (unsigned int) dom_string_byte_length(aval);
+                    if (ad != NULL && al > 0U && vd != NULL) {
+                        if (pcore_svg_str_ci_eq(ad, al, "xmlns")) {
+                            has_xmlns = 1;
+                        } else if (pcore_svg_str_ci_eq(ad, al, "fill")) {
+                            has_fill = 1;
+                        }
+                        canon_attr = pcore_svg_canonical_name(ad, al, 0);
+                        if (!pcore_svg_buf_append(b, " ", 1U) ||
+                                !(canon_attr != NULL ?
+                                  pcore_svg_buf_append_cstr(b, canon_attr) :
+                                  pcore_svg_buf_append(b, ad, al)) ||
+                                !pcore_svg_buf_append(b, "=\"", 2U)) {
+                            dom_string_unref(aname);
+                            dom_string_unref(aval);
+                            dom_node_unref(attr);
+                            dom_namednodemap_unref(attrs);
+                            return 0;
+                        }
+                        if ((pcore_svg_str_ci_eq(ad, al, "fill") ||
+                                pcore_svg_str_ci_eq(ad, al, "stroke")) &&
+                                pcore_svg_str_ci_eq(vd, vl, "currentcolor")) {
+                            if (!pcore_svg_buf_append_cstr(b,
+                                    b->current_color)) {
+                                dom_string_unref(aname);
+                                dom_string_unref(aval);
+                                dom_node_unref(attr);
+                                dom_namednodemap_unref(attrs);
+                                return 0;
+                            }
+                        } else if (!pcore_svg_buf_append_escaped(b, vd, vl)) {
+                            dom_string_unref(aname);
+                            dom_string_unref(aval);
+                            dom_node_unref(attr);
+                            dom_namednodemap_unref(attrs);
+                            return 0;
+                        }
+                        if (!pcore_svg_buf_append(b, "\"", 1U)) {
+                            dom_string_unref(aname);
+                            dom_string_unref(aval);
+                            dom_node_unref(attr);
+                            dom_namednodemap_unref(attrs);
+                            return 0;
+                        }
+                    }
+                }
+                if (aname != NULL) dom_string_unref(aname);
+                if (aval != NULL) dom_string_unref(aval);
+                dom_node_unref(attr);
+            }
+        }
+        dom_namednodemap_unref(attrs);
+    }
+
+    if (is_root && !has_xmlns) {
+        if (!pcore_svg_buf_append_cstr(b,
+                " xmlns=\"http://www.w3.org/2000/svg\"")) {
+            return 0;
+        }
+    }
+    if (is_root && !has_fill) {
+        if (!pcore_svg_buf_append_cstr(b, " fill=\"") ||
+                !pcore_svg_buf_append_cstr(b, b->current_color) ||
+                !pcore_svg_buf_append(b, "\"", 1U)) {
+            return 0;
+        }
+    }
+    if (!pcore_svg_buf_append(b, ">", 1U)) {
+        return 0;
+    }
+    if (dom_node_get_first_child(node, &child) == DOM_NO_ERR) {
+        while (child != NULL) {
+            dom_node *next = NULL;
+            if (!pcore_svg_serialize_node(b, child, depth + 1U, 0)) {
+                dom_node_unref(child);
+                return 0;
+            }
+            if (dom_node_get_next_sibling(child, &next) != DOM_NO_ERR) {
+                dom_node_unref(child);
+                return 0;
+            }
+            dom_node_unref(child);
+            child = next;
+        }
+    }
+    if (!pcore_svg_buf_append(b, "</", 2U) ||
+            !pcore_svg_buf_append_cstr(b, tag_copy) ||
+            !pcore_svg_buf_append(b, ">", 1U)) {
+        return 0;
+    }
+    return 1;
+}
+
+static struct box *pcore_make_inline_svg_box(dom_node *node,
+        css_computed_style *style, void *ctx, PCoreBoxStats *stats)
+{
+    pcore_svg_buf sb;
+    css_color col = 0xff000000UL;
+    PIMAGE_SVG svg = NULL;
+    int width = 0;
+    int height = 0;
+    int dpi;
+    struct bitmap *bitmap;
+    struct box *box;
+
+    (void) stats;
+    if (node == NULL || style == NULL || ctx == NULL) {
+        return NULL;
+    }
+    sb.data = (char *) malloc(PCORE_INLINE_SVG_MAX_BYTES);
+    if (sb.data == NULL) {
+        return NULL;
+    }
+    sb.len = 0;
+    sb.cap = PCORE_INLINE_SVG_MAX_BYTES;
+    sb.nodes = 0;
+    sb.data[0] = '\0';
+    (void) css_computed_color(style, &col);
+    _snprintf(sb.current_color, sizeof(sb.current_color) - 1, "#%02x%02x%02x",
+            (unsigned int) ((col >> 16) & 0xffU),
+            (unsigned int) ((col >> 8) & 0xffU),
+            (unsigned int) (col & 0xffU));
+    sb.current_color[sizeof(sb.current_color) - 1] = '\0';
+
+    if (!pcore_svg_serialize_node(&sb, node, 0U, 1) || sb.len < 12U) {
+        free(sb.data);
+        return NULL;
+    }
+    if (PImage_CreateSvgFromMemory(sb.data, (int) sb.len, 0, 0, &svg) !=
+            PIMAGE_OK || svg == NULL ||
+            PImage_SvgGetInfo(svg, &width, &height, NULL) != PIMAGE_OK ||
+            width <= 0 || height <= 0) {
+        if (svg != NULL) {
+            PImage_FreeSvg(svg);
+        }
+        free(sb.data);
+        return NULL;
+    }
+    free(sb.data);
+
+    dpi = pcore_get_device_dpi();
+    width = MulDiv(width, dpi, 96);
+    height = MulDiv(height, dpi, 96);
+    if (width <= 0 || height <= 0 || width > (INT_MAX >> CSS_RADIX_POINT) ||
+            height > (INT_MAX >> CSS_RADIX_POINT)) {
+        PImage_FreeSvg(svg);
+        return NULL;
+    }
+
+    bitmap = talloc_zero(ctx, struct bitmap);
+    if (bitmap == NULL) {
+        PImage_FreeSvg(svg);
+        return NULL;
+    }
+    talloc_set_destructor(bitmap, pcore_bitmap_destroy);
+    bitmap->kind = PCORE_BITMAP_SVG;
+    bitmap->svg = svg;
+    bitmap->owns_retained = 1;
+    bitmap->width = width;
+    bitmap->height = height;
+
+    box = pcore_box_new(BOX_INLINE, style, ctx);
+    if (box == NULL) {
+        talloc_free(bitmap);
+        return NULL;
+    }
+    box->node = node;
+    box->object = (struct hlcache_handle *) bitmap;
+    box->flags |= IS_REPLACED;
+    return box;
+}
+
 static void pcore_attach_cached_backgrounds(struct box *box, void *ctx)
 {
     struct box *child;
@@ -1859,8 +2236,9 @@ static void pcore_attach_cached_backgrounds(struct box *box, void *ctx)
     }
 }
 
-/* Cache misses and decode failures retain accessible fallback text. alt=""
- * stays silent, matching the prior rendering behaviour. */
+/* Cache misses and decode failures retain accessible alt fallback text.
+ * alt="" and missing alt stay silent instead of dumping raw src URLs into
+ * the layout (which can be long unbreakable strings or data: URIs). */
 static struct box *pcore_make_image_fallback_box(dom_node *node,
         css_computed_style *style, void *ctx)
 {
@@ -1873,11 +2251,7 @@ static struct box *pcore_make_image_fallback_box(dom_node *node,
     if (pcore_copy_attr_text(node, "alt", ctx, &text, &len)) {
         return pcore_make_owned_text_box(node, style, ctx, text, len);
     }
-    if (pcore_copy_attr_text(node, "src", ctx, &text, &len) &&
-            text != NULL && len > 0) {
-        return pcore_make_owned_text_box(node, style, ctx, text, len);
-    }
-    return pcore_make_literal_text_box(node, style, ctx, "[image]");
+    return NULL;
 }
 
 /* Create a BOX_TEXT for a DOM text node, copying its UTF-8 into the talloc ctx.
@@ -1947,6 +2321,24 @@ done:
     return b;
 }
 
+static struct box *pcore_prev_visible_inline(struct box *last)
+{
+    struct box *cur = last;
+    while (cur != NULL) {
+        if (cur->type == BOX_INLINE_END) {
+            cur = cur->prev;
+            continue;
+        }
+        if (cur->type == BOX_INLINE && cur->object == NULL &&
+                cur->gadget == NULL) {
+            cur = cur->prev;
+            continue;
+        }
+        return cur;
+    }
+    return NULL;
+}
+
 /* NetSurf stores collapsible whitespace between text runs as the width of a
  * trailing space on the previous box. Keep text boxes free of raw layout
  * whitespace so GDI never receives LF/TAB glyphs for white-space:normal. */
@@ -1954,6 +2346,7 @@ static void pcore_box_add_text(struct box *parent, struct box *text)
 {
     int leading;
     int trailing;
+    struct box *prev_vis;
 
     if (parent == NULL || text == NULL || text->text == NULL) {
         return;
@@ -1962,8 +2355,12 @@ static void pcore_box_add_text(struct box *parent, struct box *text)
     trailing = (text->length > 0 &&
             text->text[text->length - 1] == ' ');
     if (leading) {
-        if (parent->last != NULL) {
-            parent->last->space = UNKNOWN_WIDTH;
+        /* Never attach a leading space onto an opening BOX_INLINE marker at
+         * the start of a line or right after <br>; doing so creates a phantom
+         * space before the first word and pushes it onto a second line. */
+        prev_vis = pcore_prev_visible_inline(parent->last);
+        if (prev_vis != NULL && prev_vis->type != BOX_BR) {
+            prev_vis->space = UNKNOWN_WIDTH;
         }
         text->length--;
         memmove(text->text, text->text + 1, text->length);
@@ -1973,9 +2370,52 @@ static void pcore_box_add_text(struct box *parent, struct box *text)
         text->space = UNKNOWN_WIDTH;
     }
     text->text[text->length] = '\0';
-    if (text->length > 0) {
-        pcore_box_add_child(parent, text);
+    if (text->length == 0) {
+        return;
     }
+    /* Merge consecutive text boxes from split DOM text nodes (e.g. HTML
+     * entities like &#x27; in "can't" or "we'll") when there is no
+     * intervening whitespace, preventing spurious mid-word line breaks. */
+    if (!leading && parent->last != NULL &&
+            parent->last->type == BOX_TEXT &&
+            parent->last->space == 0 &&
+            parent->last->style == text->style &&
+            parent->last->node == text->node &&
+            parent->last->text != NULL &&
+            parent->last->length <= 65536U &&
+            text->length <= 65536U) {
+        size_t merged_len = parent->last->length + text->length;
+        char *merged = (char *) talloc_size(parent->last, merged_len + 1);
+        if (merged != NULL) {
+            memcpy(merged, parent->last->text, parent->last->length);
+            memcpy(merged + parent->last->length, text->text, text->length);
+            merged[merged_len] = '\0';
+            parent->last->text = merged;
+            parent->last->length = merged_len;
+            parent->last->space = text->space;
+            return;
+        }
+    }
+    pcore_box_add_child(parent, text);
+}
+
+static uint8_t pcore_is_floated_box(css_computed_style *cs)
+{
+    uint8_t flt;
+    uint8_t pos;
+
+    if (cs == NULL) {
+        return CSS_FLOAT_NONE;
+    }
+    flt = css_computed_float(cs);
+    if (flt != CSS_FLOAT_LEFT && flt != CSS_FLOAT_RIGHT) {
+        return CSS_FLOAT_NONE;
+    }
+    pos = css_computed_position(cs);
+    if (pos == CSS_POSITION_ABSOLUTE || pos == CSS_POSITION_FIXED) {
+        return CSS_FLOAT_NONE;
+    }
+    return flt;
 }
 
 /* ------------------------------------------------------------------ */
@@ -1994,6 +2434,78 @@ static struct box *pcore_construct_flex(dom_node *node,
         PCoreBoxStats *stats);
 static struct box *pcore_construct_row(dom_node *node,
         css_computed_style *style, void *ctx, PCoreBoxStats *stats);
+
+static struct box *pcore_make_float_wrapper(dom_node *child,
+        css_computed_style *cs, uint8_t flt_val, void *ctx,
+        PCoreBoxStats *stats)
+{
+    uint8_t d;
+    struct box *flt;
+    struct box *cbox = NULL;
+
+    d = css_computed_display(cs, false);
+    if (pcore_node_name_is(child, "img")) {
+        cbox = pcore_make_cached_image_box(child, cs, ctx, stats);
+        if (cbox != NULL) {
+            cbox->type = BOX_BLOCK;
+        } else {
+            struct box *fb = pcore_make_image_fallback_box(child, cs, ctx);
+            if (fb != NULL) {
+                struct box *blk = pcore_box_new(BOX_BLOCK, cs, ctx);
+                struct box *ic = pcore_box_new(BOX_INLINE_CONTAINER, NULL, ctx);
+                if (blk != NULL && ic != NULL) {
+                    blk->node = child;
+                    pcore_box_add_child(ic, fb);
+                    pcore_box_add_child(blk, ic);
+                    cbox = blk;
+                }
+            }
+        }
+    } else if (pcore_node_name_is(child, "svg")) {
+        cbox = pcore_make_inline_svg_box(child, cs, ctx, stats);
+        if (cbox != NULL) {
+            cbox->type = BOX_BLOCK;
+        }
+    } else if (d == CSS_DISPLAY_TABLE || d == CSS_DISPLAY_INLINE_TABLE) {
+        cbox = pcore_construct_table(child, cs, ctx, stats);
+    } else if (d == CSS_DISPLAY_FLEX || d == CSS_DISPLAY_INLINE_FLEX) {
+        cbox = pcore_construct_flex(child, cs, 0, ctx, stats);
+    } else {
+        cbox = pcore_construct_block(child, cs, 0, ctx, stats);
+    }
+    if (cbox == NULL) {
+        return NULL;
+    }
+    flt = pcore_box_new(flt_val == CSS_FLOAT_LEFT ?
+            BOX_FLOAT_LEFT : BOX_FLOAT_RIGHT, NULL, ctx);
+    if (flt == NULL) {
+        return NULL;
+    }
+    pcore_box_add_child(flt, cbox);
+    return flt;
+}
+
+static struct box *pcore_make_inline_table_wrapper(dom_node *child,
+        css_computed_style *parent_style, css_computed_style *cs, void *ctx,
+        PCoreBoxStats *stats)
+{
+    struct box *tbl = pcore_construct_table(child, cs, ctx, stats);
+    struct box *ib;
+
+    if (tbl == NULL) {
+        return NULL;
+    }
+    ib = pcore_make_anonymous_box(BOX_INLINE_BLOCK,
+            parent_style != NULL ? parent_style : cs, child, ctx, stats);
+    if (ib == NULL) {
+        ib = pcore_box_new(BOX_INLINE_BLOCK, cs, ctx);
+    }
+    if (ib == NULL) {
+        return NULL;
+    }
+    pcore_box_add_child(ib, tbl);
+    return ib;
+}
 static struct box *pcore_construct_rowgroup(dom_node *node,
         css_computed_style *style, void *ctx, PCoreBoxStats *stats);
 
@@ -2025,13 +2537,21 @@ static void pcore_construct_inline(dom_node *node, css_computed_style *style,
                 css_computed_style *cs = pcore_profile_style(child, stats);
                 if (cs != NULL && !pcore_is_display_none(cs, 0)) {
                     uint8_t d = css_computed_display(cs, false);
+                    uint8_t flt_val = pcore_is_floated_box(cs);
                     int gadget_type = pcore_form_control_type(child);
-                    /* A positioned BUTTON still needs its form gadget.  The
-                     * generic positioned-inline branch only builds an
-                     * anonymous block, which makes the control unclickable
-                     * and can expose a synthetic fallback label on a later
-                     * rebuild. */
-                    if (pcore_is_positioned_inline(cs, d) &&
+                    if (pcore_node_name_is(child, "br")) {
+                        struct box *br = pcore_box_new(BOX_BR, cs, ctx);
+                        if (br != NULL) {
+                            br->node = child;
+                            pcore_box_add_child(cont, br);
+                        }
+                    } else if (flt_val != CSS_FLOAT_NONE && gadget_type == 0) {
+                        struct box *flt = pcore_make_float_wrapper(child, cs,
+                                flt_val, ctx, stats);
+                        if (flt != NULL) {
+                            pcore_box_add_child(cont, flt);
+                        }
+                    } else if (pcore_is_positioned_inline(cs, d) &&
                             !pcore_is_visual_button(child, gadget_type)) {
                         struct box *ib = pcore_construct_block(child, cs, 0,
                                 ctx, stats);
@@ -2062,11 +2582,33 @@ static void pcore_construct_inline(dom_node *node, css_computed_style *style,
                         if (img != NULL) {
                             pcore_box_add_child(cont, img);
                         }
+                    } else if (pcore_node_name_is(child, "svg")) {
+                        struct box *svgb = pcore_make_inline_svg_box(child,
+                                cs, ctx, stats);
+                        if (svgb != NULL) {
+                            pcore_box_add_child(cont, svgb);
+                        }
+                    } else if (d == CSS_DISPLAY_INLINE_FLEX ||
+                            d == CSS_DISPLAY_FLEX) {
+                        struct box *fx = pcore_construct_flex(child, cs, 1,
+                                ctx, stats);
+                        if (fx != NULL) {
+                            pcore_box_add_child(cont, fx);
+                        }
+                    } else if (d == CSS_DISPLAY_INLINE_TABLE ||
+                            d == CSS_DISPLAY_TABLE) {
+                        struct box *ib = pcore_make_inline_table_wrapper(child,
+                                style, cs, ctx, stats);
+                        if (ib != NULL) {
+                            pcore_box_add_child(cont, ib);
+                        }
                     } else if (d == CSS_DISPLAY_INLINE_BLOCK ||
-                            d == CSS_DISPLAY_INLINE_TABLE ||
-                            d == CSS_DISPLAY_INLINE_FLEX ||
-                            d == CSS_DISPLAY_INLINE_GRID) {
-                        /* atomic inline: a block subtree typed inline-block */
+                            d == CSS_DISPLAY_INLINE_GRID ||
+                            d == CSS_DISPLAY_BLOCK ||
+                            d == CSS_DISPLAY_LIST_ITEM ||
+                            d == CSS_DISPLAY_GRID) {
+                        /* atomic inline / block-inside-inline: preserve box
+                         * dimensions, background and children (e.g. <a><div>). */
                         struct box *ib = pcore_construct_block(child, cs, 0,
                                 ctx, stats);
                         if (ib != NULL) {
@@ -2231,12 +2773,33 @@ static struct box *pcore_construct_block(dom_node *node,
                 css_computed_style *cs = pcore_profile_style(child, stats);
                 if (cs != NULL && !pcore_is_display_none(cs, 0)) {
                     uint8_t d = css_computed_display(cs, false);
+                    uint8_t flt_val = pcore_is_floated_box(cs);
                     int gadget_type = pcore_form_control_type(child);
-                    /* Keep positioned inline BUTTON elements on the visual
-                     * button path for the same reason as the inline builder:
-                     * preserving the author subtree must not discard the
-                     * trusted hit-test gadget. */
-                    if (pcore_is_positioned_inline(cs, d) &&
+                    if (pcore_node_name_is(child, "br")) {
+                        struct box *br;
+                        if (inline_cont == NULL) {
+                            inline_cont = pcore_box_new(BOX_INLINE_CONTAINER,
+                                    NULL, ctx);
+                            pcore_box_add_child(box, inline_cont);
+                        }
+                        br = pcore_box_new(BOX_BR, cs, ctx);
+                        if (br != NULL) {
+                            br->node = child;
+                            pcore_box_add_child(inline_cont, br);
+                        }
+                    } else if (flt_val != CSS_FLOAT_NONE && gadget_type == 0) {
+                        struct box *flt;
+                        if (inline_cont == NULL) {
+                            inline_cont = pcore_box_new(BOX_INLINE_CONTAINER,
+                                    NULL, ctx);
+                            pcore_box_add_child(box, inline_cont);
+                        }
+                        flt = pcore_make_float_wrapper(child, cs, flt_val,
+                                ctx, stats);
+                        if (flt != NULL) {
+                            pcore_box_add_child(inline_cont, flt);
+                        }
+                    } else if (pcore_is_positioned_inline(cs, d) &&
                             !pcore_is_visual_button(child, gadget_type)) {
                         struct box *ib;
                         if (inline_cont == NULL) {
@@ -2283,15 +2846,42 @@ static struct box *pcore_construct_block(dom_node *node,
                         if (img != NULL) {
                             pcore_box_add_child(inline_cont, img);
                         }
+                    } else if (pcore_node_name_is(child, "svg")) {
+                        struct box *svgb = pcore_make_inline_svg_box(child,
+                                cs, ctx, stats);
+                        if (svgb != NULL) {
+                            if (d == CSS_DISPLAY_BLOCK) {
+                                inline_cont = NULL;
+                                svgb->type = BOX_BLOCK;
+                                pcore_box_add_child(box, svgb);
+                            } else {
+                                if (inline_cont == NULL) {
+                                    inline_cont = pcore_box_new(
+                                            BOX_INLINE_CONTAINER, NULL, ctx);
+                                    pcore_box_add_child(box, inline_cont);
+                                }
+                                pcore_box_add_child(inline_cont, svgb);
+                            }
+                        }
                     } else if (pcore_is_inline_level(cs, 0)) {
                         if (inline_cont == NULL) {
                             inline_cont = pcore_box_new(BOX_INLINE_CONTAINER,
                                     NULL, ctx);
                             pcore_box_add_child(box, inline_cont);
                         }
-                        if (d == CSS_DISPLAY_INLINE_BLOCK ||
-                                d == CSS_DISPLAY_INLINE_TABLE ||
-                                d == CSS_DISPLAY_INLINE_FLEX ||
+                        if (d == CSS_DISPLAY_INLINE_FLEX) {
+                            struct box *fx = pcore_construct_flex(child, cs, 1,
+                                    ctx, stats);
+                            if (fx != NULL) {
+                                pcore_box_add_child(inline_cont, fx);
+                            }
+                        } else if (d == CSS_DISPLAY_INLINE_TABLE) {
+                            struct box *ib = pcore_make_inline_table_wrapper(
+                                    child, style, cs, ctx, stats);
+                            if (ib != NULL) {
+                                pcore_box_add_child(inline_cont, ib);
+                            }
+                        } else if (d == CSS_DISPLAY_INLINE_BLOCK ||
                                 d == CSS_DISPLAY_INLINE_GRID) {
                             struct box *ib = pcore_construct_block(child, cs,
                                     0, ctx, stats);
@@ -2424,6 +3014,11 @@ static struct box *pcore_construct_flex(dom_node *node,
                                 pcore_box_add_child(item, container);
                             }
                         }
+                    }
+                } else if (pcore_node_name_is(child, "svg")) {
+                    item = pcore_make_inline_svg_box(child, cs, ctx, stats);
+                    if (item != NULL) {
+                        item->type = BOX_BLOCK;
                     }
                 } else if (d == CSS_DISPLAY_FLEX ||
                         d == CSS_DISPLAY_INLINE_FLEX) {
@@ -5083,6 +5678,30 @@ PCORE_API int PCore_FormControlRemoveAttributeByIndex(HANDLE hDoc,
     return err == DOM_NO_ERR ? 0 : 1;
 }
 
+static int pcore_box_is_visually_hidden(const struct box *box)
+{
+    const struct box *cur;
+    css_fixed opacity;
+
+    if (box == NULL) {
+        return 0;
+    }
+    if (box->style != NULL &&
+            css_computed_visibility(box->style) != CSS_VISIBILITY_VISIBLE) {
+        return 1;
+    }
+    for (cur = box; cur != NULL; cur = cur->parent) {
+        if (cur->style != NULL) {
+            opacity = 0;
+            if (css_computed_opacity(cur->style, &opacity) ==
+                    CSS_OPACITY_SET && opacity <= 0) {
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
+
 PCORE_API int PCore_FormControlInfo(HANDLE hDoc, unsigned int index,
         int *x, int *y, int *w, int *h, int *kind, int *selected,
         int *disabled)
@@ -5130,8 +5749,13 @@ PCORE_API int PCore_FormControlInfo(HANDLE hDoc, unsigned int index,
     box_coords(box, &ax, &ay);
     if (x != NULL) { *x = ax; }
     if (y != NULL) { *y = ay; }
-    if (w != NULL) { *w = box->width; }
-    if (h != NULL) { *h = box->height; }
+    if (pcore_box_is_visually_hidden(box)) {
+        if (w != NULL) { *w = 0; }
+        if (h != NULL) { *h = 0; }
+    } else {
+        if (w != NULL) { *w = box->width; }
+        if (h != NULL) { *h = box->height; }
+    }
     if (kind != NULL) { *kind = control_kind; }
     if (selected != NULL) {
         *selected = (box->gadget->type == GADGET_SELECT) ?
@@ -5217,8 +5841,13 @@ PCORE_API int PCore_FormControlInfoById(HANDLE hDoc, const char *element_id,
     box_coords(box, &ax, &ay);
     if (x != NULL) { *x = ax; }
     if (y != NULL) { *y = ay; }
-    if (w != NULL) { *w = box->width; }
-    if (h != NULL) { *h = box->height; }
+    if (pcore_box_is_visually_hidden(box)) {
+        if (w != NULL) { *w = 0; }
+        if (h != NULL) { *h = 0; }
+    } else {
+        if (w != NULL) { *w = box->width; }
+        if (h != NULL) { *h = box->height; }
+    }
     if (kind != NULL) { *kind = control_kind; }
     if (selected != NULL) {
         *selected = (box->gadget->type == GADGET_SELECT) ?
@@ -5379,12 +6008,14 @@ static void pcore_contenteditable_box_geometry(struct box *box, int *x,
         *y = ay - box->border[TOP].width;
     }
     if (w != NULL) {
-        *w = box->border[LEFT].width + box->padding[LEFT] + box->width +
-                box->padding[RIGHT] + box->border[RIGHT].width;
+        *w = pcore_box_is_visually_hidden(box) ? 0 :
+                (box->border[LEFT].width + box->padding[LEFT] + box->width +
+                 box->padding[RIGHT] + box->border[RIGHT].width);
     }
     if (h != NULL) {
-        *h = box->border[TOP].width + box->padding[TOP] + box->height +
-                box->padding[BOTTOM] + box->border[BOTTOM].width;
+        *h = pcore_box_is_visually_hidden(box) ? 0 :
+                (box->border[TOP].width + box->padding[TOP] + box->height +
+                 box->padding[BOTTOM] + box->border[BOTTOM].width);
     }
 }
 
@@ -6891,12 +7522,17 @@ PCORE_API int PCore_TextInputInfo(HANDLE hDoc, unsigned int index,
     if (out_info != NULL) {
         out_info->x = ax - box->border[LEFT].width;
         out_info->y = ay - box->border[TOP].width;
-        out_info->width = box->border[LEFT].width +
-                box->padding[LEFT] + box->width + box->padding[RIGHT] +
-                box->border[RIGHT].width;
-        out_info->height = box->border[TOP].width +
-                box->padding[TOP] + box->height + box->padding[BOTTOM] +
-                box->border[BOTTOM].width;
+        if (pcore_box_is_visually_hidden(box)) {
+            out_info->width = 0;
+            out_info->height = 0;
+        } else {
+            out_info->width = box->border[LEFT].width +
+                    box->padding[LEFT] + box->width + box->padding[RIGHT] +
+                    box->border[RIGHT].width;
+            out_info->height = box->border[TOP].width +
+                    box->padding[TOP] + box->height + box->padding[BOTTOM] +
+                    box->border[BOTTOM].width;
+        }
         out_info->password =
                 (control->type == GADGET_PASSWORD) ? 1 : 0;
         out_info->read_only = read_only ? 1 : 0;
@@ -7220,12 +7856,17 @@ PCORE_API int PCore_SelectInfo(HANDLE hDoc, unsigned int index,
     }
     out_info->x = ax - box->border[LEFT].width;
     out_info->y = ay - box->border[TOP].width;
-    out_info->width = box->border[LEFT].width +
-            box->padding[LEFT] + box->width + box->padding[RIGHT] +
-            box->border[RIGHT].width;
-    out_info->height = box->border[TOP].width +
-            box->padding[TOP] + box->height + box->padding[BOTTOM] +
-            box->border[BOTTOM].width;
+    if (pcore_box_is_visually_hidden(box)) {
+        out_info->width = 0;
+        out_info->height = 0;
+    } else {
+        out_info->width = box->border[LEFT].width +
+                box->padding[LEFT] + box->width + box->padding[RIGHT] +
+                box->border[RIGHT].width;
+        out_info->height = box->border[TOP].width +
+                box->padding[TOP] + box->height + box->padding[BOTTOM] +
+                box->border[BOTTOM].width;
+    }
     effective_disabled = control->disabled;
     if (pcore_node_effectively_disabled(control->node, NULL,
             &effective_disabled) != 0) {

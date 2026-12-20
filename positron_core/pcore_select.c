@@ -52,7 +52,7 @@ typedef struct pcore_select_pw {
     dom_node *active_node;
     dom_node *hover_node;
     /* Borrowed synchronously by libcss; no pointer-valued hint payloads. */
-    css_hint image_hints[2];
+    css_hint pres_hints[12];
 } pcore_select_pw;
 
 /* libcss owns the value stored under this key. It must remain attached while
@@ -62,8 +62,18 @@ static dom_string *pcore_libcss_node_data_key = NULL;
 /* Cached UA default stylesheet and constant DOM attribute/tag strings reused
  * across style passes; released in pcore_select_shutdown(). */
 static HANDLE g_pcore_ua_sheet = NULL;
+static int g_pcore_ua_colors_valid = 0;
+static COLORREF g_pcore_ua_face = 0;
+static COLORREF g_pcore_ua_text = 0;
+static COLORREF g_pcore_ua_disabled_face = 0;
+static COLORREF g_pcore_ua_disabled_text = 0;
 static dom_string *g_pcore_str_width = NULL;
 static dom_string *g_pcore_str_height = NULL;
+static dom_string *g_pcore_str_bgcolor = NULL;
+static dom_string *g_pcore_str_align = NULL;
+static dom_string *g_pcore_str_valign = NULL;
+static dom_string *g_pcore_str_cellspacing = NULL;
+static dom_string *g_pcore_str_cellpadding = NULL;
 static dom_string *g_pcore_str_href = NULL;
 static dom_string *g_pcore_str_style = NULL;
 static dom_string *g_pcore_str_style_interned = NULL;
@@ -82,6 +92,31 @@ static int pcore_ensure_select_strings(void)
     if (g_pcore_str_height == NULL &&
             dom_string_create_interned((const uint8_t *) "height", 6,
                     &g_pcore_str_height) != DOM_NO_ERR) {
+        return 1;
+    }
+    if (g_pcore_str_bgcolor == NULL &&
+            dom_string_create_interned((const uint8_t *) "bgcolor", 7,
+                    &g_pcore_str_bgcolor) != DOM_NO_ERR) {
+        return 1;
+    }
+    if (g_pcore_str_align == NULL &&
+            dom_string_create_interned((const uint8_t *) "align", 5,
+                    &g_pcore_str_align) != DOM_NO_ERR) {
+        return 1;
+    }
+    if (g_pcore_str_valign == NULL &&
+            dom_string_create_interned((const uint8_t *) "valign", 6,
+                    &g_pcore_str_valign) != DOM_NO_ERR) {
+        return 1;
+    }
+    if (g_pcore_str_cellspacing == NULL &&
+            dom_string_create_interned((const uint8_t *) "cellspacing", 11,
+                    &g_pcore_str_cellspacing) != DOM_NO_ERR) {
+        return 1;
+    }
+    if (g_pcore_str_cellpadding == NULL &&
+            dom_string_create_interned((const uint8_t *) "cellpadding", 11,
+                    &g_pcore_str_cellpadding) != DOM_NO_ERR) {
         return 1;
     }
     if (g_pcore_str_href == NULL &&
@@ -1479,45 +1514,388 @@ static int pcore_image_dimension(dom_string *attr, css_hint_length *length)
     return 1;
 }
 
+static int pcore_hex_digit(unsigned char c)
+{
+    if (c >= '0' && c <= '9') { return (int) (c - '0'); }
+    if (c >= 'a' && c <= 'f') { return (int) (c - 'a' + 10); }
+    if (c >= 'A' && c <= 'F') { return (int) (c - 'A' + 10); }
+    return -1;
+}
+
+static int pcore_ascii_ci_eq(const unsigned char *a, size_t alen,
+        const char *lit)
+{
+    size_t i;
+    for (i = 0; i < alen; i++) {
+        unsigned char c = a[i];
+        unsigned char d = (unsigned char) lit[i];
+        if (d == '\0') { return 0; }
+        if (c >= 'A' && c <= 'Z') { c = (unsigned char) (c + ('a' - 'A')); }
+        if (c != d) { return 0; }
+    }
+    return lit[alen] == '\0';
+}
+
+/* Parse bounded HTML presentational color (#rgb, #rrggbb, bare 6-hex, or
+ * standard HTML4 named color) into libcss AARRGGBB. */
+static int pcore_parse_html_color(dom_string *attr, css_color *out_color)
+{
+    static const struct {
+        const char *name;
+        uint32_t rgb;
+    } k_named_colors[] = {
+        { "black",   0x000000UL }, { "silver",  0xc0c0c0UL },
+        { "gray",    0x808080UL }, { "grey",    0x808080UL },
+        { "white",   0xffffffUL }, { "maroon",  0x800000UL },
+        { "red",     0xff0000UL }, { "purple",  0x800080UL },
+        { "fuchsia", 0xff00ffUL }, { "green",   0x008000UL },
+        { "lime",    0x00ff00UL }, { "olive",   0x808000UL },
+        { "yellow",  0xffff00UL }, { "navy",    0x000080UL },
+        { "blue",    0x0000ffUL }, { "teal",    0x008080UL },
+        { "aqua",    0x00ffffUL }, { "orange",  0xffa500UL }
+    };
+    const unsigned char *text;
+    size_t size;
+    size_t start;
+    size_t end;
+    size_t len;
+    size_t i;
+
+    if (attr == NULL || out_color == NULL) { return 0; }
+    size = dom_string_byte_length(attr);
+    if (size == 0 || size > 64) { return 0; }
+    text = (const unsigned char *) dom_string_data(attr);
+    start = 0;
+    end = size;
+    while (start < end && (text[start] == ' ' || text[start] == '\t' ||
+            text[start] == '\n' || text[start] == '\r' || text[start] == '\f')) {
+        start++;
+    }
+    while (end > start && (text[end - 1] == ' ' || text[end - 1] == '\t' ||
+            text[end - 1] == '\n' || text[end - 1] == '\r' || text[end - 1] == '\f')) {
+        end--;
+    }
+    len = end - start;
+    if (len == 0) { return 0; }
+    for (i = 0; i < sizeof(k_named_colors) / sizeof(k_named_colors[0]); i++) {
+        if (pcore_ascii_ci_eq(text + start, len, k_named_colors[i].name)) {
+            *out_color = (css_color) (0xff000000UL | k_named_colors[i].rgb);
+            return 1;
+        }
+    }
+    if (text[start] == '#') {
+        start++;
+        len--;
+    }
+    if (len == 3) {
+        int r = pcore_hex_digit(text[start]);
+        int g = pcore_hex_digit(text[start + 1]);
+        int b = pcore_hex_digit(text[start + 2]);
+        if (r >= 0 && g >= 0 && b >= 0) {
+            *out_color = (css_color) (0xff000000UL |
+                    ((uint32_t) (r * 17) << 16) |
+                    ((uint32_t) (g * 17) << 8) |
+                    (uint32_t) (b * 17));
+            return 1;
+        }
+    } else if (len == 6) {
+        int d[6];
+        for (i = 0; i < 6; i++) {
+            d[i] = pcore_hex_digit(text[start + i]);
+            if (d[i] < 0) { return 0; }
+        }
+        *out_color = (css_color) (0xff000000UL |
+                ((uint32_t) ((d[0] << 4) | d[1]) << 16) |
+                ((uint32_t) ((d[2] << 4) | d[3]) << 8) |
+                (uint32_t) ((d[4] << 4) | d[5]));
+        return 1;
+    }
+    return 0;
+}
+
+static int pcore_parse_nonneg_px(dom_string *attr, css_hint_length *length)
+{
+    css_hint_length parsed;
+    if (!pcore_image_dimension(attr, &parsed) || parsed.unit != CSS_UNIT_PX) {
+        return 0;
+    }
+    *length = parsed;
+    return 1;
+}
+
+static dom_node *pcore_find_enclosing_table(dom_node *cell_node)
+{
+    dom_node *cur;
+    dom_node *parent;
+    int depth;
+
+    cur = cell_node;
+    dom_node_ref(cur);
+    for (depth = 0; depth < 3; depth++) {
+        parent = NULL;
+        if (dom_node_get_parent_node(cur, &parent) != DOM_NO_ERR ||
+                parent == NULL) {
+            dom_node_unref(cur);
+            return NULL;
+        }
+        dom_node_unref(cur);
+        if (pcore_node_name_is(parent, "table")) {
+            return parent;
+        }
+        if (!pcore_node_name_is(parent, "tr") &&
+                !pcore_node_name_is(parent, "tbody") &&
+                !pcore_node_name_is(parent, "thead") &&
+                !pcore_node_name_is(parent, "tfoot")) {
+            dom_node_unref(parent);
+            return NULL;
+        }
+        cur = parent;
+    }
+    dom_node_unref(cur);
+    return NULL;
+}
+
 static css_error node_presentational_hint(void *pw, void *node,
         uint32_t *nhints, css_hint **hints)
 {
     pcore_select_pw *state;
-    dom_string *attr_names[2];
+    dom_node *n;
     dom_string *attr;
     dom_exception err;
     css_hint *hint;
-    int index;
+    int is_img;
+    int is_table;
+    int is_cell;
+    int is_tr;
+    int is_tsection;
+    int is_body;
+    int is_hr;
+    int is_center;
+    int allow_dim;
+    int allow_bgcolor;
+    int allow_text_align;
+    int allow_valign;
 
     *nhints = 0;
     *hints = NULL;
     state = (pcore_select_pw *) pw;
-    if (state == NULL || !pcore_node_name_is((dom_node *) node, "img")) {
+    n = (dom_node *) node;
+    if (state == NULL || n == NULL) {
+        return CSS_OK;
+    }
+    is_img = pcore_node_name_is(n, "img");
+    is_table = !is_img && pcore_node_name_is(n, "table");
+    is_cell = !is_img && !is_table &&
+            (pcore_node_name_is(n, "td") || pcore_node_name_is(n, "th"));
+    is_tr = !is_img && !is_table && !is_cell && pcore_node_name_is(n, "tr");
+    is_tsection = !is_img && !is_table && !is_cell && !is_tr &&
+            (pcore_node_name_is(n, "tbody") ||
+             pcore_node_name_is(n, "thead") ||
+             pcore_node_name_is(n, "tfoot"));
+    is_body = !is_img && !is_table && !is_cell && !is_tr && !is_tsection &&
+            pcore_node_name_is(n, "body");
+    is_hr = !is_img && !is_table && !is_cell && !is_tr && !is_tsection &&
+            !is_body && pcore_node_name_is(n, "hr");
+    is_center = !is_img && !is_table && !is_cell && !is_tr && !is_tsection &&
+            !is_body && !is_hr && pcore_node_name_is(n, "center");
+
+    allow_dim = is_img || is_table || is_cell || is_hr;
+    allow_bgcolor = is_body || is_table || is_tsection || is_tr || is_cell;
+    allow_valign = is_tsection || is_tr || is_cell;
+    allow_text_align = is_cell || is_tr || is_tsection ||
+            pcore_node_name_is(n, "div") || pcore_node_name_is(n, "p") ||
+            pcore_node_name_is(n, "caption") ||
+            pcore_node_name_is(n, "h1") || pcore_node_name_is(n, "h2") ||
+            pcore_node_name_is(n, "h3") || pcore_node_name_is(n, "h4") ||
+            pcore_node_name_is(n, "h5") || pcore_node_name_is(n, "h6");
+
+    if (!allow_dim && !allow_bgcolor && !allow_valign && !allow_text_align &&
+            !is_center) {
         return CSS_OK;
     }
     if (pcore_ensure_select_strings() != 0) {
         return CSS_NOMEM;
     }
-    attr_names[0] = g_pcore_str_width;
-    attr_names[1] = g_pcore_str_height;
-    memset(state->image_hints, 0, sizeof(state->image_hints));
-    for (index = 0; index < 2; index++) {
-        attr = NULL;
-        err = dom_element_get_attribute((dom_element *) node,
-                attr_names[index], &attr);
-        if (err != DOM_NO_ERR) {
+    memset(state->pres_hints, 0, sizeof(state->pres_hints));
+
+    if (is_center) {
+        hint = &state->pres_hints[(*nhints)++];
+        hint->prop = CSS_PROP_TEXT_ALIGN;
+        hint->status = CSS_TEXT_ALIGN_LIBCSS_CENTER;
+    }
+
+    if (allow_dim) {
+        dom_string *attr_names[2];
+        int index;
+        attr_names[0] = g_pcore_str_width;
+        attr_names[1] = g_pcore_str_height;
+        for (index = 0; index < 2; index++) {
+            attr = NULL;
+            err = dom_element_get_attribute((dom_element *) n,
+                    attr_names[index], &attr);
+            if (err != DOM_NO_ERR) {
+                if (attr != NULL) { dom_string_unref(attr); }
+                return err == DOM_NO_MEM_ERR ? CSS_NOMEM : CSS_INVALID;
+            }
+            if (attr != NULL && *nhints < 12) {
+                hint = &state->pres_hints[*nhints];
+                if (pcore_image_dimension(attr, &hint->data.length)) {
+                    hint->prop = index == 0 ? CSS_PROP_WIDTH : CSS_PROP_HEIGHT;
+                    hint->status = index == 0 ? CSS_WIDTH_SET : CSS_HEIGHT_SET;
+                    (*nhints)++;
+                }
+            }
             if (attr != NULL) { dom_string_unref(attr); }
-            return err == DOM_NO_MEM_ERR ? CSS_NOMEM : CSS_INVALID;
         }
-        hint = &state->image_hints[*nhints];
-        if (attr != NULL && pcore_image_dimension(attr, &hint->data.length)) {
-            hint->prop = index == 0 ? CSS_PROP_WIDTH : CSS_PROP_HEIGHT;
-            hint->status = index == 0 ? CSS_WIDTH_SET : CSS_HEIGHT_SET;
-            (*nhints)++;
+    }
+
+    if (allow_bgcolor && *nhints < 12) {
+        attr = NULL;
+        err = dom_element_get_attribute((dom_element *) n,
+                g_pcore_str_bgcolor, &attr);
+        if (err == DOM_NO_ERR && attr != NULL) {
+            css_color bg = 0;
+            if (pcore_parse_html_color(attr, &bg)) {
+                hint = &state->pres_hints[(*nhints)++];
+                hint->prop = CSS_PROP_BACKGROUND_COLOR;
+                hint->status = CSS_BACKGROUND_COLOR_COLOR;
+                hint->data.color = bg;
+            }
         }
         if (attr != NULL) { dom_string_unref(attr); }
     }
-    if (*nhints != 0) { *hints = state->image_hints; }
+
+    if ((allow_text_align || is_table) && *nhints < 11) {
+        attr = NULL;
+        err = dom_element_get_attribute((dom_element *) n,
+                g_pcore_str_align, &attr);
+        if (err == DOM_NO_ERR && attr != NULL) {
+            const unsigned char *d = (const unsigned char *) dom_string_data(attr);
+            size_t l = dom_string_byte_length(attr);
+            while (l > 0 && (*d == ' ' || *d == '\t' || *d == '\r' || *d == '\n')) {
+                d++; l--;
+            }
+            while (l > 0 && (d[l - 1] == ' ' || d[l - 1] == '\t' ||
+                    d[l - 1] == '\r' || d[l - 1] == '\n')) {
+                l--;
+            }
+            if (is_table) {
+                if (pcore_ascii_ci_eq(d, l, "center") && *nhints + 2 <= 12) {
+                    hint = &state->pres_hints[(*nhints)++];
+                    hint->prop = CSS_PROP_MARGIN_LEFT;
+                    hint->status = CSS_MARGIN_AUTO;
+                    hint = &state->pres_hints[(*nhints)++];
+                    hint->prop = CSS_PROP_MARGIN_RIGHT;
+                    hint->status = CSS_MARGIN_AUTO;
+                } else if (pcore_ascii_ci_eq(d, l, "left")) {
+                    hint = &state->pres_hints[(*nhints)++];
+                    hint->prop = CSS_PROP_FLOAT;
+                    hint->status = CSS_FLOAT_LEFT;
+                } else if (pcore_ascii_ci_eq(d, l, "right")) {
+                    hint = &state->pres_hints[(*nhints)++];
+                    hint->prop = CSS_PROP_FLOAT;
+                    hint->status = CSS_FLOAT_RIGHT;
+                }
+            } else {
+                uint8_t ta = 0;
+                if (pcore_ascii_ci_eq(d, l, "left")) {
+                    ta = CSS_TEXT_ALIGN_LEFT;
+                } else if (pcore_ascii_ci_eq(d, l, "right")) {
+                    ta = CSS_TEXT_ALIGN_RIGHT;
+                } else if (pcore_ascii_ci_eq(d, l, "center") ||
+                        pcore_ascii_ci_eq(d, l, "middle")) {
+                    ta = CSS_TEXT_ALIGN_LIBCSS_CENTER;
+                } else if (pcore_ascii_ci_eq(d, l, "justify")) {
+                    ta = CSS_TEXT_ALIGN_JUSTIFY;
+                }
+                if (ta != 0) {
+                    hint = &state->pres_hints[(*nhints)++];
+                    hint->prop = CSS_PROP_TEXT_ALIGN;
+                    hint->status = ta;
+                }
+            }
+        }
+        if (attr != NULL) { dom_string_unref(attr); }
+    }
+
+    if (allow_valign && *nhints < 12) {
+        attr = NULL;
+        err = dom_element_get_attribute((dom_element *) n,
+                g_pcore_str_valign, &attr);
+        if (err == DOM_NO_ERR && attr != NULL) {
+            const unsigned char *d = (const unsigned char *) dom_string_data(attr);
+            size_t l = dom_string_byte_length(attr);
+            uint8_t va = 0;
+            while (l > 0 && (*d == ' ' || *d == '\t' || *d == '\r' || *d == '\n')) {
+                d++; l--;
+            }
+            while (l > 0 && (d[l - 1] == ' ' || d[l - 1] == '\t' ||
+                    d[l - 1] == '\r' || d[l - 1] == '\n')) {
+                l--;
+            }
+            if (pcore_ascii_ci_eq(d, l, "top")) {
+                va = CSS_VERTICAL_ALIGN_TOP;
+            } else if (pcore_ascii_ci_eq(d, l, "middle")) {
+                va = CSS_VERTICAL_ALIGN_MIDDLE;
+            } else if (pcore_ascii_ci_eq(d, l, "bottom")) {
+                va = CSS_VERTICAL_ALIGN_BOTTOM;
+            } else if (pcore_ascii_ci_eq(d, l, "baseline")) {
+                va = CSS_VERTICAL_ALIGN_BASELINE;
+            }
+            if (va != 0) {
+                hint = &state->pres_hints[(*nhints)++];
+                hint->prop = CSS_PROP_VERTICAL_ALIGN;
+                hint->status = va;
+            }
+        }
+        if (attr != NULL) { dom_string_unref(attr); }
+    }
+
+    if (is_table && *nhints < 12) {
+        attr = NULL;
+        err = dom_element_get_attribute((dom_element *) n,
+                g_pcore_str_cellspacing, &attr);
+        if (err == DOM_NO_ERR && attr != NULL) {
+            css_hint_length sp;
+            if (pcore_parse_nonneg_px(attr, &sp)) {
+                hint = &state->pres_hints[(*nhints)++];
+                hint->prop = CSS_PROP_BORDER_SPACING;
+                hint->status = CSS_BORDER_SPACING_SET;
+                hint->data.position.h = sp;
+                hint->data.position.v = sp;
+            }
+        }
+        if (attr != NULL) { dom_string_unref(attr); }
+    }
+
+    if (is_cell && *nhints + 4 <= 12) {
+        dom_node *tbl = pcore_find_enclosing_table(n);
+        if (tbl != NULL) {
+            attr = NULL;
+            err = dom_element_get_attribute((dom_element *) tbl,
+                    g_pcore_str_cellpadding, &attr);
+            if (err == DOM_NO_ERR && attr != NULL) {
+                css_hint_length pad;
+                if (pcore_parse_nonneg_px(attr, &pad)) {
+                    static const uint32_t k_pad_props[4] = {
+                        CSS_PROP_PADDING_TOP, CSS_PROP_PADDING_RIGHT,
+                        CSS_PROP_PADDING_BOTTOM, CSS_PROP_PADDING_LEFT
+                    };
+                    int p;
+                    for (p = 0; p < 4; p++) {
+                        hint = &state->pres_hints[(*nhints)++];
+                        hint->prop = k_pad_props[p];
+                        hint->status = CSS_PADDING_SET;
+                        hint->data.length = pad;
+                    }
+                }
+            }
+            if (attr != NULL) { dom_string_unref(attr); }
+            dom_node_unref(tbl);
+        }
+    }
+
+    if (*nhints != 0) { *hints = state->pres_hints; }
     return CSS_OK;
 }
 
@@ -1842,17 +2220,22 @@ cleanup:
  * has something sane to work with. Expanded as later milestones need it. */
 static const char PCORE_UA_CSS[] =
     "html, body, div, p, h1, h2, h3, h4, h5, h6, ul, ol, dl, dd, dt,"
-    " blockquote, pre, form, fieldset, address, hr,"
-    " header, footer, section, article, nav, aside, main, figure"
+    " blockquote, pre, form, fieldset, address, hr, center,"
+    " header, footer, section, article, nav, aside, main, figure,"
+    " figcaption, hgroup, search, legend, noscript"
     " { display: block; }\n"
-    "table { display: table; }\n"
+    "table { display: table; border-collapse: separate; border-spacing: 2px;"
+    " text-align: left; }\n"
+    "caption { display: table-caption; text-align: center; }\n"
+    "colgroup { display: table-column-group; }\n"
+    "col { display: table-column; }\n"
     "thead { display: table-header-group; }\n"
     "tbody { display: table-row-group; }\n"
     "tfoot { display: table-footer-group; }\n"
     "tr { display: table-row; }\n"
-    "td, th { display: table-cell; }\n"
+    "td, th { display: table-cell; vertical-align: inherit; }\n"
     "th { font-weight: bold; }\n"
-    "head, title, meta, link, style, script, base { display: none; }\n"
+    "head, title, meta, link, style, script, base, template { display: none; }\n"
     "[hidden] { display: none; }\n"
     "details, dialog { display: block; }\n"
     "summary { display: list-item; }\n"
@@ -1866,9 +2249,17 @@ static const char PCORE_UA_CSS[] =
     "ul ul { list-style-type: circle; }\n"
     "ul ul ul { list-style-type: square; }\n"
     "ol ul, ul ol, ul ul, ol ol { margin-top: 0; margin-bottom: 0; }\n"
+    "dd { margin-left: 40px; }\n"
+    "blockquote { margin-left: 40px; margin-right: 40px; }\n"
+    "hr { border: 1px inset; margin-top: 0.5em; margin-bottom: 0.5em; }\n"
     "b, strong { font-weight: bold; }\n"
     "i, em { font-style: italic; }\n"
-    "a { color: #0000ee; text-decoration: underline; }\n"
+    "code, kbd, samp, tt { font-family: monospace; }\n"
+    "s, strike, del { text-decoration: line-through; }\n"
+    "u, ins { text-decoration: underline; }\n"
+    "small { font-size: smaller; }\n"
+    "sub { vertical-align: sub; font-size: smaller; }\n"
+    "sup { vertical-align: super; font-size: smaller; }\n"
     "a { color: #0000ee; text-decoration: underline; }\n"
     "input[type=hidden] { display: none; }\n"
     "input[type=button], input[type=reset], input[type=submit], button {"
@@ -1888,11 +2279,127 @@ static const char PCORE_UA_CSS[] =
     "h2 { font-size: 1.5em; }\n"
     "h3 { font-size: 1.17em; }\n";
 
+static int pcore_color_luma(COLORREF color)
+{
+    return (299 * (int) GetRValue(color) +
+            587 * (int) GetGValue(color) +
+            114 * (int) GetBValue(color)) / 1000;
+}
+
+static int pcore_color_luma_diff(COLORREF a, COLORREF b)
+{
+    int diff;
+
+    diff = pcore_color_luma(a) - pcore_color_luma(b);
+    return diff < 0 ? -diff : diff;
+}
+
+static void pcore_format_hex_color(COLORREF color, char out[8])
+{
+    static const char hex[] = "0123456789abcdef";
+    unsigned int r;
+    unsigned int g;
+    unsigned int b;
+
+    r = (unsigned int) GetRValue(color);
+    g = (unsigned int) GetGValue(color);
+    b = (unsigned int) GetBValue(color);
+    out[0] = '#';
+    out[1] = hex[(r >> 4) & 0x0fu];
+    out[2] = hex[r & 0x0fu];
+    out[3] = hex[(g >> 4) & 0x0fu];
+    out[4] = hex[g & 0x0fu];
+    out[5] = hex[(b >> 4) & 0x0fu];
+    out[6] = hex[b & 0x0fu];
+    out[7] = '\0';
+}
+
+/* Resolve WM6 system button colors for UA-origin default button rules, falling
+ * back to classic readable grays whenever an OEM/custom theme lacks contrast. */
+static void pcore_resolve_button_theme(COLORREF *out_face, COLORREF *out_text,
+        COLORREF *out_disabled_face, COLORREF *out_disabled_text)
+{
+    COLORREF face;
+    COLORREF text;
+    COLORREF gray;
+
+    face = GetSysColor(COLOR_BTNFACE);
+    text = GetSysColor(COLOR_BTNTEXT);
+    if (pcore_color_luma_diff(face, text) < 80) {
+        face = RGB(217, 217, 217);
+        text = RGB(0, 0, 0);
+    }
+    gray = GetSysColor(COLOR_GRAYTEXT);
+    if (gray == face || pcore_color_luma_diff(face, gray) < 40) {
+        gray = pcore_color_luma(face) >= 128 ?
+                RGB(102, 102, 102) : RGB(170, 170, 170);
+    }
+    *out_face = face;
+    *out_text = text;
+    *out_disabled_face = face;
+    *out_disabled_text = gray;
+}
+
 static HANDLE pcore_get_ua_sheet(void)
 {
-    if (g_pcore_ua_sheet == NULL) {
-        g_pcore_ua_sheet = PCore_ParseCSS(PCORE_UA_CSS, 0,
-                "positron:ua-default.css");
+    COLORREF face;
+    COLORREF text;
+    COLORREF disabled_face;
+    COLORREF disabled_text;
+    char ua_buffer[sizeof(PCORE_UA_CSS) + 512];
+    char hex_face[8];
+    char hex_text[8];
+    char hex_dis_face[8];
+    char hex_dis_text[8];
+    HANDLE sheet;
+
+    pcore_resolve_button_theme(&face, &text, &disabled_face, &disabled_text);
+    if (g_pcore_ua_sheet != NULL && g_pcore_ua_colors_valid &&
+            g_pcore_ua_face == face && g_pcore_ua_text == text &&
+            g_pcore_ua_disabled_face == disabled_face &&
+            g_pcore_ua_disabled_text == disabled_text) {
+        return g_pcore_ua_sheet;
+    }
+    pcore_format_hex_color(face, hex_face);
+    pcore_format_hex_color(text, hex_text);
+    pcore_format_hex_color(disabled_face, hex_dis_face);
+    pcore_format_hex_color(disabled_text, hex_dis_text);
+    strcpy(ua_buffer, PCORE_UA_CSS);
+    strcat(ua_buffer,
+            "input[type=button], input[type=reset], input[type=submit], button {"
+            " background-color:");
+    strcat(ua_buffer, hex_face);
+    strcat(ua_buffer, "; color:");
+    strcat(ua_buffer, hex_text);
+    strcat(ua_buffer, "; border-color:");
+    strcat(ua_buffer, hex_face);
+    strcat(ua_buffer, "; }\n"
+            "input[type=button]:active, input[type=reset]:active,"
+            " input[type=submit]:active, button:active {"
+            " border-style:inset; }\n"
+            "input[disabled], button[disabled] { background-color:");
+    strcat(ua_buffer, hex_dis_face);
+    strcat(ua_buffer, "; color:");
+    strcat(ua_buffer, hex_dis_text);
+    strcat(ua_buffer, "; }\n");
+    sheet = PCore_ParseCSS(ua_buffer, 0, "positron:ua-default.css");
+    if (sheet == NULL) {
+        /* Fallback to static UA CSS if dynamic themed parse fails. */
+        if (g_pcore_ua_sheet != NULL) {
+            return g_pcore_ua_sheet;
+        }
+        sheet = PCore_ParseCSS(PCORE_UA_CSS, 0, "positron:ua-default.css");
+    }
+    if (sheet != NULL) {
+        if (g_pcore_ua_sheet != NULL) {
+            PCore_FreeStylesheet(g_pcore_ua_sheet);
+        }
+        g_pcore_ua_sheet = sheet;
+        g_pcore_ua_face = face;
+        g_pcore_ua_text = text;
+        g_pcore_ua_disabled_face = disabled_face;
+        g_pcore_ua_disabled_text = disabled_text;
+        g_pcore_ua_colors_valid = 1;
     }
     return g_pcore_ua_sheet;
 }
@@ -1904,6 +2411,7 @@ void pcore_select_shutdown(void)
         PCore_FreeStylesheet(g_pcore_ua_sheet);
         g_pcore_ua_sheet = NULL;
     }
+    g_pcore_ua_colors_valid = 0;
     if (g_pcore_str_width != NULL) {
         dom_string_unref(g_pcore_str_width);
         g_pcore_str_width = NULL;
@@ -1911,6 +2419,26 @@ void pcore_select_shutdown(void)
     if (g_pcore_str_height != NULL) {
         dom_string_unref(g_pcore_str_height);
         g_pcore_str_height = NULL;
+    }
+    if (g_pcore_str_bgcolor != NULL) {
+        dom_string_unref(g_pcore_str_bgcolor);
+        g_pcore_str_bgcolor = NULL;
+    }
+    if (g_pcore_str_align != NULL) {
+        dom_string_unref(g_pcore_str_align);
+        g_pcore_str_align = NULL;
+    }
+    if (g_pcore_str_valign != NULL) {
+        dom_string_unref(g_pcore_str_valign);
+        g_pcore_str_valign = NULL;
+    }
+    if (g_pcore_str_cellspacing != NULL) {
+        dom_string_unref(g_pcore_str_cellspacing);
+        g_pcore_str_cellspacing = NULL;
+    }
+    if (g_pcore_str_cellpadding != NULL) {
+        dom_string_unref(g_pcore_str_cellpadding);
+        g_pcore_str_cellpadding = NULL;
     }
     if (g_pcore_str_href != NULL) {
         dom_string_unref(g_pcore_str_href);
@@ -2019,7 +2547,7 @@ static int pcore_style_subtree(css_select_ctx *ctx, pcore_select_pw *pw,
         const css_media *media, dom_node *node,
         const css_computed_style *parent_style, dom_string *style_name,
         const char *document_url, PCoreResolveUrlFn resolve,
-        void *resolve_pw)
+        void *resolve_pw, const struct pcore_css_doc_vars *doc_vars)
 {
     css_select_results *results = NULL;
     css_computed_style *node_style = NULL;
@@ -2038,10 +2566,10 @@ static int pcore_style_subtree(css_select_ctx *ctx, pcore_select_pw *pw,
         }
     }
     if (style_value != NULL) {
-        inline_style = pcore_parse_inline_css_internal(
+        inline_style = pcore_parse_inline_css_vars(
                 (const char *) dom_string_data(style_value),
                 (unsigned int) dom_string_byte_length(style_value),
-                document_url, resolve, resolve_pw, &done);
+                document_url, resolve, resolve_pw, doc_vars, &done);
         dom_string_unref(style_value);
         if (inline_style != NULL && done != CSS_OK) {
             css_stylesheet_destroy(inline_style);
@@ -2106,7 +2634,8 @@ static int pcore_style_subtree(css_select_ctx *ctx, pcore_select_pw *pw,
         if (dom_node_get_node_type(child, &type) == DOM_NO_ERR &&
                 type == DOM_ELEMENT_NODE) {
             if (pcore_style_subtree(ctx, pw, media, child, node_style,
-                    style_name, document_url, resolve, resolve_pw) != 0) {
+                    style_name, document_url, resolve, resolve_pw,
+                    doc_vars) != 0) {
                 dom_node_unref(child);
                 return 1;
             }
@@ -2125,10 +2654,10 @@ static int pcore_style_subtree(css_select_ctx *ctx, pcore_select_pw *pw,
 /* External CSS bytes belong to their document. Completed, import-free parsed
  * sheets can also survive a style pass: media, class and interaction selection
  * still run every time. Import trees retain per-pass ownership. */
-#define PCORE_STYLESHEET_CACHE_MAX 32
-#define PCORE_STYLESHEET_CACHE_ENTRY_MAX (256 * 1024)
-#define PCORE_STYLESHEET_CACHE_BYTES_MAX (512 * 1024)
-#define PCORE_STYLESHEET_PARSED_BYTES_MAX (1024 * 1024)
+#define PCORE_STYLESHEET_CACHE_MAX 48
+#define PCORE_STYLESHEET_CACHE_ENTRY_MAX (512 * 1024)
+#define PCORE_STYLESHEET_CACHE_BYTES_MAX (1536 * 1024)
+#define PCORE_STYLESHEET_PARSED_BYTES_MAX (1536 * 1024)
 
 typedef struct pcore_stylesheet_resource {
     struct pcore_stylesheet_resource *next;
@@ -2322,6 +2851,7 @@ typedef struct pcore_collect_ctx {
     const char     *url_stack[16];
     pcore_stylesheet_cache *cache; /* per-document external CSS bytes */
     pcore_collect_scratch *scratch; /* one buffer set, not one per DFS frame */
+    struct pcore_css_doc_vars *doc_vars; /* document-wide :root/html vars */
     dom_string     *style_name; /* interned "style" */
     dom_string     *link_name;  /* interned "link"  */
     dom_string     *rel_name;   /* interned "rel"   */
@@ -2413,6 +2943,11 @@ static css_stylesheet *pcore_record_css_sheet(pcore_collect_ctx *cc,
     if (*cc->n >= cc->max || data == NULL || len < 0) {
         return NULL;
     }
+    if (cache_allowed && cc->doc_vars != NULL &&
+            pcore_css_doc_vars_has_other_source(cc->doc_vars, url) &&
+            pcore_css_has_var_call(data, (unsigned int) len)) {
+        cache_allowed = 0;
+    }
     entry = cache_allowed ?
             pcore_stylesheet_cache_find(cc->cache, url) : NULL;
     if (entry != NULL && (entry->len != len ||
@@ -2448,10 +2983,11 @@ static css_stylesheet *pcore_record_css_sheet(pcore_collect_ctx *cc,
     pcore_css_resolve_recorder_init(&recorder);
     /* The parser's legacy zero-length shorthand uses strlen. Do not inspect
      * any callback byte when the explicitly fetched length is zero. */
-    sheet = pcore_parse_css_recorded(len ? data : "", (unsigned int) len, url,
-            cc->resolve, cc->pw,
+    sheet = pcore_parse_css_recorded_vars(len ? data : "", (unsigned int) len,
+            url, cc->resolve, cc->pw,
             (cache_allowed && len > 0 && cc->global_entries != NULL) ?
-            &recorder : NULL, done);
+            &recorder : NULL,
+            cache_allowed ? NULL : cc->doc_vars, done);
     if (sheet != NULL) {
         int stored_global = 0;
 
@@ -2625,14 +3161,287 @@ static int pcore_rel_has_token(dom_string *rel, const char *token)
     return 0;
 }
 
+/* Collect document-wide :root/html custom properties before parsing any
+ * author sheet so earlier stylesheets (e.g. /application.css before
+ * /system-system.css or <head><style> before <body><style>) can expand
+ * var(--...) across stylesheet boundaries. Reads only inline <style> text
+ * and already-cached external bytes (never triggers extra fetch calls). */
+static int pcore_import_media_is_dark_or_contrast(const char *css,
+        unsigned int start, unsigned int end)
+{
+    unsigned int i;
+
+    for (i = start; i + 4U <= end; i++) {
+        char c0 = css[i];
+        if (c0 >= 'A' && c0 <= 'Z') { c0 = (char) (c0 + ('a' - 'A')); }
+        if (c0 == 'd' && i + 4U <= end) {
+            char c1 = css[i + 1U];
+            char c2 = css[i + 2U];
+            char c3 = css[i + 3U];
+            if (c1 >= 'A' && c1 <= 'Z') { c1 = (char) (c1 + ('a' - 'A')); }
+            if (c2 >= 'A' && c2 <= 'Z') { c2 = (char) (c2 + ('a' - 'A')); }
+            if (c3 >= 'A' && c3 <= 'Z') { c3 = (char) (c3 + ('a' - 'A')); }
+            if (c1 == 'a' && c2 == 'r' && c3 == 'k') {
+                return 1;
+            }
+        } else if (c0 == 'c' && i + 8U <= end) {
+            static const char k_contrast[] = "contrast";
+            unsigned int k;
+            int match = 1;
+            for (k = 0; k < 8U; k++) {
+                char ch = css[i + k];
+                if (ch >= 'A' && ch <= 'Z') { ch = (char) (ch + ('a' - 'A')); }
+                if (ch != k_contrast[k]) { match = 0; break; }
+            }
+            if (match) {
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
+
+static void pcore_collect_cached_css_vars(pcore_collect_ctx *cc,
+        const char *data, unsigned int len, const char *base_url,
+        const char *source_url, int depth)
+{
+    unsigned int i = 0;
+
+    if (cc == NULL || cc->doc_vars == NULL || data == NULL || len == 0) {
+        return;
+    }
+    /* Follow top-level unconditional cached @import rules (e.g. Lobsters
+     * system-system.css -> light-normal.css) before collecting own vars. */
+    if (depth < 4 && cc->cache != NULL && cc->scratch != NULL) {
+        while (i < len) {
+            while (i < len && (data[i] == ' ' || data[i] == '\t' ||
+                    data[i] == '\r' || data[i] == '\n' || data[i] == '\f')) {
+                i++;
+            }
+            if (i + 1U < len && data[i] == '/' && data[i + 1U] == '*') {
+                i += 2U;
+                while (i + 1U < len &&
+                        !(data[i] == '*' && data[i + 1U] == '/')) {
+                    i++;
+                }
+                if (i + 1U < len) { i += 2U; }
+                continue;
+            }
+            if (i >= len || data[i] != '@') {
+                break;
+            }
+            if (i + 7U < len &&
+                    (data[i + 1U] == 'i' || data[i + 1U] == 'I') &&
+                    (data[i + 2U] == 'm' || data[i + 2U] == 'M') &&
+                    (data[i + 3U] == 'p' || data[i + 3U] == 'P') &&
+                    (data[i + 4U] == 'o' || data[i + 4U] == 'O') &&
+                    (data[i + 5U] == 'r' || data[i + 5U] == 'R') &&
+                    (data[i + 6U] == 't' || data[i + 6U] == 'T')) {
+                unsigned int p = i + 7U;
+                unsigned int stmt_end;
+                unsigned int ref_start = 0;
+                unsigned int ref_end = 0;
+                unsigned int media_start = 0;
+                char q = 0;
+
+                while (p < len && (data[p] == ' ' || data[p] == '\t' ||
+                        data[p] == '\r' || data[p] == '\n')) {
+                    p++;
+                }
+                if (p + 4U < len &&
+                        (data[p] == 'u' || data[p] == 'U') &&
+                        (data[p + 1U] == 'r' || data[p + 1U] == 'R') &&
+                        (data[p + 2U] == 'l' || data[p + 2U] == 'L') &&
+                        data[p + 3U] == '(') {
+                    p += 4U;
+                    while (p < len && (data[p] == ' ' || data[p] == '\t')) {
+                        p++;
+                    }
+                    if (p < len && (data[p] == '"' || data[p] == '\'')) {
+                        q = data[p++];
+                        ref_start = p;
+                        while (p < len && data[p] != q) { p++; }
+                        ref_end = p;
+                        if (p < len) { p++; }
+                    } else {
+                        ref_start = p;
+                        while (p < len && data[p] != ')' &&
+                                data[p] != ' ' && data[p] != '\t') {
+                            p++;
+                        }
+                        ref_end = p;
+                    }
+                    while (p < len && data[p] != ')') { p++; }
+                    if (p < len) { p++; }
+                } else if (p < len && (data[p] == '"' || data[p] == '\'')) {
+                    q = data[p++];
+                    ref_start = p;
+                    while (p < len && data[p] != q) { p++; }
+                    ref_end = p;
+                    if (p < len) { p++; }
+                }
+                media_start = p;
+                stmt_end = p;
+                while (stmt_end < len && data[stmt_end] != ';' &&
+                        data[stmt_end] != '{') {
+                    stmt_end++;
+                }
+                if (ref_end > ref_start &&
+                        !pcore_import_media_is_dark_or_contrast(data,
+                                media_start, stmt_end)) {
+                    unsigned int rl = ref_end - ref_start;
+                    char ref_buf[512];
+                    char url_buf[1024];
+                    if (rl < sizeof(ref_buf)) {
+                        memcpy(ref_buf, data + ref_start, rl);
+                        ref_buf[rl] = '\0';
+                        if (pcore_resolve_css_url(cc, base_url, ref_buf,
+                                url_buf, (int) sizeof(url_buf)) == 0) {
+                            pcore_stylesheet_resource *imp =
+                                    pcore_stylesheet_cache_find(cc->cache,
+                                            url_buf);
+                            if (imp != NULL && imp->data != NULL &&
+                                    imp->len > 0) {
+                                pcore_collect_cached_css_vars(cc, imp->data,
+                                        (unsigned int) imp->len, url_buf,
+                                        url_buf, depth + 1);
+                            }
+                        }
+                    }
+                }
+                i = (stmt_end < len && data[stmt_end] == ';') ?
+                        stmt_end + 1U : stmt_end;
+                continue;
+            }
+            /* Skip other prelude at-rules like @charset / @namespace */
+            while (i < len && data[i] != ';' && data[i] != '{') { i++; }
+            if (i < len && data[i] == ';') {
+                i++;
+                continue;
+            }
+            break;
+        }
+    }
+    pcore_css_doc_vars_collect(cc->doc_vars, data, len, source_url);
+}
+
+static void pcore_collect_doc_vars(pcore_collect_ctx *cc, dom_node *node)
+{
+    dom_node *child;
+    dom_node_type type;
+    dom_string *name;
+    dom_exception err;
+
+    if (cc == NULL || cc->doc_vars == NULL || node == NULL) {
+        return;
+    }
+    err = dom_node_get_node_type(node, &type);
+    if (err == DOM_NO_ERR && type == DOM_ELEMENT_NODE) {
+        bool is_style = false;
+        bool is_link = false;
+
+        err = dom_node_get_node_name(node, &name);
+        if (err == DOM_NO_ERR && name != NULL) {
+            is_style = dom_string_caseless_isequal(name, cc->style_name);
+            if (!is_style && cc->link_name != NULL) {
+                is_link = dom_string_caseless_isequal(name, cc->link_name);
+            }
+            dom_string_unref(name);
+        }
+        if (is_style) {
+            dom_string *css = NULL;
+            if (dom_node_get_text_content(node, &css) == DOM_NO_ERR &&
+                    css != NULL) {
+                pcore_collect_cached_css_vars(cc, dom_string_data(css),
+                        (unsigned int) dom_string_byte_length(css),
+                        (cc->document_url != NULL) ? cc->document_url :
+                        "positron:inline-style", NULL, 0);
+                dom_string_unref(css);
+            }
+            return;
+        }
+        if (is_link && cc->cache != NULL && cc->scratch != NULL) {
+            dom_string *rel = NULL;
+            dom_string *href = NULL;
+            bool is_sheet = false;
+            bool is_disabled = false;
+
+            if (cc->disabled_name != NULL &&
+                    dom_element_has_attribute(node, cc->disabled_name,
+                    &is_disabled) != DOM_NO_ERR) {
+                is_disabled = false;
+            }
+            if (is_disabled) {
+                return;
+            }
+            if (dom_element_get_attribute(node, cc->rel_name, &rel) ==
+                    DOM_NO_ERR && rel != NULL) {
+                is_sheet = pcore_rel_has_token(rel, "stylesheet") &&
+                        !pcore_rel_has_token(rel, "alternate");
+                dom_string_unref(rel);
+            }
+            if (is_sheet &&
+                    dom_element_get_attribute(node, cc->href_name, &href) ==
+                    DOM_NO_ERR && href != NULL) {
+                const char *hu8 = dom_string_data(href);
+                size_t hl = dom_string_byte_length(href);
+                if (hu8 != NULL && hl > 0) {
+                    int cl = (hl < sizeof(cc->scratch->reference) - 1) ?
+                            (int) hl :
+                            (int) sizeof(cc->scratch->reference) - 1;
+                    memcpy(cc->scratch->reference, hu8, cl);
+                    cc->scratch->reference[cl] = '\0';
+                    if (pcore_resolve_css_url(cc, cc->document_url,
+                            cc->scratch->reference, cc->scratch->url,
+                            (int) sizeof(cc->scratch->url)) == 0) {
+                        pcore_stylesheet_resource *cached =
+                                pcore_stylesheet_cache_find(cc->cache,
+                                        cc->scratch->url);
+                        if (cached != NULL && cached->data != NULL &&
+                                cached->len > 0) {
+                            pcore_collect_cached_css_vars(cc, cached->data,
+                                    (unsigned int) cached->len,
+                                    cc->scratch->url, cc->scratch->url, 0);
+                        }
+                    }
+                }
+                dom_string_unref(href);
+            }
+            return;
+        }
+    }
+    if (dom_node_get_first_child(node, &child) != DOM_NO_ERR) {
+        return;
+    }
+    while (child != NULL) {
+        dom_node *next;
+        pcore_collect_doc_vars(cc, child);
+        if (dom_node_get_next_sibling(child, &next) != DOM_NO_ERR) {
+            dom_node_unref(child);
+            return;
+        }
+        dom_node_unref(child);
+        child = next;
+    }
+}
+
 /* Parse CSS and its native libcss @import tree, append only the root sheet to
  * the select context, and retain every child handle for pass-end cleanup. */
 static void pcore_add_author_css(pcore_collect_ctx *cc, const char *data,
         int len, const char *url, const char *media)
 {
     css_stylesheet *sheet;
+    const char *var_source = url;
 
     sheet = pcore_parse_css_tree(cc, data, len, url, 0);
+    if (cc->doc_vars != NULL && data != NULL && len > 0) {
+        if (var_source != NULL && cc->document_url != NULL &&
+                strcmp(var_source, cc->document_url) == 0) {
+            var_source = NULL;
+        }
+        pcore_css_doc_vars_collect(cc->doc_vars, data, (unsigned int) len,
+                var_source);
+    }
     if (sheet == NULL) {
         return;
     }
@@ -2877,6 +3686,10 @@ PCORE_API int PCore_StyleDocumentEx2(HANDLE hDoc, HANDLE hSheet,
     if (cc.scratch == NULL) {
         goto cleanup;
     }
+    cc.doc_vars = pcore_css_doc_vars_create();
+    if (cc.doc_vars != NULL) {
+        pcore_collect_doc_vars(&cc, root);
+    }
     pcore_collect_resources(&cc, root);
 
     /* Optional extra author sheet supplied by the caller (may be NULL). */
@@ -2887,7 +3700,8 @@ PCORE_API int PCore_StyleDocumentEx2(HANDLE hDoc, HANDLE hSheet,
     pcore_init_screen_media(&media);
 
     if (pcore_style_subtree(ctx, &pw, &media, root, NULL,
-            inline_style_name, document_url, resolve, pw_fetch) != 0) {
+            inline_style_name, document_url, resolve, pw_fetch,
+            cc.doc_vars) != 0) {
         goto cleanup;
     }
     if (css_select_default_style(ctx, &pcore_select_handler, &pw,
@@ -2906,6 +3720,7 @@ PCORE_API int PCore_StyleDocumentEx2(HANDLE hDoc, HANDLE hSheet,
     rc = 0;
 
 cleanup:
+    pcore_css_doc_vars_destroy(cc.doc_vars);
     if (default_style != NULL) {
         css_computed_style_destroy(default_style);
     }

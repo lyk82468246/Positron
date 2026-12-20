@@ -1430,6 +1430,16 @@ bool html_redraw_box(const html_content *html, struct box *box,
 	if (box->style != NULL) {
 		overflow_x = css_computed_overflow_x(box->style);
 		overflow_y = css_computed_overflow_y(box->style);
+		if (box->parent != NULL && box->parent->parent == NULL &&
+				box->type == BOX_BLOCK &&
+				(box->parent->style == NULL ||
+				 (css_computed_overflow_x(box->parent->style) == CSS_OVERFLOW_VISIBLE &&
+				  css_computed_overflow_y(box->parent->style) == CSS_OVERFLOW_VISIBLE))) {
+			if (overflow_x == CSS_OVERFLOW_SCROLL || overflow_x == CSS_OVERFLOW_AUTO)
+				overflow_x = CSS_OVERFLOW_VISIBLE;
+			if (overflow_y == CSS_OVERFLOW_SCROLL || overflow_y == CSS_OVERFLOW_AUTO)
+				overflow_y = CSS_OVERFLOW_VISIBLE;
+		}
 	}
 
 	/* avoid trivial FP maths */
@@ -1569,6 +1579,14 @@ bool html_redraw_box(const html_content *html, struct box *box,
 				&r, scale, current_background_color, ctx))
 			return false;
 		return ((!ctx->plot->group_end) || (ctx->plot->group_end(ctx) == NSERROR_OK));
+	}
+
+	if (box->gadget != NULL &&
+	    (box->gadget->type == GADGET_SUBMIT ||
+	     box->gadget->type == GADGET_RESET ||
+	     box->gadget->type == GADGET_BUTTON) &&
+	    (box->width <= 0 || box->height <= 0)) {
+		return true;
 	}
 
 	if ((ctx->plot->group_start) &&

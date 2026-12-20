@@ -65,8 +65,8 @@ ZIP 仅有界 STORE/DEFLATE；PXI 首装与 HTTP 完整正文 gzip 已接线。
   `anywhere`、`word-break:break-all` 和完整 Unicode 断行/grapheme/shaping 尚未实现。
   常见 combining/VS、emoji modifier/ZWJ 和 RI 对保留，复杂文字 run 保守地保持完整；
   极窄视口允许过宽的单个完整 cluster 溢出以保证进展，不承诺任意文本都无横向溢出。
- - CSS Grid、float/positioned、table/caption/column/baseline、generated/counter 未覆盖；TEST39 断言 flex auto-height 不重叠。
- - 仅支持一部分媒体条件、selector、字体与单位；custom properties、`var()` 和大量现代函数缺失。Browser selector 是有界子集，覆盖有限的 compound/组合器、属性匹配、状态伪类和 interaction `:active`/`:hover`；不等于完整 CSS selector 引擎。精确支持矩阵见 [`docs/TESTING.md`](../docs/TESTING.md)。
+- CSS Grid、独立 `row-gap`、`position:sticky`、`border-radius`、通用 `transform` 几何变换、复杂 table/caption/baseline 与通用 `mask` 未覆盖；float/clear、表现属性、Flexbox `justify-content`/`align-content`/`gap`/列交叉轴 §9.4、`BOX_FLEX`/`BOX_TABLE` 外边距隔离、LTR 逻辑属性、`-webkit-line-clamp`、离屏 `transform` 抽屉隐藏、`mask-image` 回退、HTML 内联 `<svg>`（16 KiB/128 节点）与 TEST39/1396 已支持。
+- 媒体条件（含 `(width >=|<= ...)`）、文档级 `:root`/`html`/`@import`/`@layer`/正向 `@supports` 变量（512 项/64 KiB）与块级局部 `--var`/内联 `var()`、`@layer`/正向 `@supports` 解包、`:is()/:where()` 有界展平、Color 4 `rgb()`/`hsl()`、`calc/min/max/clamp` 与 `light-dark()` 已支持；跨元素动态变量继承、CSS Nesting、`@container`、`color-mix()` 与完整现代函数/selector 仍缺失，精确支持矩阵见 [`docs/TESTING.md`](../docs/TESTING.md)。
 - `:scope` 是同一 selector 子集中的有界 context 扩展：element query 的 receiver 作为 scope，带直接、无参数 `:scope` 的 selector 可以把 owner 放在结果首位，并支持 `:scope > ...`/`:scope ...` 的子代与后代关系；无 scope 的 element query 仍排除 owner，document query 以 `document.documentElement` 为 scope，`matches()`/`closest()` 以 receiver 为 scope。嵌套参数、伪元素和完整 Selectors 语法仍 fail closed。
 - `:default` 是同一 selector 子集中的有界 form-state 扩展：checkbox/radio 只读取
   content `checked` 属性，option 读取 Core relation 45 的 default-selected 快照，
@@ -142,7 +142,7 @@ ZIP 仅有界 STORE/DEFLATE；PXI 首装与 HTTP 完整正文 gzip 已接线。
 - SVG 是 libsvgtiny 与 NanoSVG 的有限组合，不支持完整 SVG DOM、filter、mask、animation、script、external resource、paint server 和任意文本排版。
 - 径向渐变焦点、spread method、复杂继承和部分 alpha 边界仍不完整。
 - WinWorld navbar 所需的 `rgba()` stroke、`stroke-opacity` 和三种 linecap 已由 Image/TEST1319 覆盖；这不代表完整 SVG/CSS cascade 或应用截图通过。
-- Core image cache 超限或解码失败时降级为 alt/src 文本。
+- Core image cache 超限或解码失败时仅保留显式 `alt` 文本；缺失 `alt` 或 `alt=""` 保持静默，不输出原始 `src` URL。
 - `HTMLImageElement` 目前只有有界的属性/资源状态 bridge：`alt`、raw `src`/`srcset`/
   `sizes`/`useMap`、`crossOrigin`、`isMap`、`controls`、`width`/`height`、
   `referrerPolicy`、`decoding`、`loading`、`fetchPriority`、`currentSrc` 以及
@@ -646,10 +646,7 @@ fail closed 和注销后的静默均已自动断言。该门不执行自动资�
   [测试合同](../docs/TESTING.md)；公共对象与 wire 边界见上文“DOM、表单与事件”。它们不证明
   File/Blob→Core snapshot、权限、网络发送或 native 视觉；HTTP 流式 GET 不改变 multipart
   的 1 MiB 上限，也不补齐脚本文件对象。
-- TEST1305 covers Storage quota, atomic errors, capacity reuse and session/local independence; persistence is out of scope.
-- TEST1306 covers Storage object-property keys, prototype-safe snapshots, API-method preservation and clear-after-special-key cleanup.
-- TEST1307 covers Headers special-key construction and JSON snapshots; Request/Response metadata reuse the same bounded facade.
-- TEST1308 covers prototype-safe special-key maps; full named-property precedence and cross-window delivery remain out of scope.
+- TEST1305–1308 覆盖 Storage 配额/特殊键/会话隔离、Headers/Request/Response 元数据快照与原型安全特殊键映射；持久化、完整命名属性优先级与跨窗口投递不在范围内。
 - tracked INI 是快速 smoke，不是测试全集；全量自动清单由打包/门脚本从源码 dispatch 生成。
 - manual-only fixture 必须在 `auto=0` 下运行，不能放入自动全量并把主动跳过视为通过。
 - TEST13 是一个真实网页哨兵，不代表任意互联网网站兼容性。
