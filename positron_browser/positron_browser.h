@@ -31,7 +31,7 @@ extern "C" {
 #define PBROWSER_ABI_VERSION 0x00010008UL
 
 #define PBROWSER_HISTORY_MAX 16
-#define PBROWSER_HISTORY_URL_MAX 1024
+#define PBROWSER_HISTORY_URL_MAX 2048
 #define PBROWSER_HISTORY_STATE_MAX 1024
 
 #define PBROWSER_HISTORY_TARGET_NEW (-1)
@@ -162,9 +162,9 @@ PBROWSER_API const char *PBrowser_HistoryNavigationState(HANDLE hHistory,
  * does not create threads, perform network I/O, or reference a Core
  * document; a host supplies attempts and successful bytes through these
  * calls, then asks for the commit gate before swapping the page. */
-#define PBROWSER_NAVIGATION_RESOURCE_MAX 64
+#define PBROWSER_NAVIGATION_RESOURCE_MAX 192
 #define PBROWSER_NAVIGATION_RESOURCE_URL_MAX PBROWSER_HISTORY_URL_MAX
-#define PBROWSER_NAVIGATION_RESOURCE_BYTES_MAX (2UL * 1024UL * 1024UL)
+#define PBROWSER_NAVIGATION_RESOURCE_BYTES_MAX (6UL * 1024UL * 1024UL)
 #define PBROWSER_NAVIGATION_RESOURCE_RETRY_LIMIT 2
 #define PBROWSER_NAVIGATION_RESOURCE_SUMMARY_MAX 4
 #define PBROWSER_NAVIGATION_RESOURCE_SUMMARY_CAPACITY 320

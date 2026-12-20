@@ -801,8 +801,185 @@ PBROWSER_API const char *PBrowser_HistoryNavigationState(HANDLE hHistory,
     return "null";
 }
 
+/* WinCE 0x42000000+ large-buffer pool for navigation subresource bytes >= 32 KiB.
+ * Keeps up to 6 MiB of staged subresources out of 32 MiB Slot 0. */
+#define PBROWSER_NAV_LARGE_MIN_BYTES  (32U * 1024U)
+#define PBROWSER_NAV_PAGE_BYTES       4096U
+#define PBROWSER_NAV_POOL_PAGES       2048 /* 8 MiB in 0x42000000+ */
+#define PBROWSER_NAV_DIRECT_SLOTS     16
+
+static CRITICAL_SECTION g_pbrowser_nav_lock;
+static LONG             g_pbrowser_nav_lock_state = 0;
+static unsigned char   *g_pbrowser_nav_pool_base = NULL;
+static int              g_pbrowser_nav_pool_attempted = 0;
+static int              g_pbrowser_nav_active_allocs = 0;
+static unsigned char    g_pbrowser_nav_bitmap[PBROWSER_NAV_POOL_PAGES / 8];
+static unsigned short   g_pbrowser_nav_run_len[PBROWSER_NAV_POOL_PAGES];
+static void            *g_pbrowser_nav_direct[PBROWSER_NAV_DIRECT_SLOTS];
+
+static void pbrowser_nav_lock_ensure(void)
+{
+    if (g_pbrowser_nav_lock_state == 2) {
+        return;
+    }
+    if (InterlockedCompareExchange(&g_pbrowser_nav_lock_state, 1, 0) == 0) {
+        InitializeCriticalSection(&g_pbrowser_nav_lock);
+        InterlockedExchange(&g_pbrowser_nav_lock_state, 2);
+    } else {
+        while (g_pbrowser_nav_lock_state != 2) {
+            Sleep(0);
+        }
+    }
+}
+
+static void *pbrowser_nav_data_alloc(size_t size)
+{
+    void *ptr = NULL;
+
+    if (size == 0) {
+        return NULL;
+    }
+    if (size >= PBROWSER_NAV_LARGE_MIN_BYTES) {
+        size_t pool_bytes = (size_t) PBROWSER_NAV_POOL_PAGES *
+                (size_t) PBROWSER_NAV_PAGE_BYTES;
+        pbrowser_nav_lock_ensure();
+        EnterCriticalSection(&g_pbrowser_nav_lock);
+        if (size <= pool_bytes) {
+            int need_pages;
+            int i;
+            int run_start = -1;
+            int run_len = 0;
+
+            if (g_pbrowser_nav_pool_base == NULL &&
+                    !g_pbrowser_nav_pool_attempted) {
+                g_pbrowser_nav_pool_attempted = 1;
+                g_pbrowser_nav_pool_base = (unsigned char *) VirtualAlloc(NULL,
+                        (SIZE_T) pool_bytes, MEM_RESERVE, PAGE_NOACCESS);
+                memset(g_pbrowser_nav_bitmap, 0, sizeof(g_pbrowser_nav_bitmap));
+                memset(g_pbrowser_nav_run_len, 0, sizeof(g_pbrowser_nav_run_len));
+            }
+            need_pages = (int) ((size + PBROWSER_NAV_PAGE_BYTES - 1U) /
+                    PBROWSER_NAV_PAGE_BYTES);
+            if (g_pbrowser_nav_pool_base != NULL && need_pages > 0 &&
+                    need_pages <= PBROWSER_NAV_POOL_PAGES) {
+                for (i = 0; i < PBROWSER_NAV_POOL_PAGES; i++) {
+                    if ((g_pbrowser_nav_bitmap[i >> 3] & (1U << (i & 7))) == 0) {
+                        if (run_len == 0) {
+                            run_start = i;
+                        }
+                        run_len++;
+                        if (run_len == need_pages) {
+                            break;
+                        }
+                    } else {
+                        run_len = 0;
+                        run_start = -1;
+                    }
+                }
+                if (run_len == need_pages && run_start >= 0) {
+                    unsigned char *base = g_pbrowser_nav_pool_base +
+                            (size_t) run_start * (size_t) PBROWSER_NAV_PAGE_BYTES;
+                    if (VirtualAlloc(base,
+                            (size_t) need_pages * (size_t) PBROWSER_NAV_PAGE_BYTES,
+                            MEM_COMMIT, PAGE_READWRITE) != NULL) {
+                        for (i = run_start; i < run_start + need_pages; i++) {
+                            g_pbrowser_nav_bitmap[i >> 3] |=
+                                    (unsigned char) (1U << (i & 7));
+                        }
+                        g_pbrowser_nav_run_len[run_start] =
+                                (unsigned short) need_pages;
+                        g_pbrowser_nav_active_allocs++;
+                        ptr = base;
+                    }
+                }
+            }
+        }
+        if (ptr == NULL && size >= (2U * 1024U * 1024U)) {
+            int i;
+            for (i = 0; i < PBROWSER_NAV_DIRECT_SLOTS; i++) {
+                if (g_pbrowser_nav_direct[i] == NULL) {
+                    void *res = VirtualAlloc(NULL, size, MEM_RESERVE,
+                            PAGE_NOACCESS);
+                    if (res != NULL) {
+                        ptr = VirtualAlloc(res, size, MEM_COMMIT,
+                                PAGE_READWRITE);
+                        if (ptr != NULL) {
+                            g_pbrowser_nav_direct[i] = ptr;
+                        } else {
+                            VirtualFree(res, 0, MEM_RELEASE);
+                        }
+                    }
+                    break;
+                }
+            }
+        }
+        LeaveCriticalSection(&g_pbrowser_nav_lock);
+        if (ptr != NULL) {
+            return ptr;
+        }
+    }
+    return malloc(size);
+}
+
+static void pbrowser_nav_data_free(void *ptr)
+{
+    size_t pool_bytes;
+    int i;
+
+    if (ptr == NULL) {
+        return;
+    }
+    if (g_pbrowser_nav_lock_state == 2) {
+        pool_bytes = (size_t) PBROWSER_NAV_POOL_PAGES *
+                (size_t) PBROWSER_NAV_PAGE_BYTES;
+        EnterCriticalSection(&g_pbrowser_nav_lock);
+        if (g_pbrowser_nav_pool_base != NULL &&
+                (unsigned char *) ptr >= g_pbrowser_nav_pool_base &&
+                (unsigned char *) ptr < g_pbrowser_nav_pool_base + pool_bytes) {
+            size_t offset = (size_t) ((unsigned char *) ptr -
+                    g_pbrowser_nav_pool_base);
+            int start_page = (int) (offset / (size_t) PBROWSER_NAV_PAGE_BYTES);
+            int pages = (int) g_pbrowser_nav_run_len[start_page];
+            if (pages > 0 && start_page + pages <= PBROWSER_NAV_POOL_PAGES) {
+                g_pbrowser_nav_run_len[start_page] = 0;
+                for (i = start_page; i < start_page + pages; i++) {
+                    g_pbrowser_nav_bitmap[i >> 3] &=
+                            (unsigned char) ~(1U << (i & 7));
+                }
+                VirtualFree(ptr,
+                        (size_t) pages * (size_t) PBROWSER_NAV_PAGE_BYTES,
+                        MEM_DECOMMIT);
+                if (g_pbrowser_nav_active_allocs > 0) {
+                    g_pbrowser_nav_active_allocs--;
+                }
+                if (g_pbrowser_nav_active_allocs == 0) {
+                    VirtualFree(g_pbrowser_nav_pool_base, 0, MEM_RELEASE);
+                    g_pbrowser_nav_pool_base = NULL;
+                    memset(g_pbrowser_nav_bitmap, 0,
+                            sizeof(g_pbrowser_nav_bitmap));
+                    memset(g_pbrowser_nav_run_len, 0,
+                            sizeof(g_pbrowser_nav_run_len));
+                    g_pbrowser_nav_pool_attempted = 0;
+                }
+            }
+            LeaveCriticalSection(&g_pbrowser_nav_lock);
+            return;
+        }
+        for (i = 0; i < PBROWSER_NAV_DIRECT_SLOTS; i++) {
+            if (g_pbrowser_nav_direct[i] == ptr) {
+                g_pbrowser_nav_direct[i] = NULL;
+                LeaveCriticalSection(&g_pbrowser_nav_lock);
+                VirtualFree(ptr, 0, MEM_RELEASE);
+                return;
+            }
+        }
+        LeaveCriticalSection(&g_pbrowser_nav_lock);
+    }
+    free(ptr);
+}
+
 typedef struct p_browser_navigation_resource {
-    char url[PBROWSER_NAVIGATION_RESOURCE_URL_MAX];
+    char *url;
     char *data;
     int data_len;
     int state;
@@ -1099,7 +1276,9 @@ PBROWSER_API void PBrowser_NavigationResourceDestroy(HANDLE hTransaction)
         return;
     }
     for (i = 0; i < transaction->resource_count; i++) {
-        free(transaction->resources[i].data);
+        free(transaction->resources[i].url);
+        transaction->resources[i].url = NULL;
+        pbrowser_nav_data_free(transaction->resources[i].data);
         transaction->resources[i].data = NULL;
     }
     free(transaction);
@@ -1127,7 +1306,7 @@ PBROWSER_API int PBrowser_NavigationResourceRegister(HANDLE hTransaction,
     }
     for (i = 0; i < transaction->resource_count; i++) {
         entry = &transaction->resources[i];
-        if (strcmp(entry->url, url) == 0) {
+        if (entry->url != NULL && strcmp(entry->url, url) == 0) {
             entry->role_mask |= role_mask;
             if (required == PBROWSER_NAVIGATION_RESOURCE_REQUIRED) {
                 entry->required = PBROWSER_NAVIGATION_RESOURCE_REQUIRED;
@@ -1141,6 +1320,10 @@ PBROWSER_API int PBrowser_NavigationResourceRegister(HANDLE hTransaction,
     }
     entry = &transaction->resources[transaction->resource_count];
     memset(entry, 0, sizeof(*entry));
+    entry->url = (char *) malloc(url_len + 1);
+    if (entry->url == NULL) {
+        return PBROWSER_ERROR_MEMORY;
+    }
     memcpy(entry->url, url, url_len + 1);
     entry->state = PBROWSER_NAVIGATION_RESOURCE_PENDING;
     entry->failure_class = PBROWSER_NAVIGATION_FAILURE_NONE;
@@ -1163,7 +1346,8 @@ PBROWSER_API int PBrowser_NavigationResourceFind(HANDLE hTransaction,
         return PBROWSER_ERROR_ARGUMENT;
     }
     for (i = 0; i < transaction->resource_count; i++) {
-        if (strcmp(transaction->resources[i].url, url) == 0) {
+        if (transaction->resources[i].url != NULL &&
+                strcmp(transaction->resources[i].url, url) == 0) {
             *out_index = i;
             return PBROWSER_OK;
         }
@@ -1216,6 +1400,10 @@ PBROWSER_API int PBrowser_NavigationResourceGetUrl(HANDLE hTransaction,
     entry = p_navigation_resource_at_const(transaction, index);
     if (entry == NULL) {
         return PBROWSER_ERROR_RANGE;
+    }
+    if (entry->url == NULL) {
+        *out_len = 0;
+        return PBROWSER_ERROR_STATE;
     }
     length = (int) strlen(entry->url);
     *out_len = length;
@@ -1298,7 +1486,7 @@ PBROWSER_API int PBrowser_NavigationResourceSetDataEx(HANDLE hTransaction,
                 PBROWSER_NAVIGATION_FAILURE_BUDGET);
         return PBROWSER_ERROR_LIMIT;
     }
-    copy = (char *) malloc(data_len ? (size_t) data_len : 1);
+    copy = (char *) pbrowser_nav_data_alloc(data_len ? (size_t) data_len : 1);
     if (copy == NULL) {
         p_navigation_resource_fail_entry(transaction, entry,
                 PBROWSER_NAVIGATION_FAILURE_MEMORY);

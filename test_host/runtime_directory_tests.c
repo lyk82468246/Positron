@@ -1735,11 +1735,13 @@ static BOOL runtime_empty_api(void)
         commit.decision == PBROWSER_NAVIGATION_COMMIT_CANDIDATE_STALE &&
         !PBrowser_NavigationCandidateRequestCancel(candidate) &&
         !PBrowser_NavigationCommitGetInfo(candidate, resources, 17, &commit) && !commit.can_commit, "empty readiness cannot bypass stale/cancel guards");
-    full = (char*)malloc(PBROWSER_NAVIGATION_RESOURCE_BYTES_MAX); EMPTY_API(full, "empty byte-budget control allocation");
+    full = (char*)VirtualAlloc(NULL, PBROWSER_NAVIGATION_RESOURCE_BYTES_MAX,
+        MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+    EMPTY_API(full, "empty byte-budget control allocation");
     memset(full, 'B', PBROWSER_NAVIGATION_RESOURCE_BYTES_MAX);
     EMPTY_API(!PBrowser_NavigationResourceRegister(resources, "app://org.demo_app.notes/full", 0, 0, &other) &&
         !PBrowser_NavigationResourceSetDataEx(resources, other, full, PBROWSER_NAVIGATION_RESOURCE_BYTES_MAX), "unchanged aggregate byte limit");
-    free(full); full = NULL;
+    VirtualFree(full, 0, MEM_RELEASE); full = NULL;
     EMPTY_API(!PBrowser_NavigationResourceRegister(resources, "app://org.demo_app.notes/another-empty", 0, 0, &other) &&
         !PBrowser_NavigationResourceSetDataEx(resources, other, "ignored", 0), "zero bytes admitted at exact byte budget");
     EMPTY_API(!PBrowser_NavigationResourceRegister(resources, "app://org.demo_app.notes/over", 0, 0, &other) &&
@@ -1762,7 +1764,8 @@ static BOOL runtime_empty_api(void)
         "empty records neither erase errors nor enlarge budgets");
     ok = TRUE;
 empty_api_done:
-    free(full); if (candidate) PBrowser_NavigationCandidateDestroy(candidate);
+    if (full) VirtualFree(full, 0, MEM_RELEASE);
+    if (candidate) PBrowser_NavigationCandidateDestroy(candidate);
     if (resources) PBrowser_NavigationResourceDestroy(resources);
     return ok;
 #undef EMPTY_API

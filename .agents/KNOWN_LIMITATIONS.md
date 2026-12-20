@@ -33,8 +33,8 @@
 - URL reference resolver 是保守的 HTTP(S) 子集，不是完整 WHATWG URL 实现；userinfo、IPv6、非 HTTP(S) scheme 和异常 authority 会 fail closed。
 - 真实网络测试仍受设备时钟、DNS、TLS、代理和外部站点变化影响，离线契约不能替代网络哨兵。
 - 流式 GET 仅直连 IPv4 TCP/TLS、identity Content-Encoding 和有界 ASCII/UTF-8 headers；
-  无 WinInet 代理/cache、Range、stream POST、压缩或完整文件名编码解释。旧完整正文接口
-  仍限 1 MiB，stream 最多 1 GiB；EXE 预算见应用数据设计。
+  无 WinInet 代理/cache、Range、stream POST、压缩或完整文件名编码解释。完整正文上限
+  4 MiB（≥64 KiB 走 `0x42000000+` 池），stream 1 GiB；EXE 预算见应用数据设计。
 - 新 transport 的取消/期限控制非阻塞 I/O 等待，不实时抢占 TLS crypto 或宿主 callback。
   同步 OS DNS 被最多四个复制数据 job 隔离，取消可返回但 OS job 不保证已结束；饱和返回
   LIMIT。四项长期挂起/saturation、真实慢 DNS 与低资源峰值仍需专门门，不能从一次取消
@@ -66,7 +66,7 @@ ZIP 仅有界 STORE/DEFLATE；PXI 首装与 HTTP 完整正文 gzip 已接线。
   常见 combining/VS、emoji modifier/ZWJ 和 RI 对保留，复杂文字 run 保守地保持完整；
   极窄视口允许过宽的单个完整 cluster 溢出以保证进展，不承诺任意文本都无横向溢出。
 - CSS Grid、独立 `row-gap`、`position:sticky`、`border-radius`、通用 `transform`/`filter`、伪元素 `attr()`/`counter()`、复杂 table/baseline 与通用 `mask` 未覆盖；float/clear、表现属性、Flex `justify-content`/`align-content`/`gap`/列 §9.4/匿名文本项 §4、`::before`/`::after`（字符串/清浮动）、`opacity:0`、`BOX_FLEX`/`BOX_TABLE` 外边距隔离、LTR 逻辑属性、`-webkit-line-clamp`、离屏 `transform`/`clip-path`/`clip:rect(0)`/大 `blur()` 隐藏、`mask-image` 回退、内联 `<svg>` 与 TEST39/1396 已支持。
-- 媒体条件（含小数 `px`/`rem`/`em`/反向范围、逗号列表与 MQ4 容错）、UTF-8 BOM、文档+块级/内联 `var()`（512 项/64 KiB）、`@layer`/正向 `@supports` 解包、`@property` 剥离、`:is()/:where()` 展平、Color 4 `rgb/hsl`/`#rgba`/`#rrggbbaa`/`color-mix()`、`calc/min/max/clamp` 与 `light-dark()` 已支持；动态变量继承、CSS Nesting、`@container` 仍缺失，矩阵见 [`docs/TESTING.md`](../docs/TESTING.md)。
+- 媒体条件（含小数 `px`/`rem`/`em`/反向范围、逗号列表与 MQ4 容错）、UTF-8 BOM、文档+块级/内联 `var()`（2048 项/256 KiB）、`@layer`/正向 `@supports` 解包、`@property` 剥离、`:is()/:where()` 展平、Color 4 `rgb/hsl`/`#rgba`/`#rrggbbaa`/`color-mix()`、`calc/min/max/clamp` 与 `light-dark()` 已支持；动态变量继承、CSS Nesting、`@container` 仍缺失，矩阵见 [`docs/TESTING.md`](../docs/TESTING.md)。
 - `:scope` 是同一 selector 子集中的有界 context 扩展：element query 的 receiver 作为 scope，带直接、无参数 `:scope` 的 selector 可以把 owner 放在结果首位，并支持 `:scope > ...`/`:scope ...` 的子代与后代关系；无 scope 的 element query 仍排除 owner，document query 以 `document.documentElement` 为 scope，`matches()`/`closest()` 以 receiver 为 scope。嵌套参数、伪元素和完整 Selectors 语法仍 fail closed。
 - `:default` 是同一 selector 子集中的有界 form-state 扩展：checkbox/radio 只读取
   content `checked` 属性，option 读取 Core relation 45 的 default-selected 快照，
@@ -357,7 +357,7 @@ ZIP 仅有界 STORE/DEFLATE；PXI 首装与 HTTP 完整正文 gzip 已接线。
 - 独立 script 和浏览器 script 共用 Duktape 2.7.0，不存在第二套引擎；两者提供的 host objects 与生命周期不同。
 - 不支持 ES module、dynamic import、WebAssembly、worker、service worker 或完整现代 ECMAScript host environment；WinWorld `/home` 的 module 位图暂缺。
 - jQuery/Popper/Bootstrap 已在 `positron.exe` Debug 日志中 `outcome=executed`，
-  delegated collapse 由 TEST1325/1327 的匹配 ARMV4I 门验证；应用使用固定 3 MiB Ex profile。
+  delegated collapse 由 TEST1325/1327 的匹配 ARMV4I 门验证；应用现用 `0x42000000+` 大区 6 MiB Ex profile（上限 8 MiB）。
   bootstrap-multiselect 仍有独立 legacy 语法错误；ES module、完整现代 host environment 和
   真实页面视觉/触摸仍不保证。
 - Storage maps are session-local: at most 64 entries, 256-character keys and 4096-character values; overflow throws `QuotaExceededError`, and persistence is not provided.
@@ -397,7 +397,7 @@ ZIP 仅有界 STORE/DEFLATE；PXI 首装与 HTTP 完整正文 gzip 已接线。
   没有 id、layout 或 retained scrollbar 时安全 no-op。`scrollIntoView()` 的祖先链仍是
   有界的，不提供完整滚动树或标准 scroll chaining。
 - 脚本任务队列不会自行创建线程或从 Browser session 后台推进。宿主必须在自己的 UI 消息循环中调用独立 pump，或用 `PBrowser_ScriptSessionRunTaskCheckpoint` 选择阶段；统一入口按 timer → animation frame → message → idle 的顺序运行，并在每个阶段后执行一次有界 microtask。宿主仍负责单调时钟、frame timestamp、idle deadline、message limit 和调度/功耗策略；未调用 pump 的页面不会推进这些异步队列。
-- script/DOM heap、native function、module/source、timer、queue 和执行时间都有固定预算；`positron_script.dll` context 512 KiB、Browser legacy session 1.5 MiB、`positron.exe` 的 Ex profile 3 MiB、native function 上限 29。`PSCRIPT_ERROR_MEMORY_LIMIT (-6)` 必须保留为可解释的运行期失败；宿主只能选用这个固定 profile 或回收短命对象，不能改成无界表。
+- script/DOM 均有固定预算：Script 512 KiB、Browser legacy 1.5 MiB、EXE Ex 6 MiB（上限 8 MiB，`0x42000000+` 大区）、native 函数 29。`PSCRIPT_ERROR_MEMORY_LIMIT (-6)` 保留为可解释失败，不改为无界表。
 - 页面首次完成加载时，宿主需显式推进 `PBrowser_ScriptSessionDispatchPageLifecycle("complete")`；Browser 在既有的 `readystatechange`、`DOMContentLoaded`、`load` 序列后派发一次 `pageshow`，重复 complete 不会复制。宿主驱动可见性时，进入 hidden 派发 `visibilitychange`→`pagehide`，恢复 visible 派发 `visibilitychange`→`pageshow`，相同状态保持静默；参考宿主已把顶层 `WM_SHOWWINDOW` 映射到这个 API，但其他宿主仍必须自行接线；`persisted` 固定为 `false`，不提供 bfcache。页面替换仍要求先显式调用 `PBrowser_ScriptSessionDispatchBeforeUnload`：在旧 session 仍有效时同步派发有界、可取消的 `beforeunload`，由宿主决定是否提供自己的确认 UI；参考宿主没有 prompt，取消或脚本调用失败就保留当前页面。允许继续后再调用 `PBrowser_ScriptSessionDispatchPageTeardown`，派发 `visibilitychange`、`pagehide`、`unload` 并清理页面队列；不提供异步卸载保证。
 - 窗口 focus/blur 也必须由宿主在每次 `WM_ACTIVATE` 时调用 `PBrowser_ScriptSessionDispatchWindowFocus`；新 session 默认 focused，非激活窗口创建后要补发零值。该 API 只同步脚本状态和事件，不侦测 OEM 激活，也不保证 native HWND 焦点或视觉结果。
 - `document.activeElement` 只有在宿主注册 `PBrowserScriptActiveElementCallbacks`
@@ -428,8 +428,8 @@ ZIP 仅有界 STORE/DEFLATE；PXI 首装与 HTTP 完整正文 gzip 已接线。
   待人工。百分号片段无公共 decoder，保持位置；HTTP 初始片段保留尚未接入。
   不在 EXE 复制 decoder/redirect 规则。
 - GET访问限500条/页16条，无POST/state-only/栈恢复；搜索≤128字节，无Unicode折叠。
-  设置URL<1024B，语言重启、JS只影响新候选；读取超时两秒用系统语言/newtab/JS
-  关闭，迟到不重定向。待验收项见 [设计](../positron_app/APPLICATION_DATA_PLAN.md)。
+  设置 URL<2048 B，语言重启生效、JS 仅影响新候选；2 秒超时回退系统语言/newtab/关 JS，
+  迟到不重定向；待验收项见 [设计](../positron_app/APPLICATION_DATA_PLAN.md)。
 - Browser history 只保存有界 page-level 双轴位置，宿主负责 clamp/DPI；manual 跳过自动恢复，
   不阻止 fragment/显式滚动。元素 offset 不入栈，完整滚动树/锚定/惯性/跨窗口恢复未实现，
   见 [合同](../docs/CAPABILITIES.md#browserpositron_browserdll)。

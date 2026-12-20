@@ -1652,6 +1652,10 @@ static struct bitmap *pcore_make_cached_bitmap(dom_document *doc,
         cache_owns_retained = 1;
         goto decoded;
     }
+    if (data == NULL || len <= 0) {
+        bitmap = NULL;
+        goto done;
+    }
 
     markup_first = pcore_image_bytes_are_markup(data, len);
     if (markup_first) {
@@ -1808,9 +1812,9 @@ static struct box *pcore_make_cached_image_box(dom_node *node,
     return box;
 }
 
-#define PCORE_INLINE_SVG_MAX_BYTES 16384U
-#define PCORE_INLINE_SVG_MAX_NODES 128U
-#define PCORE_INLINE_SVG_MAX_DEPTH 12U
+#define PCORE_INLINE_SVG_MAX_BYTES 65536U
+#define PCORE_INLINE_SVG_MAX_NODES 512U
+#define PCORE_INLINE_SVG_MAX_DEPTH 24U
 
 typedef struct pcore_svg_buf {
     char *data;

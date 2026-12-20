@@ -416,11 +416,21 @@ BOOL test1342_http_stream_contract(void)
     STREAM_CHECK(fixture_isolation(), "concurrent request cancellation isolation");
     STREAM_CHECK(fixture_dns_cancellation(), "DNS cancellation returns with isolated resolver lifetime");
     fixture_stop(&fixture); memset(&fixture, 0, sizeof(fixture)); fixture.listener = INVALID_SOCKET;
-    STREAM_CHECK(fixture_start(&fixture, 1, 1081344UL), "legacy body ceiling fixture");
+    STREAM_CHECK(fixture_start(&fixture, 1, 1572864UL), "modern 1.5 MiB body fixture");
+    _snprintf(url, sizeof(url), "http://127.0.0.1:%u/", fixture.port);
+    legacy = PHttp_GetUrl(url, NULL);
+    STREAM_CHECK(legacy != NULL && legacy->status_code == 200 && legacy->body_len == 1572864 &&
+            legacy->body != NULL &&
+            (unsigned char)legacy->body[0] == 0 &&
+            (unsigned char)legacy->body[1572863] == (unsigned char)(1572863UL % 251UL),
+            "complete-body 1.5 MiB succeeds via large-body pool");
+    PHttp_FreeResponse(legacy); legacy = NULL;
+    fixture_stop(&fixture); memset(&fixture, 0, sizeof(fixture)); fixture.listener = INVALID_SOCKET;
+    STREAM_CHECK(fixture_start(&fixture, 1, 4227072UL), "complete-body 4 MiB ceiling fixture");
     _snprintf(url, sizeof(url), "http://127.0.0.1:%u/", fixture.port);
     legacy = PHttp_GetUrl(url, NULL);
     STREAM_CHECK(legacy != NULL && legacy->status_code == 0 && legacy->body_len == 0 &&
-            strcmp(legacy->error_msg, "response body too large") == 0, "legacy complete-body 1 MiB ceiling unchanged");
+            strcmp(legacy->error_msg, "response body too large") == 0, "complete-body 4 MiB ceiling enforced");
     ok = 1;
 done:
     if (worker != NULL) { PHttp_StreamCancel(fixture.request); SetEvent(fixture.release); WaitForSingleObject(worker, INFINITE); CloseHandle(worker); }

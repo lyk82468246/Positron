@@ -2716,10 +2716,10 @@ static int pcore_style_subtree(css_select_ctx *ctx, pcore_select_pw *pw,
 /* External CSS bytes belong to their document. Completed, import-free parsed
  * sheets can also survive a style pass: media, class and interaction selection
  * still run every time. Import trees retain per-pass ownership. */
-#define PCORE_STYLESHEET_CACHE_MAX 48
-#define PCORE_STYLESHEET_CACHE_ENTRY_MAX (512 * 1024)
-#define PCORE_STYLESHEET_CACHE_BYTES_MAX (1536 * 1024)
-#define PCORE_STYLESHEET_PARSED_BYTES_MAX (1536 * 1024)
+#define PCORE_STYLESHEET_CACHE_MAX 64
+#define PCORE_STYLESHEET_CACHE_ENTRY_MAX (1024 * 1024)
+#define PCORE_STYLESHEET_CACHE_BYTES_MAX (3072 * 1024)
+#define PCORE_STYLESHEET_PARSED_BYTES_MAX (3072 * 1024)
 
 typedef struct pcore_stylesheet_resource {
     struct pcore_stylesheet_resource *next;
@@ -3856,9 +3856,9 @@ static pcore_shared_svg *pcore_shared_svg_head = NULL;
 /* Script bytes are retained only by the owning document. This keeps the
  * future JavaScript consumer independent from transport and avoids a global
  * cache on a device with a small process budget. */
-#define PCORE_SCRIPT_CACHE_MAX 32
-#define PCORE_SCRIPT_CACHE_ENTRY_MAX (512 * 1024)
-#define PCORE_SCRIPT_CACHE_BYTES_MAX (2 * 1024 * 1024)
+#define PCORE_SCRIPT_CACHE_MAX 64
+#define PCORE_SCRIPT_CACHE_ENTRY_MAX (1024 * 1024)
+#define PCORE_SCRIPT_CACHE_BYTES_MAX (4 * 1024 * 1024)
 
 typedef struct pcore_script_resource {
     struct pcore_script_resource *next;
@@ -4429,7 +4429,7 @@ int pcore_image_resource_retained_get(dom_document *doc,
     if (entry == NULL) {
         return 1;
     }
-    if (!entry->retained_attempted) {
+    if (!entry->retained_attempted && entry->data != NULL && entry->len > 0) {
         entry->shared_svg = pcore_shared_svg_find(entry->url,
                 entry->data, entry->len);
         if (entry->shared_svg != NULL) {
@@ -4437,6 +4437,9 @@ int pcore_image_resource_retained_get(dom_document *doc,
             entry->svg = entry->shared_svg->svg;
             entry->width = entry->shared_svg->width;
             entry->height = entry->shared_svg->height;
+            /* Encoded bytes are no longer needed once retained SVG is bound. */
+            free(entry->data);
+            entry->data = NULL;
         }
     }
     if (out_attempted != NULL) {
@@ -4474,9 +4477,15 @@ int pcore_image_resource_retained_store(dom_document *doc,
     entry->svg = svg;
     entry->width = width;
     entry->height = height;
-    if (svg != NULL) {
+    if (svg != NULL && entry->data != NULL && entry->len > 0) {
         entry->shared_svg = pcore_shared_svg_store(entry->url,
                 entry->data, entry->len, svg, width, height);
+    }
+    /* Release Slot-0 raw image bytes once decode has completed (retained
+     * bitmap/SVG lives in positron_image's 0x42000000+ pool). */
+    if (entry->data != NULL) {
+        free(entry->data);
+        entry->data = NULL;
     }
     if (decode_stats != NULL) {
         entry->decode_stats = *decode_stats;

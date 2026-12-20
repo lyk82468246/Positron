@@ -43,4 +43,11 @@ void phttp_cache_store(const char* url, BOOL insecure,
         PHttpCookieJarHandle jar, const phttp_cache_policy* policy,
         const char* body, int body_len);
 
+/* WinCE 0x42000000+ large-buffer allocator for HTTP response bodies >= 64 KiB.
+ * Keeps multi-megabyte response and gzip buffers out of 32 MiB Slot 0. */
+void* phttp_buf_alloc(size_t size);
+void* phttp_buf_realloc(void* ptr, size_t copy_bytes, size_t new_size);
+void  phttp_buf_free(void* ptr);
+void  phttp_buf_release_idle(void);
+
 #endif /* P_HTTP_CACHE_H */

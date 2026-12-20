@@ -1,9 +1,11 @@
 /* Public Core consumer fixtures: no private layout/font implementation. */
 #include <windows.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "positron_core.h"
 #include "positron_http.h"
+#include "positron_browser.h"
 
 static char g_wrap_error[256];
 static const char g_wrap_url[] =
@@ -389,6 +391,7 @@ BOOL test1396_web_layout_compat(void)
     HANDLE doc5 = NULL;
     HANDLE doc6 = NULL;
     HANDLE doc7 = NULL;
+    HANDLE doc8 = NULL;
     HDC screen = NULL;
     HDC dc = NULL;
     HBITMAP bmp = NULL;
@@ -1221,6 +1224,99 @@ BOOL test1396_web_layout_compat(void)
         }
     }
 
+    /* 15) Modern web budget checks: >512 CSS vars (2048 cap), >16 KiB / >128-node
+     * inline SVG (64 KiB / 512 cap), retained image reuse across relayout after
+     * Slot-0 raw byte release, and >1024-byte URL support in Browser (2048 cap). */
+    {
+        char *buf = (char *) malloc(48 * 1024);
+        int pos = 0;
+        int vi;
+        HANDLE hist = NULL;
+        HANDLE tx = NULL;
+        char long_url[1600];
+        int res_idx = -1;
+        unsigned long col8 = 0;
+
+        if (buf == NULL) {
+            strcpy(g_compat1396_error, "doc8 alloc failed");
+            goto done;
+        }
+        pos += _snprintf(buf + pos, 48 * 1024 - pos,
+                "<!doctype html><html><head><style>:root{");
+        for (vi = 0; vi < 900; vi++) {
+            pos += _snprintf(buf + pos, 48 * 1024 - pos,
+                    "--v%d:#%02x%02x%02x;", vi,
+                    (vi == 899) ? 0x12 : (vi & 0xff),
+                    (vi == 899) ? 0xab : ((vi * 3) & 0xff),
+                    (vi == 899) ? 0x34 : ((vi * 7) & 0xff));
+        }
+        pos += _snprintf(buf + pos, 48 * 1024 - pos,
+                "}#vtarget{color:var(--v899);}"
+                "body{margin:0;background:#ffffff;}</style></head><body>"
+                "<h1 id='vtarget'>hi</h1>"
+                "<svg id='bigsvg' width='64' height='64' viewBox='0 0 64 64'>");
+        for (vi = 0; vi < 180; vi++) {
+            pos += _snprintf(buf + pos, 48 * 1024 - pos,
+                    "<rect id='r%d' x='0' y='0' width='64' height='64' fill='#2255cc' data-pad='0123456789abcdef0123456789abcdef'/>",
+                    vi);
+        }
+        pos += _snprintf(buf + pos, 48 * 1024 - pos, "</svg></body></html>");
+        doc8 = PCore_ParseHTML(buf, (unsigned int) pos);
+        free(buf);
+        if (doc8 == NULL) {
+            strcpy(g_compat1396_error, "doc8 parse failed");
+            goto done;
+        }
+        PCore_SetDeviceViewport(480, 640, 96);
+        if (PCore_StyleDocument(doc8, NULL) != 0 ||
+                PCore_LayoutDocument(doc8, 480, 640) != 0) {
+            strcpy(g_compat1396_error, "doc8 style/layout failed");
+            goto done;
+        }
+        if (PCore_NodeComputedColor(doc8, "h1", &col8) != 0 ||
+                (col8 & 0x00ffffffUL) != 0x0012ab34UL) {
+            _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                    "900th CSS var --v899 failed: 0x%08lx", col8);
+            goto done;
+        }
+        if (!compat1396_rect(doc8, "bigsvg", &x1, &y1, &w1, &h1) ||
+                w1 < 60 || h1 < 60) {
+            _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                    "large inline SVG (>16KiB/>128 nodes) failed: %dx%d", w1, h1);
+            goto done;
+        }
+        /* Re-layout doc8 a second time to verify retained SVG/image survives
+         * after raw Slot-0 bytes are released on first decode. */
+        if (PCore_LayoutDocument(doc8, 480, 640) != 0 ||
+                !compat1396_rect(doc8, "bigsvg", &x1, &y1, &w1, &h1) ||
+                w1 < 60 || h1 < 60) {
+            strcpy(g_compat1396_error, "doc8 relayout after image release failed");
+            goto done;
+        }
+        /* Browser URL 2048 alignment (>1024 bytes). */
+        strcpy(long_url, "https://cdn.example.test/asset?sig=");
+        memset(long_url + 35, 'a', 1400);
+        long_url[1435] = '\0';
+        hist = PBrowser_HistoryCreate();
+        tx = PBrowser_NavigationResourceCreate();
+        if (hist == NULL || tx == NULL ||
+                PBrowser_HistoryCommitNavigation(hist, long_url,
+                        PBROWSER_HISTORY_METHOD_GET,
+                        PBROWSER_HISTORY_TARGET_NEW) != PBROWSER_OK ||
+                PBrowser_NavigationResourceRegister(tx, long_url,
+                        PBROWSER_NAVIGATION_RESOURCE_OPTIONAL,
+                        PBROWSER_NAVIGATION_RESOURCE_ROLE_IMAGE,
+                        &res_idx) != PBROWSER_OK ||
+                res_idx != 0) {
+            if (hist != NULL) PBrowser_HistoryDestroy(hist);
+            if (tx != NULL) PBrowser_NavigationResourceDestroy(tx);
+            strcpy(g_compat1396_error, "Browser >1024-byte URL support failed");
+            goto done;
+        }
+        PBrowser_HistoryDestroy(hist);
+        PBrowser_NavigationResourceDestroy(tx);
+    }
+
     ok = 1;
 
 done:
@@ -1228,6 +1324,7 @@ done:
     if (bmp != NULL) { DeleteObject(bmp); }
     if (dc != NULL) { DeleteDC(dc); }
     if (screen != NULL) { ReleaseDC(NULL, screen); }
+    if (doc8 != NULL) { PCore_FreeDocument(doc8); }
     if (doc7 != NULL) { PCore_FreeDocument(doc7); }
     if (doc6 != NULL) { PCore_FreeDocument(doc6); }
     if (doc5 != NULL) { PCore_FreeDocument(doc5); }

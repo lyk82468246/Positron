@@ -11,24 +11,24 @@
 #include "app_runtime_app.h"
 #include "positron_core.h"
 
-static void app_resources_copy_text(char *target, int capacity,
-        const char *source)
+static char *app_resources_dup_text(const char *source, size_t max_bytes)
 {
-    int length;
+    size_t length;
+    char *copy;
 
-    if (target == NULL || capacity <= 0) {
-        return;
+    if (source == NULL || max_bytes <= 1) {
+        return NULL;
     }
-    target[0] = '\0';
-    if (source == NULL || capacity <= 1) {
-        return;
+    length = strlen(source);
+    if (length >= max_bytes) {
+        return NULL;
     }
-    length = (int) strlen(source);
-    if (length >= capacity) {
-        length = capacity - 1;
+    copy = (char *) malloc(length + 1);
+    if (copy == NULL) {
+        return NULL;
     }
-    memcpy(target, source, (size_t) length);
-    target[length] = '\0';
+    memcpy(copy, source, length + 1);
+    return copy;
 }
 
 static AppNavigationResource *app_resources_find(
@@ -41,7 +41,7 @@ static AppNavigationResource *app_resources_find(
     }
     for (resource = request->resources; resource != NULL;
             resource = resource->next) {
-        if (strcmp(resource->url, url) == 0) {
+        if (resource->url != NULL && strcmp(resource->url, url) == 0) {
             return resource;
         }
     }
@@ -76,6 +76,8 @@ void AppResources_DestroyRequest(AppNavigationRequest *request)
     resource = request->resources;
     while (resource != NULL) {
         next = resource->next;
+        free(resource->url);
+        free(resource->effective_url);
         free(resource);
         resource = next;
     }
@@ -146,7 +148,17 @@ int AppResources_Register(AppNavigationRequest *request, const char *url,
     }
     memset(resource, 0, sizeof(*resource));
     resource->index = index;
-    app_resources_copy_text(resource->url, sizeof(resource->url), url);
+    resource->url = app_resources_dup_text(url, APP_HOST_URL_MAX);
+    if (resource->url == NULL) {
+        free(resource);
+        if (required) {
+            request->resource_registration_failed = 1;
+        }
+        (void) PBrowser_NavigationResourceFail(
+                request->resource_transaction, index,
+                PBROWSER_NAVIGATION_FAILURE_MEMORY);
+        return 1;
+    }
     resource->next = request->resources;
     request->resources = resource;
     request->resource_count++;
@@ -304,7 +316,8 @@ int AppResources_Resolve(void *pw, const char *base_url,
     if (request != NULL && base_url != NULL) {
         for (resource = request->resources; resource != NULL;
                 resource = resource->next) {
-            if (strcmp(resource->url, base_url) == 0 &&
+            if (resource->url != NULL && strcmp(resource->url, base_url) == 0 &&
+                    resource->effective_url != NULL &&
                     resource->effective_url[0] != '\0') {
                 effective_base = resource->effective_url;
                 break;
@@ -329,9 +342,16 @@ int AppResources_SetEffectiveUrl(AppNavigationRequest *request, int index,
         return 1;
     }
     length = strlen(effective_url);
-    if (length == 0 || length >= sizeof(resource->effective_url)) {
+    if (length == 0 || length >= APP_HOST_URL_MAX) {
         return 1;
     }
-    memcpy(resource->effective_url, effective_url, length + 1);
+    {
+        char *copy = app_resources_dup_text(effective_url, APP_HOST_URL_MAX);
+        if (copy == NULL) {
+            return 1;
+        }
+        free(resource->effective_url);
+        resource->effective_url = copy;
+    }
     return 0;
 }

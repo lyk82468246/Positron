@@ -10,8 +10,8 @@
 struct AppNavigationResource {
     AppNavigationResource *next;
     int index;
-    char url[APP_HOST_URL_MAX];
-    char effective_url[APP_HOST_URL_MAX];
+    char *url;
+    char *effective_url;
 };
 
 void AppResources_DestroyRequest(AppNavigationRequest *request);

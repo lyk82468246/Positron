@@ -20,7 +20,7 @@
 #include "p_http_cookie.h"
 #include "p_http_cache.h"
 
-#define MAX_RESP_BODY    (1 * 1024 * 1024)   /* 1 MB cap */
+#define MAX_RESP_BODY    (4 * 1024 * 1024)   /* 4 MB cap (large bodies in 0x42000000+ pool) */
 #define INITIAL_BUFCAP   8192
 #define MAX_REDIRECTS    5                    /* 3xx Location follow limit */
 
@@ -516,7 +516,7 @@ typedef struct {
 
 static int bb_init(bytebuf* b)
 {
-    b->data = (char*)HeapAlloc(GetProcessHeap(), 0, INITIAL_BUFCAP);
+    b->data = (char*)phttp_buf_alloc(INITIAL_BUFCAP);
     if (b->data == NULL) {
         b->len = 0;
         b->cap = 0;
@@ -543,7 +543,7 @@ static int bb_reserve(bytebuf* b, size_t needed)
         return -1;
     }
     newcap = needed + 1;
-    tmp = (char*)HeapReAlloc(GetProcessHeap(), 0, b->data, newcap);
+    tmp = (char*)phttp_buf_realloc(b->data, b->len + 1, newcap);
     if (tmp == NULL) {
         return -1;
     }
@@ -571,7 +571,7 @@ static int bb_append(bytebuf* b, const char* src, size_t n)
                 break;
             }
         }
-        tmp = (char*)HeapReAlloc(GetProcessHeap(), 0, b->data, newcap);
+        tmp = (char*)phttp_buf_realloc(b->data, b->len + 1, newcap);
         if (tmp == NULL) {
             return -1;
         }
@@ -643,7 +643,7 @@ static int phttp_chunk_append(bytebuf* raw, size_t* consumed,
 static void bb_free(bytebuf* b)
 {
     if (b->data != NULL) {
-        HeapFree(GetProcessHeap(), 0, b->data);
+        phttp_buf_free(b->data);
         b->data = NULL;
     }
     b->len = 0;
@@ -3172,7 +3172,7 @@ PHTTP_API void PHttp_FreeResponse(PHttpResponse* resp)
         return;
     }
     if (resp->body != NULL) {
-        HeapFree(GetProcessHeap(), 0, resp->body);
+        phttp_buf_free(resp->body);
     }
     HeapFree(GetProcessHeap(), 0, resp_private(resp));
 }

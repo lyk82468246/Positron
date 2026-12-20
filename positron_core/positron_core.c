@@ -482,10 +482,10 @@ static char *pcore_css_compat_ranges(const char *css, unsigned int len,
  * substitute var() uses in that same stylesheet. This covers design-token
  * sheets such as IANA's without pretending to implement element scope or the
  * cross-stylesheet cascade. */
-#define PCORE_CSS_VAR_MAX 512
+#define PCORE_CSS_VAR_MAX 2048
 #define PCORE_CSS_VAR_DEPTH 16
-#define PCORE_CSS_LOCAL_VAR_MAX 32
-#define PCORE_CSS_DOC_VAR_ARENA_MAX (64U * 1024U)
+#define PCORE_CSS_LOCAL_VAR_MAX 64
+#define PCORE_CSS_DOC_VAR_ARENA_MAX (256U * 1024U)
 
 typedef struct pcore_css_var {
     const char *name;

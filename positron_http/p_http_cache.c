@@ -188,6 +188,7 @@ void phttp_cache_release_arena(void)
     g_cache_total_bytes = 0;
     pcache_arena_release_locked();
     LeaveCriticalSection(&g_cache_lock);
+    phttp_buf_release_idle();
 }
 
 void phttp_cache_shutdown(void)
@@ -432,7 +433,7 @@ int phttp_cache_lookup(const char* url, BOOL insecure,
         } else {
             if (e->jar_scope != NULL && e->jar_scope != jar) continue;
         }
-        copy = (char*)HeapAlloc(GetProcessHeap(), 0, (size_t)e->body_len + 1);
+        copy = (char*)phttp_buf_alloc((size_t)e->body_len + 1);
         if (copy == NULL) {
             LeaveCriticalSection(&g_cache_lock);
             return 0;
@@ -574,4 +575,256 @@ void phttp_cache_store(const char* url, BOOL insecure,
     g_cache[slot].lru_stamp = ++g_cache_lru_clock;
     g_cache_total_bytes += (size_t)body_len;
     LeaveCriticalSection(&g_cache_lock);
+}
+
+/* ---- WinCE 0x42000000+ large-buffer pool for response bodies -------- */
+
+#define PHTTP_BUF_LARGE_MIN_BYTES  (64U * 1024U)
+#define PHTTP_BUF_PAGE_BYTES       4096U
+#define PHTTP_BUF_POOL_PAGES       3072 /* 12 MiB in WinCE 0x42000000+ */
+#define PHTTP_BUF_DIRECT_SLOTS     16
+
+static CRITICAL_SECTION g_buf_lock;
+static LONG             g_buf_lock_state = 0; /* 0=uninit, 1=initing, 2=ready */
+static unsigned char*   g_buf_pool_base = NULL;
+static int              g_buf_pool_attempted = 0;
+static int              g_buf_active_allocs = 0;
+static unsigned char    g_buf_pool_bitmap[PHTTP_BUF_POOL_PAGES / 8];
+static unsigned short   g_buf_pool_run_len[PHTTP_BUF_POOL_PAGES];
+static void*            g_buf_direct_ptrs[PHTTP_BUF_DIRECT_SLOTS];
+
+static void pbuf_lock_ensure(void)
+{
+    if (g_buf_lock_state == 2) {
+        return;
+    }
+    if (InterlockedCompareExchange(&g_buf_lock_state, 1, 0) == 0) {
+        InitializeCriticalSection(&g_buf_lock);
+        InterlockedExchange(&g_buf_lock_state, 2);
+    } else {
+        while (g_buf_lock_state != 2) {
+            Sleep(0);
+        }
+    }
+}
+
+static int pbuf_pool_ensure_locked(void)
+{
+    if (g_buf_pool_base != NULL) {
+        return 1;
+    }
+    if (g_buf_pool_attempted) {
+        return 0;
+    }
+    g_buf_pool_attempted = 1;
+    g_buf_pool_base = (unsigned char*)VirtualAlloc(NULL,
+            (SIZE_T)PHTTP_BUF_POOL_PAGES * (SIZE_T)PHTTP_BUF_PAGE_BYTES,
+            MEM_RESERVE, PAGE_NOACCESS);
+    memset(g_buf_pool_bitmap, 0, sizeof(g_buf_pool_bitmap));
+    memset(g_buf_pool_run_len, 0, sizeof(g_buf_pool_run_len));
+    return g_buf_pool_base != NULL ? 1 : 0;
+}
+
+static void* pbuf_pool_alloc_locked(size_t size)
+{
+    int need_pages;
+    int i;
+    int run_start = -1;
+    int run_len = 0;
+    unsigned char* ptr;
+
+    if (!pbuf_pool_ensure_locked()) {
+        return NULL;
+    }
+    need_pages = (int)((size + PHTTP_BUF_PAGE_BYTES - 1U) /
+            PHTTP_BUF_PAGE_BYTES);
+    if (need_pages <= 0 || need_pages > PHTTP_BUF_POOL_PAGES) {
+        return NULL;
+    }
+    for (i = 0; i < PHTTP_BUF_POOL_PAGES; i++) {
+        if ((g_buf_pool_bitmap[i >> 3] & (1U << (i & 7))) == 0) {
+            if (run_len == 0) {
+                run_start = i;
+            }
+            run_len++;
+            if (run_len == need_pages) {
+                break;
+            }
+        } else {
+            run_len = 0;
+            run_start = -1;
+        }
+    }
+    if (run_len < need_pages || run_start < 0) {
+        return NULL;
+    }
+    ptr = g_buf_pool_base + (size_t)run_start * (size_t)PHTTP_BUF_PAGE_BYTES;
+    if (VirtualAlloc(ptr,
+            (size_t)need_pages * (size_t)PHTTP_BUF_PAGE_BYTES,
+            MEM_COMMIT, PAGE_READWRITE) == NULL) {
+        return NULL;
+    }
+    for (i = run_start; i < run_start + need_pages; i++) {
+        g_buf_pool_bitmap[i >> 3] |= (unsigned char)(1U << (i & 7));
+    }
+    g_buf_pool_run_len[run_start] = (unsigned short)need_pages;
+    g_buf_active_allocs++;
+    return ptr;
+}
+
+static int pbuf_is_large_locked(const void* ptr)
+{
+    size_t pool_bytes;
+    int i;
+
+    if (ptr == NULL) {
+        return 0;
+    }
+    pool_bytes = (size_t)PHTTP_BUF_POOL_PAGES * (size_t)PHTTP_BUF_PAGE_BYTES;
+    if (g_buf_pool_base != NULL &&
+            (const unsigned char*)ptr >= g_buf_pool_base &&
+            (const unsigned char*)ptr < g_buf_pool_base + pool_bytes) {
+        return 1;
+    }
+    for (i = 0; i < PHTTP_BUF_DIRECT_SLOTS; i++) {
+        if (g_buf_direct_ptrs[i] == ptr) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+void* phttp_buf_alloc(size_t size)
+{
+    void* ptr = NULL;
+
+    if (size == 0) {
+        return NULL;
+    }
+    if (size >= PHTTP_BUF_LARGE_MIN_BYTES) {
+        pbuf_lock_ensure();
+        EnterCriticalSection(&g_buf_lock);
+        ptr = pbuf_pool_alloc_locked(size);
+        if (ptr == NULL && size >= (2U * 1024U * 1024U)) {
+            int i;
+            for (i = 0; i < PHTTP_BUF_DIRECT_SLOTS; i++) {
+                if (g_buf_direct_ptrs[i] == NULL) {
+                    void* res = VirtualAlloc(NULL, size, MEM_RESERVE,
+                            PAGE_NOACCESS);
+                    if (res != NULL) {
+                        ptr = VirtualAlloc(res, size, MEM_COMMIT,
+                                PAGE_READWRITE);
+                        if (ptr != NULL) {
+                            g_buf_direct_ptrs[i] = ptr;
+                        } else {
+                            VirtualFree(res, 0, MEM_RELEASE);
+                        }
+                    }
+                    break;
+                }
+            }
+        }
+        LeaveCriticalSection(&g_buf_lock);
+        if (ptr != NULL) {
+            return ptr;
+        }
+    }
+    return HeapAlloc(GetProcessHeap(), 0, size);
+}
+
+void* phttp_buf_realloc(void* ptr, size_t copy_bytes, size_t new_size)
+{
+    int was_large = 0;
+    void* next;
+
+    if (ptr == NULL) {
+        return phttp_buf_alloc(new_size);
+    }
+    if (new_size == 0) {
+        phttp_buf_free(ptr);
+        return NULL;
+    }
+    if (g_buf_lock_state == 2) {
+        EnterCriticalSection(&g_buf_lock);
+        was_large = pbuf_is_large_locked(ptr);
+        LeaveCriticalSection(&g_buf_lock);
+    }
+    if (!was_large && new_size < PHTTP_BUF_LARGE_MIN_BYTES) {
+        return HeapReAlloc(GetProcessHeap(), 0, ptr, new_size);
+    }
+    next = phttp_buf_alloc(new_size);
+    if (next == NULL) {
+        return NULL;
+    }
+    if (copy_bytes > new_size) {
+        copy_bytes = new_size;
+    }
+    if (copy_bytes > 0) {
+        memcpy(next, ptr, copy_bytes);
+    }
+    phttp_buf_free(ptr);
+    return next;
+}
+
+void phttp_buf_free(void* ptr)
+{
+    size_t pool_bytes;
+    int i;
+
+    if (ptr == NULL) {
+        return;
+    }
+    if (g_buf_lock_state == 2) {
+        pool_bytes = (size_t)PHTTP_BUF_POOL_PAGES *
+                (size_t)PHTTP_BUF_PAGE_BYTES;
+        EnterCriticalSection(&g_buf_lock);
+        if (g_buf_pool_base != NULL &&
+                (unsigned char*)ptr >= g_buf_pool_base &&
+                (unsigned char*)ptr < g_buf_pool_base + pool_bytes) {
+            size_t offset = (size_t)((unsigned char*)ptr - g_buf_pool_base);
+            int start_page = (int)(offset / (size_t)PHTTP_BUF_PAGE_BYTES);
+            int pages = (int)g_buf_pool_run_len[start_page];
+            if (pages > 0 && start_page + pages <= PHTTP_BUF_POOL_PAGES) {
+                g_buf_pool_run_len[start_page] = 0;
+                for (i = start_page; i < start_page + pages; i++) {
+                    g_buf_pool_bitmap[i >> 3] &=
+                            (unsigned char)~(1U << (i & 7));
+                }
+                VirtualFree(ptr,
+                        (size_t)pages * (size_t)PHTTP_BUF_PAGE_BYTES,
+                        MEM_DECOMMIT);
+                if (g_buf_active_allocs > 0) {
+                    g_buf_active_allocs--;
+                }
+            }
+            LeaveCriticalSection(&g_buf_lock);
+            return;
+        }
+        for (i = 0; i < PHTTP_BUF_DIRECT_SLOTS; i++) {
+            if (g_buf_direct_ptrs[i] == ptr) {
+                g_buf_direct_ptrs[i] = NULL;
+                LeaveCriticalSection(&g_buf_lock);
+                VirtualFree(ptr, 0, MEM_RELEASE);
+                return;
+            }
+        }
+        LeaveCriticalSection(&g_buf_lock);
+    }
+    HeapFree(GetProcessHeap(), 0, ptr);
+}
+
+void phttp_buf_release_idle(void)
+{
+    if (g_buf_lock_state != 2) {
+        return;
+    }
+    EnterCriticalSection(&g_buf_lock);
+    if (g_buf_active_allocs == 0 && g_buf_pool_base != NULL) {
+        VirtualFree(g_buf_pool_base, 0, MEM_RELEASE);
+        g_buf_pool_base = NULL;
+        memset(g_buf_pool_bitmap, 0, sizeof(g_buf_pool_bitmap));
+        memset(g_buf_pool_run_len, 0, sizeof(g_buf_pool_run_len));
+        g_buf_pool_attempted = 0;
+    }
+    LeaveCriticalSection(&g_buf_lock);
 }

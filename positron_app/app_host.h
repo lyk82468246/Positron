@@ -16,7 +16,7 @@
 #include "positron_browser.h"
 #include "positron_http.h"
 
-#define APP_HOST_URL_MAX       1024
+#define APP_HOST_URL_MAX       2048
 #define APP_HOST_FOCUS_ID_MAX  128
 #define APP_HOST_FOCUS_MAX     48
 #define APP_HOST_CONTENT_TYPE_MAX 256

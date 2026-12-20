@@ -14,7 +14,7 @@
 #include "positron_core.h"
 #include "positron_browser.h"
 
-#define APP_FORMS_URL_MAX            1024
+#define APP_FORMS_URL_MAX            2048
 #define APP_FORMS_CONTENT_TYPE_MAX  256
 #define APP_FORMS_BODY_MAX_BYTES    (1 * 1024 * 1024)
 #define APP_FORMS_DIALOG_VALUE_MAX  PBROWSER_SCRIPT_DIALOG_VALUE_MAX

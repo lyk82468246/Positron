@@ -785,7 +785,7 @@ static void sync_e2e_serve_one_conn(SyncE2eServer *srv, int is_tls,
         LeaveCriticalSection(&srv->lock);
         _snprintf(resp_hdr, sizeof(resp_hdr) - 1,
                 "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
-                "Content-Length: 2097152\r\nConnection: close\r\n\r\n");
+                "Content-Length: 5242880\r\nConnection: close\r\n\r\n");
         resp_hdr[sizeof(resp_hdr) - 1] = '\0';
         sync_e2e_conn_write_all(is_tls, sock, tls_conn,
                 resp_hdr, (int)strlen(resp_hdr));
