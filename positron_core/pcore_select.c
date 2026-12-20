@@ -2472,15 +2472,25 @@ void pcore_select_shutdown(void)
 
 /* libdom user-data key under which each element's css_computed_style hangs. */
 static dom_string *pcore_style_key = NULL;
+static dom_string *pcore_before_style_key = NULL;
+static dom_string *pcore_after_style_key = NULL;
 static dom_string *pcore_default_style_key = NULL;
 
 static int pcore_ensure_style_key(void)
 {
-    if (pcore_style_key != NULL) {
-        return 0;
-    }
-    if (dom_string_create((const uint8_t *) "__pcore_style__", 15,
+    if (pcore_style_key == NULL &&
+            dom_string_create((const uint8_t *) "__pcore_style__", 15,
             &pcore_style_key) != DOM_NO_ERR) {
+        return 1;
+    }
+    if (pcore_before_style_key == NULL &&
+            dom_string_create((const uint8_t *) "__pcore_before__", 16,
+            &pcore_before_style_key) != DOM_NO_ERR) {
+        return 1;
+    }
+    if (pcore_after_style_key == NULL &&
+            dom_string_create((const uint8_t *) "__pcore_after__", 15,
+            &pcore_after_style_key) != DOM_NO_ERR) {
         return 1;
     }
     return 0;
@@ -2508,6 +2518,22 @@ css_computed_style *pcore_node_computed_style(struct dom_node *node)
         return NULL;
     }
     if (dom_node_get_user_data(node, pcore_style_key, &sd) != DOM_NO_ERR) {
+        return NULL;
+    }
+    return (css_computed_style *) sd;
+}
+
+css_computed_style *pcore_node_pseudo_style(struct dom_node *node,
+        int is_after)
+{
+    dom_string *key;
+    void *sd = NULL;
+
+    key = is_after ? pcore_after_style_key : pcore_before_style_key;
+    if (key == NULL || node == NULL) {
+        return NULL;
+    }
+    if (dom_node_get_user_data(node, key, &sd) != DOM_NO_ERR) {
         return NULL;
     }
     return (css_computed_style *) sd;
@@ -2607,6 +2633,42 @@ static int pcore_style_subtree(css_select_ctx *ctx, pcore_select_pw *pw,
          * results_destroy does not free it. */
         node_style = base;
         results->styles[CSS_PSEUDO_ELEMENT_NONE] = NULL;
+    }
+
+    {
+        int p_idx;
+        for (p_idx = 0; p_idx < 2; p_idx++) {
+            css_pseudo_element pe = (p_idx == 0) ? CSS_PSEUDO_ELEMENT_BEFORE :
+                    CSS_PSEUDO_ELEMENT_AFTER;
+            dom_string *pkey = (p_idx == 0) ? pcore_before_style_key :
+                    pcore_after_style_key;
+            css_computed_style *pbase = results->styles[pe];
+            css_computed_style *pstyle = NULL;
+            void *pold = NULL;
+
+            if (pbase != NULL && pkey != NULL) {
+                const css_computed_content_item *citems = NULL;
+                uint8_t ctype = css_computed_content(pbase, &citems);
+                if (ctype == CSS_CONTENT_SET) {
+                    if (css_computed_style_compose(node_style, pbase,
+                            &pcore_unit_ctx, &pstyle) != CSS_OK) {
+                        pstyle = NULL;
+                    }
+                }
+            }
+            if (pkey != NULL) {
+                if (dom_node_set_user_data(node, pkey, pstyle,
+                        pcore_style_ud_handler, &pold) != DOM_NO_ERR) {
+                    if (pstyle != NULL) {
+                        css_computed_style_destroy(pstyle);
+                    }
+                } else if (pold != NULL && pold != pstyle) {
+                    css_computed_style_destroy((css_computed_style *) pold);
+                }
+            } else if (pstyle != NULL) {
+                css_computed_style_destroy(pstyle);
+            }
+        }
     }
 
     css_select_results_destroy(results);
@@ -5108,7 +5170,78 @@ typedef struct pcore_script_fetch_ctx {
     int allow_empty;
     dom_string *script_name;
     dom_string *src_name;
+    dom_string *type_name;
 } pcore_script_fetch_ctx;
+
+static int pcore_script_type_is_classic_js(const char *data, size_t len)
+{
+    static const char *const k_classic_types[] = {
+        "application/ecmascript",
+        "application/javascript",
+        "application/x-ecmascript",
+        "application/x-javascript",
+        "text/ecmascript",
+        "text/javascript",
+        "text/javascript1.0",
+        "text/javascript1.1",
+        "text/javascript1.2",
+        "text/javascript1.3",
+        "text/javascript1.4",
+        "text/javascript1.5",
+        "text/jscript",
+        "text/livescript",
+        "text/x-ecmascript",
+        "text/x-javascript"
+    };
+    size_t start;
+    size_t end;
+    size_t mime_len;
+    unsigned int i;
+
+    if (data == NULL || len == 0) {
+        return 1;
+    }
+    start = 0;
+    while (start < len && (data[start] == ' ' || data[start] == '\t' ||
+            data[start] == '\r' || data[start] == '\n' ||
+            data[start] == '\f')) {
+        start++;
+    }
+    end = start;
+    while (end < len && data[end] != ';') {
+        end++;
+    }
+    while (end > start && (data[end - 1] == ' ' || data[end - 1] == '\t' ||
+            data[end - 1] == '\r' || data[end - 1] == '\n' ||
+            data[end - 1] == '\f')) {
+        end--;
+    }
+    mime_len = end - start;
+    if (mime_len == 0) {
+        return 1;
+    }
+    for (i = 0; i < sizeof(k_classic_types) / sizeof(k_classic_types[0]); i++) {
+        const char *cand = k_classic_types[i];
+        size_t j;
+
+        if (strlen(cand) != mime_len) {
+            continue;
+        }
+        for (j = 0; j < mime_len; j++) {
+            unsigned char c = (unsigned char) data[start + j];
+            if (c >= 'A' && c <= 'Z') {
+                c = (unsigned char) (c + ('a' - 'A'));
+            }
+            if (c != (unsigned char) cand[j]) {
+                break;
+            }
+        }
+        if (j == mime_len) {
+            return 1;
+        }
+    }
+    return 0;
+}
 
 static void pcore_fetch_script_url(pcore_script_fetch_ctx *sc,
         const char *reference_data, size_t reference_len)
@@ -5188,7 +5321,19 @@ static void pcore_fetch_scripts_walk(pcore_script_fetch_ctx *sc,
             name = NULL;
         }
         if (is_script) {
-            if (dom_element_get_attribute(node, sc->src_name, &src) ==
+            int classic_script = 1;
+            if (sc->type_name != NULL) {
+                dom_string *script_type = NULL;
+                if (dom_element_get_attribute(node, sc->type_name,
+                        &script_type) == DOM_NO_ERR && script_type != NULL) {
+                    classic_script = pcore_script_type_is_classic_js(
+                            dom_string_data(script_type),
+                            dom_string_byte_length(script_type));
+                    dom_string_unref(script_type);
+                }
+            }
+            if (classic_script &&
+                    dom_element_get_attribute(node, sc->src_name, &src) ==
                     DOM_NO_ERR && src != NULL) {
                 src_data = dom_string_data(src);
                 src_len = dom_string_byte_length(src);
@@ -5277,6 +5422,7 @@ static int pcore_fetch_script_resources(HANDLE hDoc,
     sc.cache = pcore_script_cache_get(doc, 1);
     sc.script_name = NULL;
     sc.src_name = NULL;
+    sc.type_name = NULL;
     root = NULL;
     rc = 1;
     if (sc.cache == NULL) {
@@ -5284,6 +5430,7 @@ static int pcore_fetch_script_resources(HANDLE hDoc,
     }
     dom_string_create((const uint8_t *) "script", 6, &sc.script_name);
     dom_string_create((const uint8_t *) "src", 3, &sc.src_name);
+    dom_string_create((const uint8_t *) "type", 4, &sc.type_name);
     if (sc.script_name == NULL || sc.src_name == NULL) {
         goto cleanup;
     }
@@ -5309,6 +5456,9 @@ cleanup:
     }
     if (sc.src_name != NULL) {
         dom_string_unref(sc.src_name);
+    }
+    if (sc.type_name != NULL) {
+        dom_string_unref(sc.type_name);
     }
     return rc;
 }

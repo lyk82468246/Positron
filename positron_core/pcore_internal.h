@@ -94,6 +94,9 @@ css_stylesheet *pcore_parse_inline_css_internal(const char *css,
  * by the node's user-data). */
 css_computed_style *pcore_node_computed_style(struct dom_node *node);
 
+css_computed_style *pcore_node_pseudo_style(struct dom_node *node,
+        int is_after);
+
 /* Return the default computed style retained on a styled document. Anonymous
  * NetSurf boxes compose this with their parent style. Borrowed pointer. */
 css_computed_style *pcore_document_default_style(struct dom_document *doc);

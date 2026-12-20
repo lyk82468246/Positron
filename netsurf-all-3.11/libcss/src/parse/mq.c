@@ -1047,8 +1047,9 @@ static css_error mq_parse_media_query(lwc_string **strings,
 
 	consumeWhitespace(vector, ctx);
 
-	token = parserutils_vector_iterate(vector, ctx);
-	if (token != NULL) {
+	token = parserutils_vector_peek(vector, *ctx);
+	if (token != NULL && tokenIsChar(token, ',') == false) {
+		token = parserutils_vector_iterate(vector, ctx);
 		if (token->type != CSS_TOKEN_IDENT ||
 				lwc_string_caseless_isequal(token->idata,
 					strings[AND], &match) != lwc_error_ok ||
@@ -1123,6 +1124,27 @@ css_error css__mq_parse_media_list(lwc_string **strings,
 
 		error = mq_parse_media_query(strings, vector, ctx, &query);
 		if (error == CSS_INVALID) {
+			/* Media Queries 4 error recovery: skip remaining tokens
+			 * of the invalid query up to the next top-level comma. */
+			int depth = 0;
+			for (;;) {
+				const css_token *skip = parserutils_vector_peek(vector, *ctx);
+				if (skip == NULL) {
+					break;
+				}
+				if (depth == 0 && tokenIsChar(skip, ',')) {
+					break;
+				}
+				if (tokenIsChar(skip, '(') || tokenIsChar(skip, '[') ||
+						tokenIsChar(skip, '{') ||
+						skip->type == CSS_TOKEN_FUNCTION) {
+					depth++;
+				} else if ((tokenIsChar(skip, ')') || tokenIsChar(skip, ']') ||
+						tokenIsChar(skip, '}')) && depth > 0) {
+					depth--;
+				}
+				parserutils_vector_iterate(vector, ctx);
+			}
 			error = css__mq_parse__create_not_all(&query);
 		}
 

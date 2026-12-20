@@ -343,6 +343,43 @@ static void compat1396_big_css_free(void *pw, char *data)
     free(data);
 }
 
+static int compat1396_fetch_r6(void *pw, const char *url,
+        char **out_data, int *out_len)
+{
+    int *calls = (int *) pw;
+    static const char k_bom_css[] =
+        "\xef\xbb\xbf:root{--r6-w:66px;}#bom_box{width:var(--r6-w);height:12px;}";
+    char *copy;
+
+    if (calls != NULL) {
+        (*calls)++;
+    }
+    if (url != NULL && strstr(url, "bom.css") != NULL) {
+        copy = (char *) malloc(sizeof(k_bom_css) - 1);
+        if (copy == NULL) {
+            return 1;
+        }
+        memcpy(copy, k_bom_css, sizeof(k_bom_css) - 1);
+        *out_data = copy;
+        *out_len = (int) (sizeof(k_bom_css) - 1);
+        return 0;
+    }
+    copy = (char *) malloc(8);
+    if (copy == NULL) {
+        return 1;
+    }
+    memcpy(copy, "var x=1;", 8);
+    *out_data = copy;
+    *out_len = 8;
+    return 0;
+}
+
+static void compat1396_free_r6(void *pw, char *data)
+{
+    (void) pw;
+    free(data);
+}
+
 BOOL test1396_web_layout_compat(void)
 {
     HANDLE doc = NULL;
@@ -350,6 +387,7 @@ BOOL test1396_web_layout_compat(void)
     HANDLE doc3 = NULL;
     HANDLE doc4 = NULL;
     HANDLE doc5 = NULL;
+    HANDLE doc6 = NULL;
     HDC screen = NULL;
     HDC dc = NULL;
     HBITMAP bmp = NULL;
@@ -993,6 +1031,111 @@ BOOL test1396_web_layout_compat(void)
         }
     }
 
+    /* 13. Round 6 real-site invariants:
+     *     - Comma-separated media query lists (<link media="handheld, all">
+     *       and @media handheld, screen)
+     *     - UTF-8 BOM-prefixed external stylesheet + :root var()
+     *     - Flexbox §4 anonymous text flex item inside display:flex CTA button
+     *     - ::before { content: ""; clear: both; display: block; } float clear
+     *     - PCore_FetchScriptResourcesEx2 skips non-classic script types */
+    {
+        static const char k_html6[] =
+            "<!doctype html><html><head>"
+            "<link rel='stylesheet' media='handheld, all' href='http://example.invalid/bom.css'>"
+            "<style>"
+            "body{margin:0;background:#ffffff;font-family:sans-serif;font-size:16px;}"
+            "@media handheld, screen{#mq_list{width:77px;height:10px;}}"
+            "#fl_logo{float:left;width:120px;height:60px;}"
+            "#fl_menu::before{content:'';clear:both;display:block;}"
+            "#fl_menu_inner{height:24px;}"
+            "#flex_cta{display:flex;align-items:center;justify-content:center;"
+            "width:160px;height:40px;background:#ffff00;color:#000000;}"
+            "</style>"
+            "<script type='module' src='http://example.invalid/mod.js'></script>"
+            "<script type='application/json' src='http://example.invalid/data.json'></script>"
+            "<script src='http://example.invalid/classic.js'></script>"
+            "<script type='text/javascript; charset=utf-8' src='http://example.invalid/classic2.js'></script>"
+            "</head><body>"
+            "<div id='bom_box'></div>"
+            "<div id='mq_list'></div>"
+            "<div id='fl_logo'></div>"
+            "<div id='fl_menu'><div id='fl_menu_inner'>Menu</div></div>"
+            "<a id='flex_cta' href='#'>Get Started</a>"
+            "</body></html>";
+        int fetch_calls = 0;
+        int script_found = 0;
+        int script_fetched = 0;
+        int sx;
+        int sy;
+        int dark_pixels = 0;
+
+        doc6 = PCore_ParseHTML(k_html6, (unsigned int) strlen(k_html6));
+        if (doc6 == NULL) {
+            strcpy(g_compat1396_error, "doc6 PCore_ParseHTML failed");
+            goto done;
+        }
+        if (PCore_FetchScriptResourcesEx2(doc6, "http://example.invalid/",
+                NULL, compat1396_fetch_r6, compat1396_free_r6, &fetch_calls,
+                &script_found, &script_fetched) != 0 ||
+                script_found != 2 || script_fetched != 2 || fetch_calls != 2) {
+            _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                    "script type filter mismatch: found=%d fetched=%d calls=%d",
+                    script_found, script_fetched, fetch_calls);
+            goto done;
+        }
+        fetch_calls = 0;
+        PCore_SetDeviceViewport(480, 640, 96);
+        if (PCore_StyleDocumentEx2(doc6, NULL, "http://example.invalid/",
+                NULL, compat1396_fetch_r6, compat1396_free_r6,
+                &fetch_calls) != 0 ||
+                PCore_LayoutDocument(doc6, 480, 640) != 0) {
+            strcpy(g_compat1396_error, "doc6 style/layout failed");
+            goto done;
+        }
+        if (!compat1396_rect(doc6, "bom_box", &x1, &y1, &w1, &h1) ||
+                w1 != 66) {
+            _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                    "BOM + media='handheld, all' CSS failed: w=%d", w1);
+            goto done;
+        }
+        if (!compat1396_rect(doc6, "mq_list", &x1, &y1, &w1, &h1) ||
+                w1 != 77) {
+            _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                    "@media handheld, screen failed: w=%d", w1);
+            goto done;
+        }
+        if (!compat1396_rect(doc6, "fl_logo", &x1, &y1, &w1, &h1) ||
+                !compat1396_rect(doc6, "fl_menu_inner", &x2, &y2, &w2, &h2) ||
+                y2 < y1 + h1) {
+            _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                    "::before clear:both failed: logo=(%d,%d+%d) menu_inner=(%d,%d)",
+                    x1, y1, h1, x2, y2);
+            goto done;
+        }
+        if (!compat1396_rect(doc6, "flex_cta", &x1, &y1, &w1, &h1) ||
+                w1 != 160 || h1 != 40) {
+            _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                    "flex_cta rect mismatch: %dx%d", w1, h1);
+            goto done;
+        }
+        PCore_PaintDocument(doc6, dc, 0, 0);
+        for (sy = y1 + 4; sy < y1 + h1 - 4; sy++) {
+            for (sx = x1 + 8; sx < x1 + w1 - 8; sx++) {
+                px = GetPixel(dc, sx, sy);
+                if (GetRValue(px) < 80 && GetGValue(px) < 80 &&
+                        GetBValue(px) < 80) {
+                    dark_pixels++;
+                }
+            }
+        }
+        if (dark_pixels < 20) {
+            _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                    "flex anonymous text item missing dark pixels: %d",
+                    dark_pixels);
+            goto done;
+        }
+    }
+
     ok = 1;
 
 done:
@@ -1000,6 +1143,7 @@ done:
     if (bmp != NULL) { DeleteObject(bmp); }
     if (dc != NULL) { DeleteDC(dc); }
     if (screen != NULL) { ReleaseDC(NULL, screen); }
+    if (doc6 != NULL) { PCore_FreeDocument(doc6); }
     if (doc5 != NULL) { PCore_FreeDocument(doc5); }
     if (doc4 != NULL) { PCore_FreeDocument(doc4); }
     if (doc3 != NULL) { PCore_FreeDocument(doc3); }

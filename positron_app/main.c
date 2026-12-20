@@ -88,6 +88,10 @@
 #define APP_LOADING_TIMER_ID    8
 #define APP_SETTINGS_TIMER_ID   9
 #define APP_RUNTIME_TIMER_ID    10
+#define APP_HEADLESS_TIMER_ID   11
+#define APP_HEADLESS_DEFAULT_WIDTH      480
+#define APP_HEADLESS_DEFAULT_HEIGHT     640
+#define APP_HEADLESS_DEFAULT_TIMEOUT_MS 20000UL
 #define APP_NAV_SCRIPT_TIMER_BASE 0x10000UL
 #define APP_NAV_SCRIPT_INTERVAL_MS 16U
 #define APP_COMMAND_ARG_MAX     16384
@@ -223,6 +227,15 @@ static int g_startup_script_armed;
 static int g_startup_click_armed;
 static unsigned long g_startup_script_generation;
 static unsigned long g_startup_script_tab_id;
+static int g_headless_mode;
+static int g_headless_width = APP_HEADLESS_DEFAULT_WIDTH;
+static int g_headless_height = APP_HEADLESS_DEFAULT_HEIGHT;
+static unsigned long g_headless_timeout_ms = APP_HEADLESS_DEFAULT_TIMEOUT_MS;
+static int g_headless_exit_code;
+static int g_headless_done;
+static WCHAR g_headless_screenshot_path[MAX_PATH];
+static WCHAR g_headless_metrics_path[MAX_PATH];
+static void app_headless_complete(HWND hwnd, int committed, int timed_out);
 static unsigned long g_tab_sequence;
 static AppSettingsStore *g_settings_store;
 static AppDownloads *g_downloads;
@@ -875,6 +888,13 @@ static void app_page_rect(HWND hwnd, RECT *rect)
         return;
     }
     memset(rect, 0, sizeof(*rect));
+    if (g_headless_mode) {
+        rect->left = 0;
+        rect->top = 0;
+        rect->right = g_headless_width;
+        rect->bottom = g_headless_height;
+        return;
+    }
     GetClientRect(hwnd, &client);
     rect->left = 0;
     rect->right = client.right;
@@ -975,6 +995,12 @@ static int app_update_scrollbars(HWND hwnd)
     LONG next_style;
 
     if (hwnd == NULL) {
+        return 0;
+    }
+    if (g_headless_mode) {
+        g_page_width = g_headless_width;
+        g_page_height = g_headless_height;
+        app_clamp_scroll();
         return 0;
     }
     size_changed = 0;
@@ -1812,6 +1838,67 @@ static int app_build_startup_click_script(const char *selector,
     return 0;
 }
 
+static int app_parse_headless_ulong(const WCHAR *text,
+        unsigned long *out_value)
+{
+    unsigned long value;
+    int digits;
+
+    if (text == NULL || out_value == NULL) {
+        return 1;
+    }
+    value = 0;
+    digits = 0;
+    while (*text >= L'0' && *text <= L'9') {
+        if (value > 400000000UL) {
+            return 1;
+        }
+        value = value * 10UL + (unsigned long) (*text - L'0');
+        digits++;
+        text++;
+    }
+    if (digits == 0 || *text != L'\0') {
+        return 1;
+    }
+    *out_value = value;
+    return 0;
+}
+
+static int app_parse_headless_window_size(const WCHAR *text,
+        int *out_width, int *out_height)
+{
+    unsigned long width;
+    unsigned long height;
+    int digits;
+
+    if (text == NULL || out_width == NULL || out_height == NULL) {
+        return 1;
+    }
+    width = 0;
+    digits = 0;
+    while (*text >= L'0' && *text <= L'9') {
+        if (width > 10000UL) {
+            return 1;
+        }
+        width = width * 10UL + (unsigned long) (*text - L'0');
+        digits++;
+        text++;
+    }
+    if (digits == 0 || (*text != L',' && *text != L'x' && *text != L'X')) {
+        return 1;
+    }
+    text++;
+    if (app_parse_headless_ulong(text, &height) != 0) {
+        return 1;
+    }
+    if (width < 120UL || width > 4096UL || height < 120UL || height > 4096UL) {
+        return 1;
+    }
+    *out_width = (int) width;
+    *out_height = (int) height;
+    return 0;
+}
+
 static int app_parse_startup_arguments(LPWSTR command_line,
         char *out_reference, int reference_capacity, int *out_has_reference,
         char *out_script, int script_capacity, int *out_has_script,
@@ -1839,6 +1926,14 @@ static int app_parse_startup_arguments(LPWSTR command_line,
     g_startup_app_directory[0] = '\0';
     g_startup_runtime_kind=APP_RUNTIME_DEVELOPMENT;
     g_startup_approve_pxi=0;
+    g_headless_mode = 0;
+    g_headless_width = APP_HEADLESS_DEFAULT_WIDTH;
+    g_headless_height = APP_HEADLESS_DEFAULT_HEIGHT;
+    g_headless_timeout_ms = APP_HEADLESS_DEFAULT_TIMEOUT_MS;
+    g_headless_exit_code = 0;
+    g_headless_done = 0;
+    g_headless_screenshot_path[0] = L'\0';
+    g_headless_metrics_path[0] = L'\0';
     out_script[0] = '\0';
     out_click_selector[0] = '\0';
     *out_has_reference = 0;
@@ -1873,6 +1968,89 @@ static int app_parse_startup_arguments(LPWSTR command_line,
         if (app_command_ascii_equal(argument,"--approve-pxi")) {
             if (g_startup_approve_pxi) return 1;
             g_startup_approve_pxi=1;
+            continue;
+        }
+        if (app_command_ascii_equal(argument, "--headless") ||
+                app_command_ascii_equal(argument, "--headless=new")) {
+            if (g_headless_mode) {
+                return 1;
+            }
+            g_headless_mode = 1;
+            continue;
+        }
+        value_result = app_command_copy_value(argument, "--window-size", value,
+                sizeof(value) / sizeof(value[0]));
+        if (value_result != 0 ||
+                app_command_ascii_equal(argument, "--window-size")) {
+            if (value_result < 0) {
+                return 1;
+            }
+            if (value_result == 0 && app_command_line_next_arg(&cursor, value,
+                    sizeof(value) / sizeof(value[0])) != 1) {
+                return 1;
+            }
+            if (app_parse_headless_window_size(value, &g_headless_width,
+                    &g_headless_height) != 0) {
+                return 1;
+            }
+            continue;
+        }
+        value_result = app_command_copy_value(argument, "--screenshot", value,
+                sizeof(value) / sizeof(value[0]));
+        if (value_result != 0 ||
+                app_command_ascii_equal(argument, "--screenshot")) {
+            if (value_result < 0 || g_headless_screenshot_path[0] != L'\0') {
+                return 1;
+            }
+            if (value_result == 0 && app_command_line_next_arg(&cursor, value,
+                    sizeof(value) / sizeof(value[0])) != 1) {
+                return 1;
+            }
+            if (value[0] == L'\0' ||
+                    lstrlenW(value) >= (int) (sizeof(g_headless_screenshot_path) /
+                    sizeof(g_headless_screenshot_path[0]))) {
+                return 1;
+            }
+            lstrcpyW(g_headless_screenshot_path, value);
+            continue;
+        }
+        value_result = app_command_copy_value(argument, "--dump-metrics", value,
+                sizeof(value) / sizeof(value[0]));
+        if (value_result != 0 ||
+                app_command_ascii_equal(argument, "--dump-metrics")) {
+            if (value_result < 0 || g_headless_metrics_path[0] != L'\0') {
+                return 1;
+            }
+            if (value_result == 0 && app_command_line_next_arg(&cursor, value,
+                    sizeof(value) / sizeof(value[0])) != 1) {
+                return 1;
+            }
+            if (value[0] == L'\0' ||
+                    lstrlenW(value) >= (int) (sizeof(g_headless_metrics_path) /
+                    sizeof(g_headless_metrics_path[0]))) {
+                return 1;
+            }
+            lstrcpyW(g_headless_metrics_path, value);
+            continue;
+        }
+        value_result = app_command_copy_value(argument, "--timeout-ms", value,
+                sizeof(value) / sizeof(value[0]));
+        if (value_result != 0 ||
+                app_command_ascii_equal(argument, "--timeout-ms")) {
+            unsigned long timeout_ms;
+
+            if (value_result < 0) {
+                return 1;
+            }
+            if (value_result == 0 && app_command_line_next_arg(&cursor, value,
+                    sizeof(value) / sizeof(value[0])) != 1) {
+                return 1;
+            }
+            if (app_parse_headless_ulong(value, &timeout_ms) != 0 ||
+                    timeout_ms < 1000UL || timeout_ms > 120000UL) {
+                return 1;
+            }
+            g_headless_timeout_ms = timeout_ms;
             continue;
         }
         value_result=app_command_copy_value(argument,"--install",value,sizeof(value)/sizeof(value[0]));
@@ -2024,6 +2202,13 @@ static int app_parse_startup_arguments(LPWSTR command_line,
     *out_has_script = has_script;
     if (g_startup_app_directory[0] && (has_reference || has_script)) return 1;
     if (g_startup_approve_pxi && g_startup_runtime_kind!=APP_RUNTIME_INSTALL_PXI) return 1;
+    if ((g_headless_screenshot_path[0] != L'\0' ||
+            g_headless_metrics_path[0] != L'\0') && !g_headless_mode) {
+        return 1;
+    }
+    if (g_headless_mode && g_startup_app_directory[0]) {
+        return 1;
+    }
     return 0;
 }
 
@@ -6483,7 +6668,19 @@ static void app_navigation_finish(AppNavigationRequest *request,
                     request->candidate);
         }
     }
-    app_navigation_request_destroy(request);
+    {
+        int pending_script_nav;
+
+        pending_script_nav = (committed && g_script != NULL &&
+                AppScript_HasPendingNavigation(g_script));
+        app_navigation_request_destroy(request);
+        if (g_headless_mode && !g_headless_done && current) {
+            if (!committed || !pending_script_nav) {
+                app_headless_complete(g_window, committed, 0);
+            }
+            return;
+        }
+    }
     if (!g_tabs_enabled && g_navigation_closing && g_navigation_request == NULL &&
             g_retired_navigation == NULL) {
         DestroyWindow(g_window);
@@ -6744,8 +6941,9 @@ static int app_navigation_advance(HWND hwnd, AppNavigationRequest *request)
              * previous/default viewport and responsive assets (for example
              * IANA's 128px header SVG) remain on the desktop branch. */
             PCore_SetDeviceViewport(g_page_width, g_page_height, g_dpi);
-            request->resource_policy =
-                    PBROWSER_NAVIGATION_RESOURCE_REQUIRED;
+            request->resource_policy = (request->runtime_app != NULL) ?
+                    PBROWSER_NAVIGATION_RESOURCE_REQUIRED :
+                    PBROWSER_NAVIGATION_RESOURCE_OPTIONAL;
             request->resource_role_mask =
                     PBROWSER_NAVIGATION_RESOURCE_ROLE_STYLESHEET;
             result = PCore_StyleDocumentEx2(request->document_candidate,
@@ -8848,6 +9046,226 @@ static void app_paint_page(HWND hwnd, HDC dc, const RECT *paint_rect)
             g_page_paint_buffer_dc, 0, 0, SRCCOPY);
 }
 
+static void app_headless_composite_children(HDC dc, HWND page_window,
+        int width, int height)
+{
+    HWND child;
+
+    if (page_window == NULL || !IsWindow(page_window)) {
+        return;
+    }
+    for (child = GetWindow(page_window, GW_CHILD); child != NULL;
+            child = GetWindow(child, GW_HWNDNEXT)) {
+        RECT rc;
+        LONG style;
+        int child_w;
+        int child_h;
+        int saved;
+
+        style = GetWindowLong(child, GWL_STYLE);
+        if ((style & WS_VISIBLE) == 0) {
+            continue;
+        }
+        if (!GetWindowRect(child, &rc)) {
+            continue;
+        }
+        MapWindowPoints(NULL, page_window, (LPPOINT) &rc, 2);
+        child_w = rc.right - rc.left;
+        child_h = rc.bottom - rc.top;
+        if (child_w <= 0 || child_h <= 0 ||
+                rc.right <= 0 || rc.bottom <= 0 ||
+                rc.left >= width || rc.top >= height) {
+            continue;
+        }
+        saved = SaveDC(dc);
+        IntersectClipRect(dc, 0, 0, width, height);
+        IntersectClipRect(dc, rc.left, rc.top, rc.right, rc.bottom);
+#ifndef _WIN32_WCE
+        SetViewportOrgEx(dc, rc.left, rc.top, NULL);
+        SendMessage(child, WM_PRINT, (WPARAM) dc,
+                (LPARAM) (PRF_NONCLIENT | PRF_CLIENT | PRF_ERASEBKGND |
+                PRF_CHILDREN));
+#else
+        {
+            HPEN pen;
+            HGDIOBJ old_pen;
+            HGDIOBJ old_brush;
+
+            pen = CreatePen(PS_SOLID, 1, RGB(128, 128, 128));
+            old_pen = pen != NULL ? SelectObject(dc, pen) : NULL;
+            old_brush = SelectObject(dc, GetStockObject(WHITE_BRUSH));
+            Rectangle(dc, rc.left, rc.top, rc.right, rc.bottom);
+            SelectObject(dc, old_brush);
+            if (old_pen != NULL) {
+                SelectObject(dc, old_pen);
+            }
+            if (pen != NULL) {
+                DeleteObject(pen);
+            }
+        }
+#endif
+        RestoreDC(dc, saved);
+    }
+}
+
+static int app_headless_capture_screenshot(const WCHAR *path)
+{
+    BITMAPINFO bmi;
+    BITMAPFILEHEADER file_header;
+    HDC screen_dc;
+    HDC mem_dc;
+    HBITMAP dib;
+    HGDIOBJ old_bmp;
+    void *bits;
+    RECT client;
+    HANDLE file;
+    DWORD stride;
+    DWORD image_bytes;
+    DWORD written;
+    int width;
+    int height;
+    int rc;
+
+    if (path == NULL || path[0] == L'\0') {
+        return 0;
+    }
+    width = g_page_width > 0 ? g_page_width : g_headless_width;
+    height = g_page_height > 0 ? g_page_height : g_headless_height;
+    if (width <= 0 || height <= 0) {
+        return 1;
+    }
+    rc = 1;
+    bits = NULL;
+    screen_dc = GetDC(NULL);
+    mem_dc = screen_dc != NULL ? CreateCompatibleDC(screen_dc) : NULL;
+    if (screen_dc != NULL) {
+        ReleaseDC(NULL, screen_dc);
+    }
+    if (mem_dc == NULL) {
+        return 1;
+    }
+    memset(&bmi, 0, sizeof(bmi));
+    bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bmi.bmiHeader.biWidth = width;
+    bmi.bmiHeader.biHeight = height;
+    bmi.bmiHeader.biPlanes = 1;
+    bmi.bmiHeader.biBitCount = 24;
+    bmi.bmiHeader.biCompression = BI_RGB;
+    stride = (DWORD) (((width * 3) + 3) & ~3);
+    image_bytes = stride * (DWORD) height;
+    bmi.bmiHeader.biSizeImage = image_bytes;
+    dib = CreateDIBSection(mem_dc, &bmi, DIB_RGB_COLORS, &bits, NULL, 0);
+    if (dib == NULL || bits == NULL) {
+        if (dib != NULL) {
+            DeleteObject(dib);
+        }
+        DeleteDC(mem_dc);
+        return 1;
+    }
+    old_bmp = SelectObject(mem_dc, dib);
+    client.left = 0;
+    client.top = 0;
+    client.right = width;
+    client.bottom = height;
+    app_paint_page_contents(mem_dc, &client, &client);
+    app_headless_composite_children(mem_dc, g_page_window, width, height);
+#ifndef _WIN32_WCE
+    GdiFlush();
+#endif
+    memset(&file_header, 0, sizeof(file_header));
+    file_header.bfType = 0x4D42;
+    file_header.bfOffBits = sizeof(BITMAPFILEHEADER) + sizeof(BITMAPINFOHEADER);
+    file_header.bfSize = file_header.bfOffBits + image_bytes;
+    file = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS,
+            FILE_ATTRIBUTE_NORMAL, NULL);
+    if (file != INVALID_HANDLE_VALUE) {
+        written = 0;
+        if (WriteFile(file, &file_header, sizeof(file_header), &written, NULL) &&
+                written == sizeof(file_header) &&
+                WriteFile(file, &bmi.bmiHeader, sizeof(BITMAPINFOHEADER),
+                &written, NULL) &&
+                written == sizeof(BITMAPINFOHEADER) &&
+                WriteFile(file, bits, image_bytes, &written, NULL) &&
+                written == image_bytes) {
+            rc = 0;
+        }
+        CloseHandle(file);
+    }
+    SelectObject(mem_dc, old_bmp);
+    DeleteObject(dib);
+    DeleteDC(mem_dc);
+    return rc;
+}
+
+static void app_headless_write_metrics(int committed, int timed_out,
+        int screenshot_rc)
+{
+    char buffer[2048];
+    int length;
+    HANDLE file;
+    DWORD written;
+
+    length = _snprintf(buffer, sizeof(buffer) - 1,
+            "committed=%d\r\n"
+            "timed_out=%d\r\n"
+            "screenshot_rc=%d\r\n"
+            "url=%s\r\n"
+            "viewport_width=%d\r\n"
+            "viewport_height=%d\r\n"
+            "document_width=%d\r\n"
+            "document_height=%d\r\n",
+            committed ? 1 : 0, timed_out ? 1 : 0, screenshot_rc,
+            g_current_url, g_page_width, g_page_height,
+            g_document_width, g_document_height);
+    if (length < 0) {
+        length = (int) sizeof(buffer) - 1;
+    }
+    buffer[length] = '\0';
+    AppDebug_Log(buffer);
+    if (g_headless_metrics_path[0] == L'\0') {
+        return;
+    }
+    file = CreateFileW(g_headless_metrics_path, GENERIC_WRITE, 0, NULL,
+            CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (file != INVALID_HANDLE_VALUE) {
+        written = 0;
+        (void) WriteFile(file, buffer, (DWORD) length, &written, NULL);
+        CloseHandle(file);
+    }
+}
+
+static void app_headless_complete(HWND hwnd, int committed, int timed_out)
+{
+    int screenshot_rc;
+
+    if (g_headless_done) {
+        return;
+    }
+    g_headless_done = 1;
+    if (hwnd != NULL && IsWindow(hwnd)) {
+        KillTimer(hwnd, APP_HEADLESS_TIMER_ID);
+    }
+    screenshot_rc = 0;
+    if (g_headless_screenshot_path[0] != L'\0' &&
+            (committed || g_document != NULL)) {
+        screenshot_rc = app_headless_capture_screenshot(
+                g_headless_screenshot_path);
+    }
+    app_headless_write_metrics(committed, timed_out, screenshot_rc);
+    if (timed_out) {
+        g_headless_exit_code = 2;
+    } else if (!committed) {
+        g_headless_exit_code = 1;
+    } else if (screenshot_rc != 0) {
+        g_headless_exit_code = 3;
+    } else {
+        g_headless_exit_code = 0;
+    }
+    if (hwnd != NULL && IsWindow(hwnd)) {
+        PostMessage(hwnd, WM_CLOSE, 0, 0);
+    }
+}
+
 /* Release capture before callbacks or page teardown. A cancelled press must
  * never be reinterpreted as a click by a late WM_LBUTTONUP. */
 static void app_page_pointer_cancel(HWND hwnd)
@@ -9409,6 +9827,7 @@ static void app_page_ensure_focus_visible(HWND hwnd)
 
 static int app_can_show_modal(void)
 {
+    if (g_headless_mode) return 0;
     if (g_window == NULL || !IsWindow(g_window) ||
             g_tabs_closing || g_navigation_closing) return 0;
 #ifdef _DEBUG
@@ -10126,6 +10545,13 @@ static LRESULT CALLBACK app_window_proc(HWND hwnd, UINT message,
         }
         return 0;
     case WM_TIMER:
+        if (wparam == APP_HEADLESS_TIMER_ID) {
+            KillTimer(hwnd, APP_HEADLESS_TIMER_ID);
+            if (g_headless_mode && !g_headless_done) {
+                app_headless_complete(hwnd, 0, 1);
+            }
+            return 0;
+        }
         if (wparam == APP_RUNTIME_TIMER_ID) {
             if (g_apps_open_tab) {
                 int state;
@@ -10239,6 +10665,7 @@ static LRESULT CALLBACK app_window_proc(HWND hwnd, UINT message,
         KillTimer(hwnd, APP_SCRIPT_TIMER_ID);
         KillTimer(hwnd, APP_RUNTIME_TIMER_ID);
         KillTimer(hwnd, APP_LOADING_TIMER_ID);
+        KillTimer(hwnd, APP_HEADLESS_TIMER_ID);
         g_script_refresh_pending = 0;
         g_script_refresh_form_reset = 0;
         g_script_refresh_context = NULL;
@@ -10255,7 +10682,7 @@ static LRESULT CALLBACK app_window_proc(HWND hwnd, UINT message,
         app_cookie_jar_shutdown();
         AppHostContext_Shutdown(&g_app);
         AppDebug_EndSession();
-        PostQuitMessage(0);
+        PostQuitMessage(g_headless_mode ? g_headless_exit_code : 0);
         return 0;
     }
     return DefWindowProc(hwnd, message, wparam, lparam);
@@ -10307,12 +10734,16 @@ static void app_dispatch_ui_message(MSG *message)
 static int app_create_page_window(HWND hwnd)
 {
     HWND page_window;
+    DWORD style;
 
     /* Match the WM6 SDK PViewCE pattern: the parent owns the command bar,
      * while the same top-level window's content child owns native scrolling. */
+    style = WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_CLIPCHILDREN;
+    if (!g_headless_mode) {
+        style |= WS_HSCROLL | WS_VSCROLL;
+    }
     page_window = CreateWindowExW(WS_EX_CONTROLPARENT, APP_PAGE_CLASS_NAME, L"",
-            WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_HSCROLL | WS_VSCROLL |
-            WS_CLIPCHILDREN,
+            style,
             0, 0, 1, 1, hwnd, NULL, g_instance, NULL);
     AppHostContext_SetPageWindow(&g_app, page_window);
     return (page_window == NULL) ? 1 : 0;
@@ -11200,6 +11631,9 @@ static void app_show_error(AppTextId text_id)
 {
     WCHAR text[APP_WIDE_TEXT_MAX];
 
+    if (g_headless_mode) {
+        return;
+    }
     if (AppI18n_LoadString(text_id, text,
             sizeof(text) / sizeof(text[0])) <= 0) {
         lstrcpyW(text, L"Positron");
@@ -11209,6 +11643,9 @@ static void app_show_error(AppTextId text_id)
 
 static void app_show_startup_usage(void)
 {
+    if (g_headless_mode) {
+        return;
+    }
     MessageBoxW(NULL,
             L"Usage: positron.exe [URL]\n"
             L"       positron.exe --url URL --click \"CSS selector\"\n"
@@ -11216,7 +11653,8 @@ static void app_show_startup_usage(void)
             L"       positron.exe --install-dir \"verified directory\"\n"
             L"       positron.exe --install \"file.pxi\" [--approve-pxi]\n"
             L"       positron.exe --app application.id\n"
-            L"       positron.exe --url URL --eval \"JavaScript\"",
+            L"       positron.exe --url URL --eval \"JavaScript\"\n"
+            L"       positron.exe --headless [--window-size=W,H] [--screenshot=FILE] [--dump-metrics=FILE] [--timeout-ms=MS] URL",
             L"Positron", MB_OK | MB_ICONERROR);
 }
 
@@ -12107,19 +12545,25 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous,
     g_tabs_enabled = 1;
     /* Activate the empty shell once. DB bootstrap pumps normal UI messages,
      * then creates every menu/control/page in the selected startup locale. */
-    ShowWindow(hwnd, show_command == 0 ? SW_SHOW : show_command);
-    (void) SetForegroundWindow(hwnd);
-    UpdateWindow(hwnd);
-    g_settings_bootstrapping = 1;
-    AppSettingsValues_Default(&g_settings_values);
-    g_settings_values.javascript_enabled = 0;
-    g_settings_bootstrap_started = GetTickCount();
-    if (app_settings_start(hwnd) != APP_SETTINGS_OK)
-        g_settings_bootstrapping = 0;
-    while (g_settings_bootstrapping) {
-        result = GetMessage(&message, NULL, 0, 0);
-        if (result <= 0) return result == 0 ? (int) message.wParam : 1;
-        app_dispatch_ui_message(&message);
+    if (!g_headless_mode) {
+        ShowWindow(hwnd, show_command == 0 ? SW_SHOW : show_command);
+        (void) SetForegroundWindow(hwnd);
+        UpdateWindow(hwnd);
+        g_settings_bootstrapping = 1;
+        AppSettingsValues_Default(&g_settings_values);
+        g_settings_values.javascript_enabled = 0;
+        g_settings_bootstrap_started = GetTickCount();
+        if (app_settings_start(hwnd) != APP_SETTINGS_OK)
+            g_settings_bootstrapping = 0;
+        while (g_settings_bootstrapping) {
+            result = GetMessage(&message, NULL, 0, 0);
+            if (result <= 0) return result == 0 ? (int) message.wParam : 1;
+            app_dispatch_ui_message(&message);
+        }
+    } else {
+        AppSettingsValues_Default(&g_settings_values);
+        g_settings_ready = 1;
+        g_visits_enabled = 0;
     }
     if (g_tabs_closing) {
         while (GetMessage(&message, NULL, 0, 0) > 0)
@@ -12155,6 +12599,10 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous,
     app_apply_sip_preferences();
     app_reposition_controls(hwnd);
     app_reposition_page(hwnd);
+    if (g_headless_mode) {
+        g_page_width = g_headless_width;
+        g_page_height = g_headless_height;
+    }
     /* Showing a CE window is not a foreground activation. In particular,
      * RAPI launches and the Debug native-control fixtures can leave the
      * previous application active. Activate once, before lengthy startup
@@ -12232,11 +12680,26 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous,
         if (result == 2) goto startup_ready;
         if (result == 0) app_copy_text(initial_url, sizeof(initial_url), APP_URL_NEWTAB);
     }
+    if (g_headless_mode) {
+        if (startup_invalid) {
+            app_headless_complete(hwnd, 0, 0);
+            goto startup_ready;
+        }
+        SetTimer(hwnd, APP_HEADLESS_TIMER_ID, (UINT) g_headless_timeout_ms,
+                NULL);
+    }
     result = app_load_page_from(hwnd, initial_url,
             APP_HISTORY_NEW, -1, APP_NAV_SOURCE_STARTUP) ? 0 : 1;
     if (result != 0) {
+        if (g_headless_mode) {
+            app_headless_complete(hwnd, 0, 0);
+            goto startup_ready;
+        }
         app_abort_startup(hwnd);
         return result;
+    }
+    if (g_headless_mode && !g_headless_done && g_navigation_request == NULL) {
+        app_headless_complete(hwnd, 1, 0);
     }
     if (!g_settings_ready) {
         app_set_status(APP_TEXT_STATUS_STORAGE_UNAVAILABLE);

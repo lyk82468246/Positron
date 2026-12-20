@@ -65,8 +65,8 @@ ZIP 仅有界 STORE/DEFLATE；PXI 首装与 HTTP 完整正文 gzip 已接线。
   `anywhere`、`word-break:break-all` 和完整 Unicode 断行/grapheme/shaping 尚未实现。
   常见 combining/VS、emoji modifier/ZWJ 和 RI 对保留，复杂文字 run 保守地保持完整；
   极窄视口允许过宽的单个完整 cluster 溢出以保证进展，不承诺任意文本都无横向溢出。
-- CSS Grid、独立 `row-gap`、`position:sticky`、`border-radius`、通用 `transform` 几何变换、复杂 table/caption/baseline 与通用 `mask` 未覆盖；float/clear、表现属性、Flexbox `justify-content`/`align-content`/`gap`/列交叉轴 §9.4、`BOX_FLEX`/`BOX_TABLE` 外边距隔离、LTR 逻辑属性、`-webkit-line-clamp`、离屏 `transform` 抽屉隐藏、`mask-image` 回退、HTML 内联 `<svg>`（16 KiB/128 节点）与 TEST39/1396 已支持。
-- 媒体条件（含 `(width >=|<= ...)`）、文档级 `:root`/`html`/`@import`/`@layer`/正向 `@supports` 变量（512 项/64 KiB）与块级局部 `--var`/内联 `var()`、`@layer`/正向 `@supports` 解包、`:is()/:where()` 有界展平、Color 4 `rgb()`/`hsl()`、`calc/min/max/clamp` 与 `light-dark()` 已支持；跨元素动态变量继承、CSS Nesting、`@container`、`color-mix()` 与完整现代函数/selector 仍缺失，精确支持矩阵见 [`docs/TESTING.md`](../docs/TESTING.md)。
+- CSS Grid、独立 `row-gap`、`position:sticky`、`border-radius`、通用 `transform`、伪元素 `attr()`/`counter()`、复杂 table/baseline 与通用 `mask` 未覆盖；float/clear、表现属性、Flex `justify-content`/`align-content`/`gap`/列 §9.4/匿名文本项 §4、`::before`/`::after`（字符串/清浮动）、`BOX_FLEX`/`BOX_TABLE` 外边距隔离、LTR 逻辑属性、`-webkit-line-clamp`、离屏 `transform` 隐藏、`mask-image` 回退、内联 `<svg>`（16 KiB/128 节点）与 TEST39/1396 已支持。
+- 媒体条件（含 `(width >=|<= ...)`、逗号列表与 MQ4 容错）、UTF-8 BOM、文档级 `:root`/`html`/`@import`/`@layer`/正向 `@supports` 变量（512 项/64 KiB）及块级/内联 `var()`、`@layer`/正向 `@supports` 解包、`:is()/:where()` 展平、Color 4 `rgb/hsl`、`calc/min/max/clamp` 与 `light-dark()` 已支持；动态变量继承、CSS Nesting、`@container`、`color-mix()` 仍缺失，矩阵见 [`docs/TESTING.md`](../docs/TESTING.md)。
 - `:scope` 是同一 selector 子集中的有界 context 扩展：element query 的 receiver 作为 scope，带直接、无参数 `:scope` 的 selector 可以把 owner 放在结果首位，并支持 `:scope > ...`/`:scope ...` 的子代与后代关系；无 scope 的 element query 仍排除 owner，document query 以 `document.documentElement` 为 scope，`matches()`/`closest()` 以 receiver 为 scope。嵌套参数、伪元素和完整 Selectors 语法仍 fail closed。
 - `:default` 是同一 selector 子集中的有界 form-state 扩展：checkbox/radio 只读取
   content `checked` 属性，option 读取 Core relation 45 的 default-selected 快照，

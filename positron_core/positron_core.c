@@ -1473,6 +1473,15 @@ void pcore_css_doc_vars_collect(pcore_css_doc_vars *dv,
     if (dv == NULL || css == NULL || len < 6U) {
         return;
     }
+    if (len >= 3U && (unsigned char) css[0] == 0xEFU &&
+            (unsigned char) css[1] == 0xBBU &&
+            (unsigned char) css[2] == 0xBFU) {
+        css += 3U;
+        len -= 3U;
+        if (len < 6U) {
+            return;
+        }
+    }
     tmp = (pcore_css_var_ctx *) calloc(1, sizeof(*tmp));
     if (tmp == NULL) {
         return;
@@ -1594,6 +1603,12 @@ static css_stylesheet *pcore_parse_css_mode(const char *css, unsigned int len,
     }
     if (len == 0) {
         len = (unsigned int) strlen(css);
+    }
+    if (len >= 3U && (unsigned char) css[0] == 0xEFU &&
+            (unsigned char) css[1] == 0xBBU &&
+            (unsigned char) css[2] == 0xBFU) {
+        css += 3U;
+        len -= 3U;
     }
     parse_css = css;
     parse_len = len;

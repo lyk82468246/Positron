@@ -2432,6 +2432,138 @@ static struct box *pcore_construct_table(dom_node *node,
 static struct box *pcore_construct_flex(dom_node *node,
         css_computed_style *style, int is_inline, void *ctx,
         PCoreBoxStats *stats);
+
+static void pcore_attach_pseudo_box(dom_node *node, struct box *parent,
+        struct box **inline_cont, int is_after, int is_flex, void *ctx)
+{
+    css_computed_style *ps;
+    const css_computed_content_item *items = NULL;
+    uint8_t ctype;
+    uint8_t d;
+    char text_buf[257];
+    size_t text_len = 0;
+    int has_clear;
+    int has_visual;
+
+    ps = pcore_node_pseudo_style(node, is_after);
+    if (ps == NULL || pcore_is_display_none(ps, 0)) {
+        return;
+    }
+    ctype = css_computed_content(ps, &items);
+    if (ctype != CSS_CONTENT_SET) {
+        return;
+    }
+    if (items != NULL) {
+        while (items->type != CSS_COMPUTED_CONTENT_NONE) {
+            if (items->type == CSS_COMPUTED_CONTENT_STRING &&
+                    items->data.string != NULL) {
+                const char *sd = lwc_string_data(items->data.string);
+                size_t sl = lwc_string_length(items->data.string);
+                if (sd != NULL && sl > 0 && text_len < sizeof(text_buf) - 1) {
+                    size_t avail = sizeof(text_buf) - 1 - text_len;
+                    size_t take = sl < avail ? sl : avail;
+                    memcpy(text_buf + text_len, sd, take);
+                    text_len += take;
+                }
+            }
+            items++;
+        }
+    }
+    text_buf[text_len] = '\0';
+    d = css_computed_display(ps, false);
+    has_clear = css_computed_clear(ps) != CSS_CLEAR_NONE;
+    {
+        css_fixed wv = 0, hv = 0;
+        css_unit wu = CSS_UNIT_PX, hu = CSS_UNIT_PX;
+        css_color bg = 0;
+        has_visual = (css_computed_background_color(ps, &bg) ==
+                CSS_BACKGROUND_COLOR_COLOR && (bg & 0xff000000U) != 0) ||
+                css_computed_width(ps, &wv, &wu) == CSS_WIDTH_SET ||
+                css_computed_height(ps, &hv, &hu) == CSS_HEIGHT_SET ||
+                css_computed_border_top_style(ps) != CSS_BORDER_STYLE_NONE ||
+                css_computed_border_bottom_style(ps) != CSS_BORDER_STYLE_NONE ||
+                css_computed_border_left_style(ps) != CSS_BORDER_STYLE_NONE ||
+                css_computed_border_right_style(ps) != CSS_BORDER_STYLE_NONE;
+    }
+    if (text_len == 0 && !has_clear && !has_visual &&
+            d == CSS_DISPLAY_INLINE) {
+        return;
+    }
+    {
+        struct box *tbox = NULL;
+        if (text_len > 0) {
+            char *copy = talloc_array(ctx, char, (unsigned int) (text_len + 1));
+            if (copy != NULL) {
+                memcpy(copy, text_buf, text_len + 1);
+                tbox = pcore_box_new(BOX_TEXT, ps, ctx);
+                if (tbox != NULL) {
+                    tbox->text = copy;
+                    tbox->length = text_len;
+                }
+            }
+        }
+        if (is_flex || d == CSS_DISPLAY_BLOCK || d == CSS_DISPLAY_TABLE ||
+                d == CSS_DISPLAY_LIST_ITEM || d == CSS_DISPLAY_FLEX ||
+                d == CSS_DISPLAY_GRID || d == CSS_DISPLAY_TABLE_ROW ||
+                d == CSS_DISPLAY_TABLE_CELL || has_clear) {
+            struct box *pbox;
+            if (inline_cont != NULL) {
+                *inline_cont = NULL;
+            }
+            pbox = pcore_box_new(BOX_BLOCK, ps, ctx);
+            if (pbox != NULL) {
+                if (tbox != NULL) {
+                    struct box *ic = pcore_box_new(BOX_INLINE_CONTAINER,
+                            NULL, ctx);
+                    if (ic != NULL) {
+                        pcore_box_add_child(ic, tbox);
+                        pcore_box_add_child(pbox, ic);
+                    }
+                }
+                pcore_box_add_child(parent, pbox);
+            }
+        } else if (inline_cont != NULL) {
+            if (*inline_cont == NULL) {
+                *inline_cont = pcore_box_new(BOX_INLINE_CONTAINER, NULL, ctx);
+                if (*inline_cont != NULL) {
+                    pcore_box_add_child(parent, *inline_cont);
+                }
+            }
+            if (*inline_cont != NULL) {
+                if (d == CSS_DISPLAY_INLINE_BLOCK ||
+                        d == CSS_DISPLAY_INLINE_FLEX ||
+                        d == CSS_DISPLAY_INLINE_GRID ||
+                        d == CSS_DISPLAY_INLINE_TABLE) {
+                    struct box *ib = pcore_box_new(BOX_INLINE_BLOCK, ps, ctx);
+                    if (ib != NULL) {
+                        if (tbox != NULL) {
+                            struct box *ic = pcore_box_new(BOX_INLINE_CONTAINER,
+                                    NULL, ctx);
+                            if (ic != NULL) {
+                                pcore_box_add_child(ic, tbox);
+                                pcore_box_add_child(ib, ic);
+                            }
+                        }
+                        pcore_box_add_child(*inline_cont, ib);
+                    }
+                } else if (tbox != NULL) {
+                    struct box *start = pcore_box_new(BOX_INLINE, ps, ctx);
+                    struct box *end;
+                    if (start != NULL) {
+                        pcore_box_add_child(*inline_cont, start);
+                        pcore_box_add_text(*inline_cont, tbox);
+                        end = pcore_box_new(BOX_INLINE_END, ps, ctx);
+                        if (end != NULL) {
+                            start->inline_end = end;
+                            end->inline_end = start;
+                            pcore_box_add_child(*inline_cont, end);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
 static struct box *pcore_construct_row(dom_node *node,
         css_computed_style *style, void *ctx, PCoreBoxStats *stats);
 
@@ -2733,7 +2865,10 @@ static struct box *pcore_construct_block(dom_node *node,
         }
     }
 
+    pcore_attach_pseudo_box(node, box, &inline_cont, 0, 0, ctx);
+
     if (dom_node_get_first_child(node, &child) != DOM_NO_ERR) {
+        pcore_attach_pseudo_box(node, box, &inline_cont, 1, 0, ctx);
         return box;
     }
     while (child != NULL) {
@@ -2940,21 +3075,22 @@ static struct box *pcore_construct_block(dom_node *node,
         child = next;
     }
 
+    pcore_attach_pseudo_box(node, box, &inline_cont, 1, 0, ctx);
+
     return box;
 }
 
 /* Build a BOX_FLEX (or BOX_INLINE_FLEX) flex container. Each element child is a
  * flex item: a nested flex stays flex, form controls become gadget-backed
  * BOX_BLOCK items, and everything else is blockified to a BOX_BLOCK (per CSS
- * flex-item rules). Items are added directly - no anonymous inline container,
- * unlike block layout. layout.c routes BOX_FLEX boxes through the ported
- * layout_flex (M7). Bare text between items is dropped (flex items are
- * elements in the pages we target). */
+ * flex-item rules). Contiguous non-whitespace text children are wrapped in an
+ * anonymous BOX_BLOCK flex item (CSS Flexbox Level 1 section 4). */
 static struct box *pcore_construct_flex(dom_node *node,
         css_computed_style *style, int is_inline, void *ctx,
         PCoreBoxStats *stats)
 {
     struct box *box;
+    struct box *anon_inline = NULL;
     dom_node *child;
 
     box = pcore_box_new(is_inline ? BOX_INLINE_FLEX : BOX_FLEX, style, ctx);
@@ -2962,72 +3098,117 @@ static struct box *pcore_construct_flex(dom_node *node,
         return NULL;
     }
     box->node = node;
+    pcore_attach_pseudo_box(node, box, NULL, 0, 1, ctx);
 
     if (dom_node_get_first_child(node, &child) != DOM_NO_ERR) {
+        pcore_attach_pseudo_box(node, box, NULL, 1, 1, ctx);
         return box;
     }
     while (child != NULL) {
         dom_node_type type;
         dom_node *next;
 
-        if (dom_node_get_node_type(child, &type) == DOM_NO_ERR &&
-                type == DOM_ELEMENT_NODE) {
-            css_computed_style *cs = pcore_profile_style(child, stats);
-            if (cs != NULL && !pcore_is_display_none(cs, 0)) {
-                uint8_t d = css_computed_display(cs, false);
-                struct box *item;
-                int gadget_type = pcore_form_control_type(child);
-                if (gadget_type != 0) {
-                    /* A flex item is laid out by layout_flex_item(), which
-                     * accepts BOX_BLOCK/TABLE/FLEX only.  Keep the gadget and
-                     * its DOM association, but keep a button's author
-                     * subtree so CSS icons are not replaced by "Button". */
-                    if (pcore_is_visual_button(child, gadget_type)) {
-                        item = pcore_make_visual_button_box(child, cs, ctx,
-                                stats, BOX_BLOCK, gadget_type);
-                    } else {
-                        item = pcore_make_form_control_box(child, cs, ctx,
-                                gadget_type);
+        if (dom_node_get_node_type(child, &type) == DOM_NO_ERR) {
+            if (type == DOM_TEXT_NODE) {
+                dom_string *txt = NULL;
+                int skip = 0;
+                if (dom_node_get_text_content(child, &txt) == DOM_NO_ERR &&
+                        txt != NULL) {
+                    const char *d = dom_string_data(txt);
+                    size_t l = dom_string_byte_length(txt);
+                    if (anon_inline == NULL && (d == NULL || l == 0 ||
+                            pcore_text_all_ws(d, l))) {
+                        skip = 1;
+                    }
+                    dom_string_unref(txt);
+                }
+                if (!skip) {
+                    struct box *t = pcore_make_text_box(child, style, ctx,
+                            stats);
+                    if (t != NULL) {
+                        t->node = node;
+                        if (anon_inline == NULL) {
+                            struct box *anon_item = pcore_make_anonymous_box(
+                                    BOX_BLOCK, style, node, ctx, stats);
+                            if (anon_item == NULL) {
+                                anon_item = pcore_box_new(BOX_BLOCK, style,
+                                        ctx);
+                            }
+                            if (anon_item != NULL) {
+                                anon_item->node = node;
+                                anon_inline = pcore_box_new(
+                                        BOX_INLINE_CONTAINER, NULL, ctx);
+                                if (anon_inline != NULL) {
+                                    pcore_box_add_child(anon_item, anon_inline);
+                                    pcore_box_add_child(box, anon_item);
+                                }
+                            }
+                        }
+                        if (anon_inline != NULL) {
+                            pcore_box_add_text(anon_inline, t);
+                        }
+                    }
+                }
+            } else if (type == DOM_ELEMENT_NODE) {
+                css_computed_style *cs = pcore_profile_style(child, stats);
+                if (cs != NULL && !pcore_is_display_none(cs, 0)) {
+                    uint8_t d = css_computed_display(cs, false);
+                    struct box *item;
+                    int gadget_type = pcore_form_control_type(child);
+                    anon_inline = NULL;
+                    if (gadget_type != 0) {
+                        /* A flex item is laid out by layout_flex_item(), which
+                         * accepts BOX_BLOCK/TABLE/FLEX only.  Keep the gadget and
+                         * its DOM association, but keep a button's author
+                         * subtree so CSS icons are not replaced by "Button". */
+                        if (pcore_is_visual_button(child, gadget_type)) {
+                            item = pcore_make_visual_button_box(child, cs, ctx,
+                                    stats, BOX_BLOCK, gadget_type);
+                        } else {
+                            item = pcore_make_form_control_box(child, cs, ctx,
+                                    gadget_type);
+                            if (item != NULL) {
+                                item->type = BOX_BLOCK;
+                            }
+                        }
+                    } else if (pcore_node_name_is(child, "img")) {
+                        /* Blockification must retain the replaced object. An img
+                         * has no DOM children, so constructing a generic block
+                         * silently discards both pixels and intrinsic ratio. */
+                        item = pcore_make_cached_image_box(child, cs, ctx,
+                                stats);
+                        if (item != NULL) {
+                            item->type = BOX_BLOCK;
+                        } else {
+                            struct box *container;
+                            struct box *fallback;
+                            item = pcore_box_new(BOX_BLOCK, cs, ctx);
+                            if (item != NULL) {
+                                item->node = child;
+                                container = pcore_box_new(BOX_INLINE_CONTAINER,
+                                        NULL, ctx);
+                                fallback = pcore_make_image_fallback_box(child,
+                                        cs, ctx);
+                                if (container != NULL && fallback != NULL) {
+                                    pcore_box_add_child(container, fallback);
+                                    pcore_box_add_child(item, container);
+                                }
+                            }
+                        }
+                    } else if (pcore_node_name_is(child, "svg")) {
+                        item = pcore_make_inline_svg_box(child, cs, ctx, stats);
                         if (item != NULL) {
                             item->type = BOX_BLOCK;
                         }
-                    }
-                } else if (pcore_node_name_is(child, "img")) {
-                    /* Blockification must retain the replaced object. An img
-                     * has no DOM children, so constructing a generic block
-                     * silently discards both pixels and intrinsic ratio. */
-                    item = pcore_make_cached_image_box(child, cs, ctx, stats);
-                    if (item != NULL) {
-                        item->type = BOX_BLOCK;
+                    } else if (d == CSS_DISPLAY_FLEX ||
+                            d == CSS_DISPLAY_INLINE_FLEX) {
+                        item = pcore_construct_flex(child, cs, 0, ctx, stats);
                     } else {
-                        struct box *container;
-                        struct box *fallback;
-                        item = pcore_box_new(BOX_BLOCK, cs, ctx);
-                        if (item != NULL) {
-                            item->node = child;
-                            container = pcore_box_new(BOX_INLINE_CONTAINER,
-                                    NULL, ctx);
-                            fallback = pcore_make_image_fallback_box(child,
-                                    cs, ctx);
-                            if (container != NULL && fallback != NULL) {
-                                pcore_box_add_child(container, fallback);
-                                pcore_box_add_child(item, container);
-                            }
-                        }
+                        item = pcore_construct_block(child, cs, 0, ctx, stats);
                     }
-                } else if (pcore_node_name_is(child, "svg")) {
-                    item = pcore_make_inline_svg_box(child, cs, ctx, stats);
                     if (item != NULL) {
-                        item->type = BOX_BLOCK;
+                        pcore_box_add_child(box, item);
                     }
-                } else if (d == CSS_DISPLAY_FLEX ||
-                        d == CSS_DISPLAY_INLINE_FLEX) {
-                    item = pcore_construct_flex(child, cs, 0, ctx, stats);
-                } else {
-                    item = pcore_construct_block(child, cs, 0, ctx, stats);
-                }
-                if (item != NULL) {
-                    pcore_box_add_child(box, item);
                 }
             }
         }
@@ -3039,6 +3220,7 @@ static struct box *pcore_construct_flex(dom_node *node,
         dom_node_unref(child);
         child = next;
     }
+    pcore_attach_pseudo_box(node, box, NULL, 1, 1, ctx);
     return box;
 }
 
