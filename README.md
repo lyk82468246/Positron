@@ -84,11 +84,11 @@ scripts\device_gate.bat -Candidate local-check
 
 ### Nightly 包
 
-`scripts\package_nightly.bat` 从当前各项目最新构建产物生成仅存储 ZIP，并覆盖 GitHub 上固定的 nightly pre-release。它不会触发构建，因此运行前应先完成所需配置的 build/stage。详情见 [Nightly 发布说明](docs/NIGHTLY_RELEASE.md)。
+`scripts\package_nightly.bat` 从当前各项目最新构建产物生成仅存储 ZIP（默认同时输出 `positron-nightly-wm-ce5-armv4i.zip` 与 `positron-nightly-win32-x86.zip` 及 `SHA256SUMS.txt`），并更新 GitHub 上固定的 `nightly` pre-release。它不会触发构建，因此运行前应先完成所需配置的 build。详情见 [Nightly 发布说明](docs/NIGHTLY_RELEASE.md)。
 
 ### Nightly CAB 安装包
 
-`positron_cab\positron_cab.vddproj` 是 VS2008 Smart Device CAB 项目，只构建 `Release|Windows Mobile 6 Professional SDK (ARMV4I)`。先在 VS2008 图形界面中 Build 该项目，再运行 `scripts\package_nightly_cab.bat -SkipSourceBuild -SkipUpload` 生成并校验标准 CAB；完整流程见 [Nightly CAB 发布说明](docs/NIGHTLY_CAB_RELEASE.md)。
+`positron_cab\positron_cab.vddproj` 是 VS2008 Smart Device CAB 项目，只构建 `Release|Windows Mobile 6 Professional SDK (ARMV4I)`（`VersionMin=5.00`，输出 `positron-nightly-wm-ce5-armv4i.cab`）。先完成 Release 构建，再运行 `scripts\package_nightly_cab.bat -SkipSourceBuild -SkipUpload` 生成并校验标准 CAB；完整流程见 [Nightly CAB 发布说明](docs/NIGHTLY_CAB_RELEASE.md)。
 
 ## 仓库结构
 

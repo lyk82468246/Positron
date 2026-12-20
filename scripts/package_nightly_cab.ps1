@@ -25,7 +25,7 @@ if ([string]::IsNullOrEmpty($OutputDirectory)) {
     $OutputDirectory = $defaultOutput
 }
 $output = [IO.Path]::GetFullPath($OutputDirectory)
-$finalName = "positron-nightly-cab-wm6-armv4i.cab"
+$finalName = "positron-nightly-wm-ce5-armv4i.cab"
 $finalCab = Join-Path $output $finalName
 $legacyReadme = Join-Path $output "NIGHTLY-CAB-README.md"
 $finalSums = Join-Path $output "SHA256SUMS.txt"
@@ -196,6 +196,8 @@ function Invalidate-CabReleaseOutputs {
     $names = @(
         $finalName,
         [IO.Path]::ChangeExtension($finalName, ".inf"),
+        "positron-nightly-cab-wm6-armv4i.cab",
+        "positron-nightly-cab-wm6-armv4i.inf",
         "CabWiz.log"
     )
     foreach ($name in $names) {
@@ -254,6 +256,7 @@ function Invoke-VsSolutionBuild([string]$version, [string]$buildDate) {
 
 function Invoke-VsCabProject([string]$version, [string]$buildDate) {
     $script:CabBuildExitCode = 0
+    Invalidate-CabReleaseOutputs
     Invoke-WithCabVersion $version $buildDate {
         $devenv = Find-Devenv
         Write-Host "使用 VS2008 增量构建 positron_cab 项目（由 VS 内部调用 CabWiz）..."
@@ -289,7 +292,7 @@ if ($infCandidates.Count -eq 0) {
 }
 $inf = $infCandidates | Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1
 
-$stagedInf = Join-Path $output "positron-nightly-cab-wm6-armv4i.inf"
+$stagedInf = Join-Path $output "positron-nightly-wm-ce5-armv4i.inf"
 Copy-Item -LiteralPath $inf.FullName -Destination $stagedInf -Force
 Assert-InfFile $stagedInf $version $buildDate | Out-Null
 
@@ -345,19 +348,30 @@ if (Test-Path -LiteralPath $legacyReadme) {
     Remove-Item -LiteralPath $legacyReadme -Force
 }
 $releaseNotes = @(
-    "面向 Windows Mobile 6（主线平台，同时兼容 WM5 / CE 5.0 ARMV4I）的标准 Smart Device CAB。",
-    "",
+    '面向 Windows Mobile 6（主线平台，单一 ARMV4I 二进制向下兼容 Windows Mobile 5.0 Pocket PC / Standard 与 Windows CE 5.0）的标准 Smart Device CAB 安装包。',
+    '',
     "- Asset: $finalName",
     "- Channel/tag: $tag",
+    '- OS version range: VersionMin=5.00, VersionMax=6.99 (ARMV4I)',
     "- Commit: $commit",
     "- Version: $version",
     "- BuildDate: $buildDate",
     "- Worktree at packaging time: $state",
     "- SHA256: $hash",
-    "",
-    "安装位置：\Program Files\Positron；公共 DLL 位于 \Windows；字体位于 \Windows\fonts；快捷方式位于 \Windows\Start Menu\Programs。",
-    "",
-    "CAB 不包含 positron_media.dll、test_host.exe、fixtures、PDB、LIB 或源码。安装、升级和卸载仍需在干净的 WM6 Professional ARMV4I 设备上完成验收。"
+    '',
+    '### 平台兼容性与交互摘要',
+    '- 单一 ARMV4I 二进制（`/subsystem:windowsce,5.00`）：WM6 主线零性能/功能退化，动态加载 `aygshell.dll`/`wininet.dll`/`toolhelp.dll` 与高版本 `coredll` 序号，纯 CE 5.0 自动回退标准顶部 `CommandBar`，无 `commdlg.dll` 的 ROM 或 Smartphone 自动使用内置文件选择器。',
+    '- 硬件 Back 键（非编辑文字时）：用于在方向键「焦点模式 / 四向滚动模式」间切换（不触发历史后退），快速连按 3 次退出程序；编辑文字时保留删字/取消行为。',
+    '',
+    '### 安装布局',
+    '- 应用：`\Program Files\Positron\positron.exe`（许可证位于 `\Program Files\Positron\licenses`）',
+    '- 公共 DLL（10 个）：`\Windows\positron_*.dll`',
+    '- 回退字体（3 个）：`\Windows\fonts\Positron*.ttf`',
+    '- 快捷方式与关联：`\Windows\Start Menu\Programs\Positron.lnk` 及 `.pxi` 文件关联',
+    '',
+    '### 边界与配套包',
+    '- CAB 不包含 `positron_media.dll`、`test_host.exe`、fixtures、PDB、LIB 或源码。如需包含 Media 与 `test_host.exe` 的 ARMV4I 绿色 ZIP，或桌面 Windows 便携版（`positron-nightly-win32-x86.zip`），请见 `nightly` 预发布通道。',
+    '- 安装、升级和卸载仍需在干净的 WM6 ARMV4I 设备上完成验收，WM5 / 纯 CE 5.0 实体交互按人工矩阵复核。'
 ) -join [Environment]::NewLine
 
 if (-not $SkipUpload) {

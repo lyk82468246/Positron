@@ -80,7 +80,7 @@ Run `test_host.exe` (or `positron.exe`) from the staged directory on the device.
 scripts\device_gate.bat -Candidate local-check
 ```
 
-For INI modes, automated vs. manual verification, and nightly ZIP / CAB packaging, see [docs/TESTING.md](docs/TESTING.md), [docs/NIGHTLY_RELEASE.md](docs/NIGHTLY_RELEASE.md), and [docs/NIGHTLY_CAB_RELEASE.md](docs/NIGHTLY_CAB_RELEASE.md).
+For INI modes, automated vs. manual verification, and nightly ZIP (`positron-nightly-wm-ce5-armv4i.zip` + `positron-nightly-win32-x86.zip`) / CAB (`positron-nightly-wm-ce5-armv4i.cab`) packaging, see [docs/TESTING.md](docs/TESTING.md), [docs/NIGHTLY_RELEASE.md](docs/NIGHTLY_RELEASE.md), and [docs/NIGHTLY_CAB_RELEASE.md](docs/NIGHTLY_CAB_RELEASE.md).
 
 ## Repository Layout
 

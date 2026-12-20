@@ -155,22 +155,23 @@ Release 包仍需通过与风险相称的设备测试。成功编译不代表网
 
 ## Nightly 预发布包
 
-打包脚本只读取已经存在的 `bin\Debug\`/`bin\Release\` 产物，不会触发编译，也不会调用 `stage.bat`：
+打包脚本只读取已经存在的 ARMV4I `bin\Debug\`/`bin\Release\` 以及 Win32 `bin\Win32\Debug\`/`bin\Win32\Release\` 产物，不会触发编译，也不会调用 `stage.bat`：
 
 ```bat
 scripts\package_nightly.bat
 ```
 
-默认自动比较两套完整产物，选择两个 EXE 和十一个公共 DLL中“最旧的那个”仍然最新的一套；因此通常会选中最近一次完整的 Debug 构建（`build.bat`/`stage.bat` 默认就是 Debug），如果最近一次完整构建是 Release 则会选 Release。也可以显式固定配置。测试清单从当前 `test_host/main.c` 的 `run_configured_tests` dispatch 动态生成；明确标记为 `manual-only` 的测试会从默认 `auto=1` 清单排除，新增并接入 dispatch 的自动测试会自动进入下一次包。脚本不复制 tracked smoke INI 中的缩减选择。随后脚本补入字体、许可证、说明和 SHA-256 清单，创建不压缩的 `tmp\nightly\positron-nightly.zip`。可选参数：
+默认 `-Platform All` 同时为 ARMV4I 与 Win32 x86 各自选择 Debug / Release 中最近一次完整构建的一套（也可显式指定 `-Configuration Debug|Release` 与 `-Platform All|Armv4i|Win32`）。ARMV4I 测试清单从当前 `test_host/main.c` 的 `run_configured_tests` dispatch 动态生成并排除 `manual-only` 项；Win32 x86 默认写入已验证的 24 项桌面回归清单。随后脚本补入字体、fixtures、许可证、说明和 SHA-256 清单，在 `tmp\nightly\` 创建不压缩的 `positron-nightly-wm-ce5-armv4i.zip`、`positron-nightly-win32-x86.zip` 与顶层 `SHA256SUMS.txt`。可选参数：
 
 ```bat
-scripts\package_nightly.bat -Configuration Debug
 scripts\package_nightly.bat -Configuration Release
+scripts\package_nightly.bat -Platform Win32 -Configuration Release -SkipUpload
+scripts\package_nightly.bat -Platform Armv4i -Configuration Debug -SkipUpload
 scripts\package_nightly.bat -SkipUpload
 scripts\package_nightly.bat -Repository owner/repo
 ```
 
-不带 `-SkipUpload` 时，脚本要求 GitHub CLI 已登录；它会把滚动 `nightly` tag 对齐到当前源 commit，重建固定的 pre-release 以刷新发布日期，并用 `--clobber` 替换同名 `positron-nightly.zip`。它不会创建版本号，也不会移动版本化产品 tag。首次使用先运行 `gh auth login -h github.com`。发布说明正文来自 [`NIGHTLY_RELEASE.md`](NIGHTLY_RELEASE.md)，包含如何编辑/移走 INI 来选择全量或部分的自动/手动模式。这里的 `gh` 登录与 `git push` 使用的 Git Credential Manager 是两套独立凭据；能 push 不代表 `gh release` 已登录。若固定 release 已 immutable，脚本会在删除或移动前停止；其他失败不会上传不完整的 ZIP。`tmp\nightly\` 只保存本机生成物，不进入 Git。
+不带 `-SkipUpload` 时，脚本要求 GitHub CLI 已登录；它会把滚动 `nightly` tag 对齐到当前源 commit，重建固定的 pre-release 以刷新发布日期，并用 `--clobber` 上传本次生成的 ZIP 与 `SHA256SUMS.txt`。它不会创建版本号，也不会移动版本化产品 tag。首次使用先运行 `gh auth login -h github.com`。发布说明正文来自 [`NIGHTLY_RELEASE.md`](NIGHTLY_RELEASE.md)，包含平台对照及如何编辑/移走 INI 来选择全量或部分的自动/手动模式。这里的 `gh` 登录与 `git push` 使用的 Git Credential Manager 是两套独立凭据；能 push 不代表 `gh release` 已登录。若固定 release 已 immutable，脚本会在删除或移动前停止；其他失败不会上传不完整的 ZIP。`tmp\nightly\` 只保存本机生成物，不进入 Git。
 
 ## Nightly CAB 安装包
 
@@ -188,7 +189,7 @@ CAB 必须由 VS2008 的部署项目接口生成。可以在 VS2008 图形界面
 scripts\package_nightly_cab.bat -SkipUpload
 ```
 
-脚本会临时注入本次版本和日期，运行包含 `positron_cab` 的 Release 全解决方案增量构建，构建完成后恢复 `.vddproj`；CAB 和 INF 始终由 VS2008 项目生成。输出为 `positron-nightly-cab-wm6-armv4i.cab`、对应 INF 和 `SHA256SUMS.txt` 到 `tmp\nightly-cab\`。确认本地结果后，去掉 `-SkipUpload` 可更新滚动 `nightly-cab` tag/release；已有 release 会被重新创建，以刷新网页显示的发布时间；它不会修改 `nightly` tag，也不会上传 ZIP。需要指定 GitHub 仓库时追加 `-Repository owner/repo`。
+脚本会临时注入本次版本和日期，运行包含 `positron_cab` 的 Release 全解决方案增量构建，构建完成后恢复 `.vddproj`；CAB 和 INF 始终由 VS2008 项目生成。输出为 `positron-nightly-wm-ce5-armv4i.cab`、对应 INF 和 `SHA256SUMS.txt` 到 `tmp\nightly-cab\`。确认本地结果后，去掉 `-SkipUpload` 可更新滚动 `nightly-cab` tag/release；已有 release 会被重新创建，以刷新网页显示的发布时间；它不会修改 `nightly` tag，也不会上传 ZIP。需要指定 GitHub 仓库时追加 `-Repository owner/repo`。
 
 如果源码已经由 VS2008 GUI 或 `scripts\build.bat Release build` 完成，可以跳过源码阶段：
 

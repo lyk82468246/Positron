@@ -38,10 +38,12 @@ scripts\package_nightly_cab.bat -SkipSourceBuild -SkipUpload
 输出默认位于 `tmp\nightly-cab\`：
 
 ```text
-positron-nightly-cab-wm6-armv4i.cab
+positron-nightly-wm-ce5-armv4i.cab
 SHA256SUMS.txt
-positron-nightly-cab-wm6-armv4i.inf
+positron-nightly-wm-ce5-armv4i.inf
 ```
+
+如需包含 `positron_media.dll` 与 `test_host.exe` 的 ARMV4I 绿色包，或桌面 Windows 便携版（`positron-nightly-win32-x86.zip`），见 [Nightly 发布说明](NIGHTLY_RELEASE.md)。
 
 发布时，构建信息、commit、版本、SHA-256、安装布局和验收提示直接写入 GitHub Release body；不再生成或上传独立的 `NIGHTLY-CAB-README.md` 资产。已有 `nightly-cab` release 会先删除再重新创建，因为仅编辑标题或正文不会刷新 GitHub 网页显示的发布时间。
 
