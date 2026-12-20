@@ -115,7 +115,8 @@ static void *pimg_alloc_internal(size_t size, int zero_init)
         EnterCriticalSection(&g_img_lock);
         if (size <= pool_bytes) {
             ptr = pimg_pool_alloc_locked(size);
-        } else {
+        }
+        if (ptr == NULL && (size > pool_bytes || size >= (2U * 1024U * 1024U))) {
             int i;
             for (i = 0; i < PIMAGE_ARENA_DIRECT_SLOTS; i++) {
                 if (g_direct_ptrs[i] == NULL) {

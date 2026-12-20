@@ -60,6 +60,36 @@ static DWORD t1395_large_commit_bytes(void)
     return total;
 }
 
+static void t1395_slot0_free(DWORD *out_total, DWORD *out_max)
+{
+    DWORD addr = 0x00010000UL;
+    DWORD total = 0;
+    DWORD max_run = 0;
+    MEMORY_BASIC_INFORMATION mbi;
+
+    while (addr < 0x02000000UL) {
+        DWORD step;
+        if (VirtualQuery((LPCVOID) addr, &mbi, sizeof(mbi)) == 0 ||
+                mbi.RegionSize == 0) {
+            step = 0x10000UL;
+        } else {
+            if (mbi.State == MEM_FREE) {
+                total += (DWORD) mbi.RegionSize;
+                if ((DWORD) mbi.RegionSize > max_run) {
+                    max_run = (DWORD) mbi.RegionSize;
+                }
+            }
+            step = (DWORD) mbi.RegionSize;
+        }
+        if (step > 0x02000000UL - addr) {
+            break;
+        }
+        addr += step;
+    }
+    if (out_total != NULL) *out_total = total;
+    if (out_max != NULL) *out_max = max_run;
+}
+
 static int t1395_create_dc32(int w, int h, HDC *out_dc, HBITMAP *out_bmp,
         HBITMAP *out_old, unsigned char **out_bits)
 {
@@ -167,10 +197,27 @@ BOOL test1395_image_arena_contract(void)
         goto done;
     }
     memset(dib_bits, 0, 16 * 16 * 4);
-    if (PImage_DrawSvg(svg, dc, 0, 0, 1080, 1000) != PIMAGE_OK ||
-            dib_bits[(4 * 16 + 4) * 4 + 2] < 0xB0) {
-        t1395_fail("phase2 1080x1000 SVG draw/pixel check failed");
-        goto done;
+    {
+        int draw_rc = PImage_DrawSvg(svg, dc, 0, 0, 1080, 1000);
+        DWORD gle = GetLastError();
+        unsigned char px_r = dib_bits[(4 * 16 + 4) * 4 + 2];
+        if (draw_rc != PIMAGE_OK || px_r < 0xB0) {
+            MEMORYSTATUS ms;
+            DWORD s0_tot = 0, s0_max = 0;
+            ms.dwLength = sizeof(ms);
+            GlobalMemoryStatus(&ms);
+            t1395_slot0_free(&s0_tot, &s0_max);
+            _snprintf(g_t1395_err, sizeof(g_t1395_err) - 1,
+                    "phase2 1080x1000 SVG failed rc=%d gle=%lu px_r=%u "
+                    "phys=%luK/%luK slot0_free=%luK(max=%luK)",
+                    draw_rc, (unsigned long) gle, (unsigned int) px_r,
+                    (unsigned long) (ms.dwAvailPhys / 1024UL),
+                    (unsigned long) (ms.dwTotalPhys / 1024UL),
+                    (unsigned long) (s0_tot / 1024UL),
+                    (unsigned long) (s0_max / 1024UL));
+            g_t1395_err[sizeof(g_t1395_err) - 1] = '\0';
+            goto done;
+        }
     }
     PImage_FreeSvg(svg);
     svg = NULL;

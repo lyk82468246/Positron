@@ -520,6 +520,137 @@ static int pimage_make_raster_size(const pimage_raster_image *image,
     return 1;
 }
 
+static void pimage_premultiply_rows(const unsigned char *rgba,
+        unsigned char *dib_bits, int raster_width, int row_start,
+        int row_count, int stride)
+{
+    int r;
+    int column;
+    int alpha;
+    const unsigned char *source;
+    unsigned char *target;
+
+    /* Exact division-free premultiply: ((c * a + 128) + ((c * a + 128) >> 8)) >> 8
+     * is bit-for-bit identical to (c * a + 127) / 255 for all 0..255 inputs. */
+    for (r = 0; r < row_count; r++) {
+        source = rgba + (size_t) (row_start + r) * (size_t) stride;
+        target = dib_bits + (size_t) (row_count - 1 - r) * (size_t) stride;
+        for (column = 0; column < raster_width; column++) {
+            alpha = source[3];
+            if (alpha == 0) {
+                target[0] = 0;
+                target[1] = 0;
+                target[2] = 0;
+                target[3] = 0;
+            } else if (alpha == 255) {
+                target[0] = source[2];
+                target[1] = source[1];
+                target[2] = source[0];
+                target[3] = 255;
+            } else {
+                int tb = source[2] * alpha + 128;
+                int tg = source[1] * alpha + 128;
+                int tr = source[0] * alpha + 128;
+                target[0] = (unsigned char) ((tb + (tb >> 8)) >> 8);
+                target[1] = (unsigned char) ((tg + (tg >> 8)) >> 8);
+                target[2] = (unsigned char) ((tr + (tr >> 8)) >> 8);
+                target[3] = (unsigned char) alpha;
+            }
+            source += 4;
+            target += 4;
+        }
+    }
+}
+
+/* Banded CreateDIBSection + AlphaBlend for large rasters (> cache cap or when
+ * WinCE 32 MiB Slot-0 lacks a contiguous multi-megabyte DIBSection gap). */
+static int pimage_draw_rgba_banded(const unsigned char *rgba, HDC hdc,
+        int x, int y, int width, int height,
+        int raster_width, int raster_height, int stride)
+{
+    const size_t k_band_budget = 256U * 1024U;
+    int band_rows;
+    BITMAPINFO bitmap_info;
+    unsigned char *dib_bits = NULL;
+    HBITMAP bitmap;
+    HDC memory_dc;
+    HBITMAP old_bitmap;
+    BLENDFUNCTION blend;
+    int y0;
+    int ok = 1;
+
+    if (stride <= 0 || raster_width <= 0 || raster_height <= 0) {
+        return 0;
+    }
+    band_rows = (int) (k_band_budget / (size_t) stride);
+    if (band_rows < 1) {
+        band_rows = 1;
+    }
+    if (band_rows > raster_height) {
+        band_rows = raster_height;
+    }
+
+    memset(&bitmap_info, 0, sizeof(bitmap_info));
+    bitmap_info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bitmap_info.bmiHeader.biWidth = raster_width;
+    bitmap_info.bmiHeader.biHeight = band_rows;
+    bitmap_info.bmiHeader.biPlanes = 1;
+    bitmap_info.bmiHeader.biBitCount = 32;
+    bitmap_info.bmiHeader.biCompression = BI_RGB;
+    bitmap = CreateDIBSection(hdc, &bitmap_info, DIB_RGB_COLORS,
+            (void **) &dib_bits, NULL, 0);
+    if (bitmap == NULL || dib_bits == NULL) {
+        if (bitmap != NULL) {
+            DeleteObject(bitmap);
+        }
+        return 0;
+    }
+    memory_dc = CreateCompatibleDC(hdc);
+    if (memory_dc == NULL) {
+        DeleteObject(bitmap);
+        return 0;
+    }
+    old_bitmap = (HBITMAP) SelectObject(memory_dc, bitmap);
+    blend.BlendOp = AC_SRC_OVER;
+    blend.BlendFlags = 0;
+    blend.SourceConstantAlpha = 255;
+    blend.AlphaFormat = AC_SRC_ALPHA;
+
+    for (y0 = 0; y0 < raster_height; y0 += band_rows) {
+        int cur_rows = raster_height - y0;
+        int dst_y0;
+        int dst_y1;
+        int src_y_top;
+
+        if (cur_rows > band_rows) {
+            cur_rows = band_rows;
+        }
+        dst_y0 = y + (int) (((__int64) y0 * (__int64) height) /
+                (__int64) raster_height);
+        dst_y1 = y + (int) (((__int64) (y0 + cur_rows) * (__int64) height) /
+                (__int64) raster_height);
+        if (dst_y1 <= dst_y0) {
+            continue;
+        }
+        /* Bottom-up DIB of height band_rows: place cur_rows at top rows
+         * [band_rows - cur_rows .. band_rows) so src_y_top = 0 works cleanly. */
+        pimage_premultiply_rows(rgba,
+                dib_bits + (size_t) (band_rows - cur_rows) * (size_t) stride,
+                raster_width, y0, cur_rows, stride);
+        src_y_top = 0;
+        if (!AlphaBlend(hdc, x, dst_y0, width, dst_y1 - dst_y0, memory_dc,
+                0, src_y_top, raster_width, cur_rows, blend)) {
+            ok = 0;
+            break;
+        }
+    }
+
+    SelectObject(memory_dc, old_bitmap);
+    DeleteDC(memory_dc);
+    DeleteObject(bitmap);
+    return ok;
+}
+
 static int pimage_draw_path_batch(pimage_raster_image *image,
         pimage_raster_item *item, HDC hdc, int x, int y,
         int width, int height, int raster_width, int raster_height,
@@ -528,8 +659,6 @@ static int pimage_draw_path_batch(pimage_raster_image *image,
     NSVGimage nsvg_image;
     unsigned char *rgba;
     unsigned char *dib_bits;
-    unsigned char *source;
-    unsigned char *target;
     BITMAPINFO bitmap_info;
     BLENDFUNCTION blend;
     HBITMAP bitmap;
@@ -537,9 +666,6 @@ static int pimage_draw_path_batch(pimage_raster_image *image,
     HDC memory_dc;
     size_t bytes;
     int stride;
-    int row;
-    int column;
-    int alpha;
     int from_cache;
     int ok;
 
@@ -578,6 +704,15 @@ static int pimage_draw_path_batch(pimage_raster_image *image,
         nsvgRasterize(image->rasterizer, &nsvg_image, 0.0f, 0.0f, scale,
                 rgba, raster_width, raster_height, stride);
 
+        /* Non-cacheable large rasters (> 2 MiB) skip full-size CreateDIBSection
+         * so WinCE 32 MiB Slot-0 never needs a multi-megabyte contiguous gap. */
+        if (bytes > PIMAGE_RASTER_CACHE_MAX_BYTES) {
+            ok = pimage_draw_rgba_banded(rgba, hdc, x, y, width, height,
+                    raster_width, raster_height, stride);
+            pimage_large_free(rgba);
+            return ok;
+        }
+
         memset(&bitmap_info, 0, sizeof(bitmap_info));
         bitmap_info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
         bitmap_info.bmiHeader.biWidth = raster_width;
@@ -589,40 +724,14 @@ static int pimage_draw_path_batch(pimage_raster_image *image,
         bitmap = CreateDIBSection(hdc, &bitmap_info, DIB_RGB_COLORS,
                 (void **) &dib_bits, NULL, 0);
         if (bitmap == NULL || dib_bits == NULL) {
-            pimage_large_free(rgba);
             if (bitmap != NULL) { DeleteObject(bitmap); }
-            return 0;
+            ok = pimage_draw_rgba_banded(rgba, hdc, x, y, width, height,
+                    raster_width, raster_height, stride);
+            pimage_large_free(rgba);
+            return ok;
         }
-        /* Exact division-free premultiply: ((c * a + 128) + ((c * a + 128) >> 8)) >> 8
-         * is bit-for-bit identical to (c * a + 127) / 255 for all 0..255 inputs. */
-        for (row = 0; row < raster_height; row++) {
-            source = rgba + row * stride;
-            target = dib_bits + (raster_height - 1 - row) * stride;
-            for (column = 0; column < raster_width; column++) {
-                alpha = source[3];
-                if (alpha == 0) {
-                    target[0] = 0;
-                    target[1] = 0;
-                    target[2] = 0;
-                    target[3] = 0;
-                } else if (alpha == 255) {
-                    target[0] = source[2];
-                    target[1] = source[1];
-                    target[2] = source[0];
-                    target[3] = 255;
-                } else {
-                    int tb = source[2] * alpha + 128;
-                    int tg = source[1] * alpha + 128;
-                    int tr = source[0] * alpha + 128;
-                    target[0] = (unsigned char) ((tb + (tb >> 8)) >> 8);
-                    target[1] = (unsigned char) ((tg + (tg >> 8)) >> 8);
-                    target[2] = (unsigned char) ((tr + (tr >> 8)) >> 8);
-                    target[3] = (unsigned char) alpha;
-                }
-                source += 4;
-                target += 4;
-            }
-        }
+        pimage_premultiply_rows(rgba, dib_bits, raster_width, 0,
+                raster_height, stride);
         pimage_large_free(rgba);
     }
 
