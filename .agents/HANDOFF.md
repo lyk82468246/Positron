@@ -116,9 +116,7 @@ URL/语言/脚本策略、worker 与失败保留合同见应用数据设计及�
 升级/恢复、URL 预算和 JS 策略已有独立门；语言用 selectedIndex 初始化，不改 DLL setter。
 Core [输入框请求](../positron_app/CORE_TEXT_INPUT_HEIGHT_REQUEST.md) 已落实，EXE 继承字号、
 `line-height:normal`/上下 2 CSS px 内边距（兼容 96 DPI 下 `EM_GETRECT` 完整容纳字体高度），不设固定高度或偏移。
-v7 `app_preferences_ui` 为 `positron://settings` 增加“自动弹出/收起屏幕键盘 (SIP)”与“输入时自动滚动避让键盘”两个默认开启、可独立关闭且即时生效的设置项；
-同批补齐 P0 UI/UX 改进（启动菜单与语言对齐、移除自定义顶部提示条改为原生 `MessageBoxW` 含网络失败重试、停止加载 `APP_CMD_STOP`/`VK_ESCAPE`、裸域名 `https://` 补全、DPI 滚动条步进与 `SIF_TRACKPOS`、按钮精确命中优先与 16 控件截断保护），并在 `positron_core.dll` 新增 `PCore_FocusTargetCountEx`/`InfoEx`/`InteractionFocusTargetEx`（含 `PCORE_FOCUS_FLAG_INCLUDE_FILE`）统一所有页面及原生控件的方向键/Tab 聚焦顺序。
-自动门全通过：`core-focus-p0`（6/6 PASS）、`app-settings-live-sip5`（4 进程 PASS，v7 迁移 + 3 复选框 + 96 DPI 几何 `146x20`/`format=14px`）、`app-downloads-p0-ok`（`app_downloads_gate` 5 进程 PASS + `app_history_gate` 12 套件 PASS，`binary_roundtrip=11/11`、`crash_check=PASS`）；正式 Debug/Release 与 CAB 均 0 错误、0 警告。真实 SIP/IME/旋转/弱网体验保留人工复核。
+v7 `app_preferences_ui` 为设置页增加 SIP 自动升降与输入避让独立开关（默认开、即时生效），同批补齐 P0 UI/UX（原生 `MessageBoxW`、停止加载、裸域名补全、DPI 滚动、`PCore_FocusTarget*Ex` 统一方向键聚焦）及系统主题配色/对比度/GDI 兜底回退（Core UA 按钮见 `d0e7ede3`，EXE 补齐地址栏与焦点框回退及 `WM_SYSCOLORCHANGE`）。自动门 `core-focus-p0`（6/6）、`app-settings-live-sip5`（4 进程）、`app-downloads-p0-ok`（5 进程 + 12 套件）全过；主题回退批双配置与 15/15 PE+CAB 通过、Core 9/9 及全部 EXE 自检 OK，但受模拟器 `vcefsd.dll` 外部转储干扰待零转储复验。真实 SIP/IME/旋转/弱网留人工复核。
 
 ### EXE 下载预检与共享记录通过自动门
 

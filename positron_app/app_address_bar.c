@@ -135,12 +135,100 @@ static void app_address_changed(AppAddressBar *bar)
     InvalidateRect(bar->view, NULL, FALSE);
 }
 
+static int app_address_luma(COLORREF color)
+{
+    return (299 * (int) GetRValue(color) +
+            587 * (int) GetGValue(color) +
+            114 * (int) GetBValue(color)) / 1000;
+}
+
+static int app_address_luma_diff(COLORREF a, COLORREF b)
+{
+    int diff;
+
+    diff = app_address_luma(a) - app_address_luma(b);
+    return diff < 0 ? -diff : diff;
+}
+
+/* Resolve readable system theme colors with contrast-checked fallbacks for
+ * unusual or misconfigured WM6 OEM themes. */
+static void app_address_resolve_colors(COLORREF sys_win_bg, COLORREF sys_win_fg,
+        COLORREF sys_hl_bg, COLORREF sys_hl_fg,
+        COLORREF *out_win_bg, COLORREF *out_win_fg, int *out_win_sys,
+        COLORREF *out_hl_bg, COLORREF *out_hl_fg, int *out_hl_sys)
+{
+    COLORREF win_bg;
+    COLORREF win_fg;
+    COLORREF hl_bg;
+    COLORREF hl_fg;
+    int win_sys;
+    int hl_sys;
+
+    if (app_address_luma_diff(sys_win_bg, sys_win_fg) >= 80) {
+        win_bg = sys_win_bg;
+        win_fg = sys_win_fg;
+        win_sys = 1;
+    } else {
+        win_bg = RGB(255, 255, 255);
+        win_fg = RGB(0, 0, 0);
+        win_sys = 0;
+    }
+    if (app_address_luma_diff(sys_hl_bg, sys_hl_fg) >= 80 &&
+            app_address_luma_diff(sys_hl_bg, win_bg) >= 40) {
+        hl_bg = sys_hl_bg;
+        hl_fg = sys_hl_fg;
+        hl_sys = 1;
+    } else if (app_address_luma(win_bg) >= 128) {
+        hl_bg = RGB(0, 64, 128);
+        hl_fg = RGB(255, 255, 255);
+        hl_sys = 0;
+    } else {
+        hl_bg = RGB(70, 130, 210);
+        hl_fg = RGB(255, 255, 255);
+        hl_sys = 0;
+    }
+    *out_win_bg = win_bg;
+    *out_win_fg = win_fg;
+    *out_win_sys = win_sys;
+    *out_hl_bg = hl_bg;
+    *out_hl_fg = hl_fg;
+    *out_hl_sys = hl_sys;
+}
+
+static void app_address_fill_solid(HDC dc, const RECT *rect, COLORREF color,
+        int sys_index, int use_sys_brush)
+{
+    HBRUSH brush;
+
+    if (use_sys_brush) {
+        brush = GetSysColorBrush(sys_index);
+        if (brush != NULL) {
+            FillRect(dc, rect, brush);
+            return;
+        }
+    }
+    brush = CreateSolidBrush(color);
+    if (brush != NULL) {
+        FillRect(dc, rect, brush);
+        DeleteObject(brush);
+        return;
+    }
+    FillRect(dc, rect, (HBRUSH) GetStockObject(
+            app_address_luma(color) >= 128 ? WHITE_BRUSH : BLACK_BRUSH));
+}
+
 static void app_address_draw(AppAddressBar *bar, HDC dc, const RECT *rect)
 {
     RECT clip;
     RECT filled;
     HFONT old_font;
     const WCHAR *text;
+    COLORREF win_bg;
+    COLORREF win_fg;
+    COLORREF hl_bg;
+    COLORREF hl_fg;
+    int win_sys;
+    int hl_sys;
     int padding;
     int y;
     int offset;
@@ -163,11 +251,15 @@ static void app_address_draw(AppAddressBar *bar, HDC dc, const RECT *rect)
     bar->last_drawn_loading = bar->loading;
     bar->last_drawn_offset = offset;
     bar->last_drawn_fill = fill_px;
+    app_address_resolve_colors(GetSysColor(COLOR_WINDOW),
+            GetSysColor(COLOR_WINDOWTEXT), GetSysColor(COLOR_HIGHLIGHT),
+            GetSysColor(COLOR_HIGHLIGHTTEXT), &win_bg, &win_fg, &win_sys,
+            &hl_bg, &hl_fg, &hl_sys);
     y = (rect->bottom - rect->top - bar->text_height) / 2 + rect->top;
-    FillRect(dc, rect, GetSysColorBrush(COLOR_WINDOW));
+    app_address_fill_solid(dc, rect, win_bg, COLOR_WINDOW, win_sys);
     old_font = (HFONT) SelectObject(dc, bar->font);
     SetBkMode(dc, TRANSPARENT);
-    SetTextColor(dc, GetSysColor(COLOR_WINDOWTEXT));
+    SetTextColor(dc, win_fg);
     ExtTextOutW(dc, padding - offset, y, ETO_CLIPPED, &clip,
             text, (UINT) wcslen(text), NULL);
     if (bar->loading) {
@@ -176,10 +268,11 @@ static void app_address_draw(AppAddressBar *bar, HDC dc, const RECT *rect)
         if (filled.right > filled.left) {
             saved = SaveDC(dc);
             if (saved != 0) {
-                FillRect(dc, &filled, GetSysColorBrush(COLOR_HIGHLIGHT));
+                app_address_fill_solid(dc, &filled, hl_bg, COLOR_HIGHLIGHT,
+                        hl_sys);
                 IntersectClipRect(dc, filled.left, filled.top,
                         filled.right, filled.bottom);
-                SetTextColor(dc, GetSysColor(COLOR_HIGHLIGHTTEXT));
+                SetTextColor(dc, hl_fg);
                 ExtTextOutW(dc, padding, y, ETO_CLIPPED, &clip,
                         text, (UINT) wcslen(text), NULL);
                 RestoreDC(dc, saved);
@@ -284,6 +377,10 @@ static LRESULT CALLBACK app_address_view_proc(HWND hwnd, UINT message,
         return 0;
     case WM_CANCELMODE:
         if (GetCapture() == hwnd) ReleaseCapture();
+        return 0;
+    case WM_SYSCOLORCHANGE:
+        bar->last_drawn_valid = 0;
+        InvalidateRect(hwnd, NULL, TRUE);
         return 0;
     case WM_DESTROY:
         KillTimer(hwnd, APP_ADDRESS_ANIMATION_TIMER);
@@ -486,6 +583,26 @@ int AppAddressBar_DebugCheck(HINSTANCE instance)
     if (app_address_text(bar) != bar->title) goto release;
     AppAddressBar_SetTitle(bar, L"");
     if (app_address_text(bar) != bar->url) goto release;
+    /* Verify system theme contrast fallback paths without altering OS colors. */
+    {
+        COLORREF wbg;
+        COLORREF wfg;
+        COLORREF hbg;
+        COLORREF hfg;
+        int wsys;
+        int hsys;
+
+        app_address_resolve_colors(RGB(255, 255, 255), RGB(0, 0, 0),
+                RGB(0, 80, 180), RGB(255, 255, 255),
+                &wbg, &wfg, &wsys, &hbg, &hfg, &hsys);
+        if (!wsys || !hsys || hbg != RGB(0, 80, 180)) goto release;
+        app_address_resolve_colors(RGB(240, 240, 240), RGB(230, 230, 230),
+                RGB(250, 250, 250), RGB(245, 245, 245),
+                &wbg, &wfg, &wsys, &hbg, &hfg, &hsys);
+        if (wsys || hsys || wbg != RGB(255, 255, 255) ||
+                wfg != RGB(0, 0, 0) || hbg != RGB(0, 64, 128) ||
+                hfg != RGB(255, 255, 255)) goto release;
+    }
     /* Real WM_PAINT exercises double-buffer ownership in the hidden fixture. */
     SendMessage(bar->view, WM_PAINT, 0, 0);
     AppAddressBar_Move(bar, 160, 30, 192);

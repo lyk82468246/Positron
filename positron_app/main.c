@@ -8728,6 +8728,23 @@ static int app_page_paint_buffer_prepare(HDC target, int width, int height)
     return 0;
 }
 
+static COLORREF app_focus_ring_color(void)
+{
+    COLORREF highlight;
+    int luma;
+
+    highlight = GetSysColor(COLOR_HIGHLIGHT);
+    luma = (299 * (int) GetRValue(highlight) +
+            587 * (int) GetGValue(highlight) +
+            114 * (int) GetBValue(highlight)) / 1000;
+    /* Keep strong contrast against white page backgrounds; fall back to
+     * classic dark blue if an OEM/custom theme uses a pale highlight. */
+    if (255 - luma >= 70) {
+        return highlight;
+    }
+    return RGB(0, 64, 128);
+}
+
 static void app_paint_page_contents(HDC dc, const RECT *client,
         const RECT *clear)
 {
@@ -8770,7 +8787,7 @@ static void app_paint_page_contents(HDC dc, const RECT *client,
                 HGDIOBJ old_pen;
                 HGDIOBJ old_brush;
 
-                pen = CreatePen(PS_SOLID, 1, RGB(0, 64, 128));
+                pen = CreatePen(PS_SOLID, 1, app_focus_ring_color());
                 if (pen != NULL) {
                     old_pen = SelectObject(dc, pen);
                     old_brush = SelectObject(dc,
@@ -8780,6 +8797,8 @@ static void app_paint_page_contents(HDC dc, const RECT *client,
                     SelectObject(dc, old_brush);
                     SelectObject(dc, old_pen);
                     DeleteObject(pen);
+                } else {
+                    DrawFocusRect(dc, &focus_rect);
                 }
             }
         }
@@ -9872,6 +9891,21 @@ static LRESULT CALLBACK app_window_proc(HWND hwnd, UINT message,
         return 0;
     case WM_SETTINGCHANGE:
         SHHandleWMSettingChange(hwnd, wparam, lparam, &g_shell_activate);
+        return 0;
+    case WM_SYSCOLORCHANGE:
+        if (g_address_bar != NULL) {
+            HWND view;
+
+            view = AppAddressBar_View(g_address_bar);
+            if (view != NULL && IsWindow(view)) {
+                SendMessage(view, WM_SYSCOLORCHANGE, wparam, lparam);
+            }
+        }
+        if (!g_tabs_closing && g_document != NULL &&
+                g_page_window != NULL && IsWindow(g_page_window)) {
+            (void) app_relayout();
+            InvalidateRect(g_page_window, NULL, TRUE);
+        }
         return 0;
     case WM_HIBERNATE:
         {
