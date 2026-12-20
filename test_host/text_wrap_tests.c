@@ -388,6 +388,7 @@ BOOL test1396_web_layout_compat(void)
     HANDLE doc4 = NULL;
     HANDLE doc5 = NULL;
     HANDLE doc6 = NULL;
+    HANDLE doc7 = NULL;
     HDC screen = NULL;
     HDC dc = NULL;
     HBITMAP bmp = NULL;
@@ -1136,6 +1137,90 @@ BOOL test1396_web_layout_compat(void)
         }
     }
 
+    /* 14. Round 7 real-site invariants:
+     *     - Fractional px/rem & reversed MQ4 range queries
+     *     - @property stripping, Color 4 #rgba/#rrggbbaa hex, color-mix()
+     *     - opacity:0 subtree suppression (even with visibility:visible child)
+     *     - clip-path:inset(50%), clip:rect(0,0,0,0), ambient filter:blur() */
+    {
+        static const char k_html7[] =
+            "<!doctype html><html><head><style>"
+            "@property --tw-x{syntax:'*';inherits:false}"
+            "body{margin:0;background:#eeeeee;font-family:sans-serif;font-size:16px;}"
+            "@media (width<=1011.98px){#mq_frac{width:88px;height:10px;}}"
+            "@media (width>=20.5rem){#mq_rem{width:77px;height:10px;}}"
+            "@media (300px <= width){#mq_rev{width:66px;height:10px;}}"
+            "#hex8{position:absolute;left:10px;top:40px;width:24px;height:24px;background:#417e38ff;}"
+            "#cmix{position:absolute;left:40px;top:40px;width:24px;height:24px;background:color-mix(in oklab,#0000ff 50%,#ff0000);}"
+            "#op0{position:absolute;left:10px;top:80px;width:30px;height:30px;opacity:0;background:#ff0000;}"
+            "#op0_in{width:30px;height:30px;visibility:visible;background:#ff0000;}"
+            "#sr1{position:absolute;left:50px;top:80px;width:30px;height:30px;background:#ff0000;clip-path:inset(50%);}"
+            "#sr2{position:absolute;left:90px;top:80px;width:30px;height:30px;background:#ff0000;clip:rect(0,0,0,0);}"
+            "#glow{position:absolute;left:130px;top:80px;width:30px;height:30px;background:#00ff00;filter:blur(120px);}"
+            "</style></head><body>"
+            "<div id='mq_frac'></div><div id='mq_rem'></div><div id='mq_rev'></div>"
+            "<div id='hex8'></div><div id='cmix'></div>"
+            "<div id='op0'><div id='op0_in'></div></div>"
+            "<div id='sr1'></div><div id='sr2'></div><div id='glow'></div>"
+            "</body></html>";
+
+        doc7 = PCore_ParseHTML(k_html7, (unsigned int) strlen(k_html7));
+        if (doc7 == NULL) {
+            strcpy(g_compat1396_error, "doc7 PCore_ParseHTML failed");
+            goto done;
+        }
+        PCore_SetDeviceViewport(480, 640, 96);
+        if (PCore_StyleDocument(doc7, NULL) != 0 ||
+                PCore_LayoutDocument(doc7, 480, 640) != 0) {
+            strcpy(g_compat1396_error, "doc7 style/layout failed");
+            goto done;
+        }
+        if (!compat1396_rect(doc7, "mq_frac", &x1, &y1, &w1, &h1) || w1 != 88 ||
+                !compat1396_rect(doc7, "mq_rem", &x1, &y1, &w1, &h1) || w1 != 77 ||
+                !compat1396_rect(doc7, "mq_rev", &x1, &y1, &w1, &h1) || w1 != 66) {
+            _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                    "MQ4 fractional/rem/rev range failed: last_w=%d", w1);
+            goto done;
+        }
+        PCore_PaintDocument(doc7, dc, 0, 0);
+        /* #417e38ff => RGB(65, 126, 56) */
+        px = GetPixel(dc, 20, 50);
+        if (GetRValue(px) < 50 || GetRValue(px) > 80 ||
+                GetGValue(px) < 110 || GetGValue(px) > 140 ||
+                GetBValue(px) < 40 || GetBValue(px) > 70) {
+            _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                    "8-digit hex #417e38ff mismatch: 0x%06lx",
+                    (unsigned long) px);
+            goto done;
+        }
+        /* color-mix(in oklab, #0000ff 50%, #ff0000) => ~RGB(128, 0, 128) */
+        px = GetPixel(dc, 50, 50);
+        if (GetRValue(px) < 110 || GetRValue(px) > 145 ||
+                GetGValue(px) > 15 ||
+                GetBValue(px) < 110 || GetBValue(px) > 145) {
+            _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                    "color-mix() pixel mismatch: 0x%06lx",
+                    (unsigned long) px);
+            goto done;
+        }
+        /* opacity:0, clip-path:inset(50%), clip:rect(0,0,0,0), blur(120px) => #eeeeee */
+        {
+            static const int check_x[4] = { 20, 60, 100, 140 };
+            int ci;
+            for (ci = 0; ci < 4; ci++) {
+                px = GetPixel(dc, check_x[ci], 95);
+                if (GetRValue(px) < 0xe0 || GetGValue(px) < 0xe0 ||
+                        GetBValue(px) < 0xe0) {
+                    _snprintf(g_compat1396_error,
+                            sizeof(g_compat1396_error) - 1,
+                            "suppressed box %d bled pixel: 0x%06lx",
+                            ci, (unsigned long) px);
+                    goto done;
+                }
+            }
+        }
+    }
+
     ok = 1;
 
 done:
@@ -1143,6 +1228,7 @@ done:
     if (bmp != NULL) { DeleteObject(bmp); }
     if (dc != NULL) { DeleteDC(dc); }
     if (screen != NULL) { ReleaseDC(NULL, screen); }
+    if (doc7 != NULL) { PCore_FreeDocument(doc7); }
     if (doc6 != NULL) { PCore_FreeDocument(doc6); }
     if (doc5 != NULL) { PCore_FreeDocument(doc5); }
     if (doc4 != NULL) { PCore_FreeDocument(doc4); }

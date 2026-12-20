@@ -99,6 +99,8 @@
 #define APP_STARTUP_SELECTOR_MAX_BYTES 512
 
 #define APP_NAV_MAX_RETIRED     4
+#define APP_NAV_SCRIPT_BYTES_CAP (1024 * 1024)
+#define APP_NAV_SCRIPT_SINGLE_MAX (384 * 1024)
 #define APP_NAV_WORK_DOCUMENT   1
 #define APP_NAV_WORK_RESOURCES  2
 #define APP_NAV_COMMIT_NONE     0
@@ -6336,6 +6338,14 @@ static int app_navigation_fetch_subresource_concurrent(
             return 0;
         }
         index = resource->index;
+        if (request->worker_resume_stage == APP_NAV_COMMIT_SCRIPTS &&
+                request->runtime_app == NULL &&
+                request->script_resource_bytes >= APP_NAV_SCRIPT_BYTES_CAP) {
+            (void) app_navigation_resource_fail(request, index,
+                    PBROWSER_NAVIGATION_FAILURE_BUDGET);
+            LeaveCriticalSection(&batch->lock);
+            continue;
+        }
         urls->resolved_url[0] = '\0';
         if (AppResources_Resolve(request, request->url, resource->url,
                 urls->resolved_url, sizeof(urls->resolved_url)) != 0) {
@@ -6399,7 +6409,12 @@ static int app_navigation_fetch_subresource_concurrent(
                     response->status_code < 300 && response->body != NULL &&
                     response->body_len > 0 &&
                     response->body_len <= (int)
-                    PBROWSER_NAVIGATION_RESOURCE_BYTES_MAX) {
+                    PBROWSER_NAVIGATION_RESOURCE_BYTES_MAX &&
+                    !(request->worker_resume_stage == APP_NAV_COMMIT_SCRIPTS &&
+                    request->runtime_app == NULL &&
+                    (response->body_len > APP_NAV_SCRIPT_SINGLE_MAX ||
+                    request->script_resource_bytes + response->body_len >
+                    APP_NAV_SCRIPT_BYTES_CAP))) {
                 urls->final_url[0] = '\0';
                 if (PHttp_ResponseGetFinalUrl(response, urls->final_url,
                         sizeof(urls->final_url)) != 0) {
@@ -6425,14 +6440,21 @@ static int app_navigation_fetch_subresource_concurrent(
                             PBROWSER_NAVIGATION_FAILURE_MEMORY;
                     (void) app_navigation_resource_fail(request, index,
                             PBROWSER_NAVIGATION_FAILURE_MEMORY);
+                } else if (request->worker_resume_stage ==
+                        APP_NAV_COMMIT_SCRIPTS) {
+                    request->script_resource_bytes += response->body_len;
                 }
             } else if (transport_failure) {
                 request->worker_failure_class =
                         PBROWSER_NAVIGATION_FAILURE_TRANSPORT;
                 (void) app_navigation_resource_fail(request, index,
                         PBROWSER_NAVIGATION_FAILURE_TRANSPORT);
-            } else if (response != NULL && response->body_len >
-                    (int) PBROWSER_NAVIGATION_RESOURCE_BYTES_MAX) {
+            } else if (response != NULL && (response->body_len >
+                    (int) PBROWSER_NAVIGATION_RESOURCE_BYTES_MAX ||
+                    (request->worker_resume_stage == APP_NAV_COMMIT_SCRIPTS &&
+                    request->runtime_app == NULL &&
+                    response->status_code >= 200 &&
+                    response->status_code < 300))) {
                 request->worker_failure_class =
                         PBROWSER_NAVIGATION_FAILURE_BUDGET;
                 (void) app_navigation_resource_fail(request, index,

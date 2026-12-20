@@ -64,6 +64,7 @@ struct AppNavigationRequest {
     LONG loading_phase;
     int image_scan_found;
     int image_scan_fetched;
+    int script_resource_bytes;
     int resource_registration_failed;
     int worker_succeeded;
     int worker_failure_class;

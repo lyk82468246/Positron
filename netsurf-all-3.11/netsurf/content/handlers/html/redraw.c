@@ -1569,6 +1569,15 @@ bool html_redraw_box(const html_content *html, struct box *box,
 		else box->flags |= PRINTED; /*it won't be printed anymore*/
 	}
 
+	/* if opacity is 0 the box and its entire subtree are invisible */
+	if (box->style != NULL) {
+		css_fixed opacity = INTTOFIX(1);
+		if (css_computed_opacity(box->style, &opacity) ==
+				CSS_OPACITY_SET && opacity <= 0) {
+			return true;
+		}
+	}
+
 	/* if visibility is hidden render children only */
 	if (box->style && css_computed_visibility(box->style) ==
 			CSS_VISIBILITY_HIDDEN) {

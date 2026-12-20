@@ -19,6 +19,7 @@
 
 #include <windows.h>
 #include <limits.h>   /* ULONG_MAX */
+#include <stdio.h>    /* _snprintf */
 #include <stdlib.h>   /* malloc / free */
 #include <string.h>    /* strlen */
 
@@ -244,46 +245,92 @@ static int pcore_css_space(char c)
     return c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\f';
 }
 
-static int pcore_css_width_word(const char *css, unsigned int len,
-                                unsigned int pos)
+/* libcss 3.11 predates Media Queries level 4 range syntax. Convert width/height
+ * comparisons using px/rem/em (including fractional values) into classic
+ * min-/max- queries while leaving other ranges untouched. */
+static int pcore_css_dim_word(const char *css, unsigned int len,
+        unsigned int pos, int *out_is_height)
 {
-    static const char word[] = "width";
-    unsigned int i;
+    if (pos + 5U <= len &&
+            (css[pos] == 'w' || css[pos] == 'W') &&
+            (css[pos + 1U] == 'i' || css[pos + 1U] == 'I') &&
+            (css[pos + 2U] == 'd' || css[pos + 2U] == 'D') &&
+            (css[pos + 3U] == 't' || css[pos + 3U] == 'T') &&
+            (css[pos + 4U] == 'h' || css[pos + 4U] == 'H')) {
+        *out_is_height = 0;
+        return 5;
+    }
+    if (pos + 6U <= len &&
+            (css[pos] == 'h' || css[pos] == 'H') &&
+            (css[pos + 1U] == 'e' || css[pos + 1U] == 'E') &&
+            (css[pos + 2U] == 'i' || css[pos + 2U] == 'I') &&
+            (css[pos + 3U] == 'g' || css[pos + 3U] == 'G') &&
+            (css[pos + 4U] == 'h' || css[pos + 4U] == 'H') &&
+            (css[pos + 5U] == 't' || css[pos + 5U] == 'T')) {
+        *out_is_height = 1;
+        return 6;
+    }
+    return 0;
+}
 
-    if (pos + 5 > len) {
+static int pcore_css_range_len(const char *css, unsigned int len,
+        unsigned int *pos, double *out_val, int *out_has_dot,
+        char *out_unit, unsigned int *out_unit_len)
+{
+    unsigned int p = *pos;
+    double val = 0.0;
+    double scale = 0.1;
+    int digits = 0;
+    int has_dot = 0;
+    unsigned int ulen = 0;
+
+    while (p < len && css[p] >= '0' && css[p] <= '9') {
+        val = val * 10.0 + (double) (css[p] - '0');
+        p++;
+        digits = 1;
+    }
+    if (p < len && css[p] == '.') {
+        has_dot = 1;
+        p++;
+        while (p < len && css[p] >= '0' && css[p] <= '9') {
+            val += (double) (css[p] - '0') * scale;
+            scale *= 0.1;
+            p++;
+            digits = 1;
+        }
+    }
+    if (!digits || val > 1000000.0) {
         return 0;
     }
-    for (i = 0; i < 5; i++) {
-        char c = css[pos + i];
-        if (c >= 'A' && c <= 'Z') {
-            c = (char) (c + ('a' - 'A'));
-        }
-        if (c != word[i]) {
-            return 0;
-        }
+    if (p + 3U <= len &&
+            (css[p] == 'r' || css[p] == 'R') &&
+            (css[p + 1U] == 'e' || css[p + 1U] == 'E') &&
+            (css[p + 2U] == 'm' || css[p + 2U] == 'M')) {
+        memcpy(out_unit, "rem", 4);
+        ulen = 3U;
+        p += 3U;
+    } else if (p + 2U <= len &&
+            (css[p] == 'p' || css[p] == 'P') &&
+            (css[p + 1U] == 'x' || css[p + 1U] == 'X')) {
+        memcpy(out_unit, "px", 3);
+        ulen = 2U;
+        p += 2U;
+    } else if (p + 2U <= len &&
+            (css[p] == 'e' || css[p] == 'E') &&
+            (css[p + 1U] == 'm' || css[p + 1U] == 'M')) {
+        memcpy(out_unit, "em", 3);
+        ulen = 2U;
+        p += 2U;
+    } else {
+        return 0;
     }
+    *pos = p;
+    *out_val = val;
+    *out_has_dot = has_dot;
+    *out_unit_len = ulen;
     return 1;
 }
 
-static unsigned int pcore_css_ulong_decimal(char *out, unsigned long value)
-{
-    char reverse[32];
-    unsigned int count = 0;
-    unsigned int i;
-
-    do {
-        reverse[count++] = (char) ('0' + value % 10UL);
-        value /= 10UL;
-    } while (value != 0 && count < sizeof(reverse));
-    for (i = 0; i < count; i++) {
-        out[i] = reverse[count - i - 1];
-    }
-    return count;
-}
-
-/* libcss 3.11 predates Media Queries level 4 range syntax. Convert only the
- * integer-pixel forms used by the current IANA stylesheet. Other ranges stay
- * untouched so an uncertain compatibility guess cannot change semantics. */
 static char *pcore_css_compat_ranges(const char *css, unsigned int len,
                                      unsigned int *out_len)
 {
@@ -299,7 +346,7 @@ static char *pcore_css_compat_ranges(const char *css, unsigned int len,
     if (memchr(css, '<', len) == NULL && memchr(css, '>', len) == NULL) {
         return NULL;
     }
-    out = (char *) malloc((size_t) len * 2U + 1U);
+    out = (char *) malloc((size_t) len * 2U + 64U);
     if (out == NULL) {
         return NULL;
     }
@@ -336,67 +383,89 @@ static char *pcore_css_compat_ranges(const char *css, unsigned int len,
             continue;
         }
         if (css[i] == '(') {
-            unsigned int p = i + 1;
-            unsigned int number_start;
-            unsigned int number_end;
-            unsigned long value = 0;
+            unsigned int p = i + 1U;
+            int is_height = 0;
+            int dim_len;
+            int matched = 0;
+            int is_min = 0;
             int inclusive = 0;
-            int overflow = 0;
+            double value = 0.0;
+            int has_dot = 0;
+            char unit[8];
+            unsigned int unit_len = 0;
 
             while (p < len && pcore_css_space(css[p])) { p++; }
-            if (pcore_css_width_word(css, len, p)) {
-                p += 5;
+            dim_len = pcore_css_dim_word(css, len, p, &is_height);
+            if (dim_len > 0) {
+                p += (unsigned int) dim_len;
                 while (p < len && pcore_css_space(css[p])) { p++; }
                 if (p < len && (css[p] == '<' || css[p] == '>')) {
-                    int is_min = (css[p] == '>');
+                    is_min = (css[p] == '>');
                     p++;
                     if (p < len && css[p] == '=') {
                         inclusive = 1;
                         p++;
                     }
                     while (p < len && pcore_css_space(css[p])) { p++; }
-                    number_start = p;
-                    while (p < len && css[p] >= '0' && css[p] <= '9') {
-                        unsigned long digit =
-                                (unsigned long) (css[p] - '0');
-                        if (value > (ULONG_MAX - digit) / 10UL) {
-                            overflow = 1;
-                        } else if (!overflow) {
-                            value = value * 10UL + digit;
+                    if (pcore_css_range_len(css, len, &p, &value, &has_dot,
+                            unit, &unit_len)) {
+                        while (p < len && pcore_css_space(css[p])) { p++; }
+                        if (p < len && css[p] == ')') {
+                            matched = 1;
                         }
+                    }
+                }
+            } else if (pcore_css_range_len(css, len, &p, &value, &has_dot,
+                    unit, &unit_len)) {
+                while (p < len && pcore_css_space(css[p])) { p++; }
+                if (p < len && (css[p] == '<' || css[p] == '>')) {
+                    /* Reversed: (480px <= width) => (min-width: 480px) */
+                    is_min = (css[p] == '<');
+                    p++;
+                    if (p < len && css[p] == '=') {
+                        inclusive = 1;
                         p++;
                     }
-                    number_end = p;
                     while (p < len && pcore_css_space(css[p])) { p++; }
-                    if (number_end > number_start && p + 2 <= len &&
-                            (css[p] == 'p' || css[p] == 'P') &&
-                            (css[p + 1] == 'x' || css[p + 1] == 'X')) {
-                        p += 2;
+                    dim_len = pcore_css_dim_word(css, len, p, &is_height);
+                    if (dim_len > 0) {
+                        p += (unsigned int) dim_len;
                         while (p < len && pcore_css_space(css[p])) { p++; }
-                        if (p < len && css[p] == ')' &&
-                                (inclusive || (!overflow && (is_min ? value < ULONG_MAX : value > 0)))) {
-                            char number[32];
-                            unsigned int number_len;
-                            const char *prefix = is_min ? "(min-width:" : "(max-width:";
-
-                            memcpy(out + o, prefix, 11);
-                            o += 11;
-                            if (inclusive) {
-                                memcpy(out + o, css + number_start,
-                                        number_end - number_start);
-                                o += number_end - number_start;
-                            } else {
-                                number_len = pcore_css_ulong_decimal(number,
-                                        is_min ? value + 1UL : value - 1UL);
-                                memcpy(out + o, number, number_len);
-                                o += number_len;
-                            }
-                            memcpy(out + o, "px)", 3);
-                            o += 3;
-                            i = p + 1;
-                            continue;
+                        if (p < len && css[p] == ')') {
+                            matched = 1;
                         }
                     }
+                }
+            }
+            if (matched) {
+                char buf[64];
+                double adj = value;
+                int n;
+                if (!inclusive) {
+                    double eps = (unit_len == 2U && unit[0] == 'p' &&
+                            !has_dot) ? 1.0 : 0.01;
+                    adj = is_min ? (value + eps) : (value - eps);
+                    if (adj < 0.0) {
+                        adj = 0.0;
+                    }
+                }
+                if (!has_dot && (inclusive || (unit_len == 2U &&
+                        unit[0] == 'p'))) {
+                    n = _snprintf(buf, sizeof(buf) - 1, "(%s-%s:%lu%s)",
+                            is_min ? "min" : "max",
+                            is_height ? "height" : "width",
+                            (unsigned long) (adj + 0.5), unit);
+                } else {
+                    n = _snprintf(buf, sizeof(buf) - 1, "(%s-%s:%.2f%s)",
+                            is_min ? "min" : "max",
+                            is_height ? "height" : "width",
+                            adj, unit);
+                }
+                if (n > 0 && n < (int) sizeof(buf)) {
+                    memcpy(out + o, buf, (size_t) n);
+                    o += (unsigned int) n;
+                    i = p + 1U;
+                    continue;
                 }
             }
         }
