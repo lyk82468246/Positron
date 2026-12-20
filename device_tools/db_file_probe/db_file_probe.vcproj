@@ -17,7 +17,7 @@
    <Tool Name="VCResourceCompilerTool" />
    <Tool Name="VCPreLinkEventTool" />
    <Tool Name="VCLinkerTool" AdditionalDependencies="..\..\positron_db\bin\Debug\positron_db.lib"
-    AdditionalOptions=" /subsystem:windowsce,5.02" OutputFile="$(OutDir)\positron_db_file_probe.exe"
+    AdditionalOptions=" /subsystem:windowsce,5.00" OutputFile="$(OutDir)\positron_db_file_probe.exe"
     LinkIncremental="2" DelayLoadDLLs="$(NOINHERIT)" GenerateDebugInformation="true"
     SubSystem="0" StackReserveSize="65536" StackCommitSize="4096"
     RandomizedBaseAddress="1" DataExecutionPrevention="0" />
@@ -37,7 +37,7 @@
    <Tool Name="VCResourceCompilerTool" />
    <Tool Name="VCPreLinkEventTool" />
    <Tool Name="VCLinkerTool" AdditionalDependencies="..\..\positron_db\bin\Release\positron_db.lib"
-    AdditionalOptions=" /subsystem:windowsce,5.02" OutputFile="$(OutDir)\positron_db_file_probe.exe"
+    AdditionalOptions=" /subsystem:windowsce,5.00" OutputFile="$(OutDir)\positron_db_file_probe.exe"
     LinkIncremental="1" DelayLoadDLLs="$(NOINHERIT)" GenerateDebugInformation="true"
     SubSystem="0" StackReserveSize="65536" StackCommitSize="4096"
     OptimizeReferences="2" EnableCOMDATFolding="2" RandomizedBaseAddress="1" DataExecutionPrevention="0" />

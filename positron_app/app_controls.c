@@ -3,7 +3,9 @@
  */
 
 #include <windows.h>
-#include <aygshell.h>
+#ifdef _WIN32_WCE
+#include "positron_ce5_compat.h"
+#endif
 #include <limits.h>
 #include <stdlib.h>
 #include <string.h>
@@ -11,6 +13,7 @@
 #include <stdio.h>
 #endif
 
+#include "app_shell_compat.h"
 #include "app_debug.h"
 #include "app_controls.h"
 
@@ -1619,7 +1622,7 @@ static LRESULT CALLBACK app_controls_edit_proc(HWND hwnd, UINT message,
         result = app_controls_call_original(item, hwnd, message,
                 wparam, lparam);
         if (context->sip_auto && !item->read_only && IsWindowVisible(hwnd)) {
-            SHSipPreference(hwnd, SIP_UP);
+            AppShell_SipPreference(hwnd, SIP_UP);
         }
         if (!context->syncing && context->focused_point != NULL) {
             context->focused_point(context->pw, item->x + item->width / 2,
@@ -1642,7 +1645,7 @@ static LRESULT CALLBACK app_controls_edit_proc(HWND hwnd, UINT message,
         result = app_controls_call_original(item, hwnd, message,
                 wparam, lparam);
         if (context->sip_auto && IsWindowVisible(hwnd)) {
-            SHSipPreference(hwnd, SIP_DOWN);
+            AppShell_SipPreference(hwnd, SIP_DOWN);
         }
         app_controls_dispatch_focus(context, item, 0);
         if (item->kind == APP_CONTROLS_KIND_CONTENTEDITABLE &&

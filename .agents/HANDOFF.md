@@ -4,7 +4,7 @@
 
 ## 使命与当前目标
 
-Positron 为 WM6 / CE 5.2 ARMV4I 提供十一个资源有界、稳定 C ABI 的公共 DLL 及独立消费者 positron.exe。Runtime 已具备元数据/app 引用、开发目录/只读资源及受限开发存储，JSON 提供严格解析/有界标量编码；产品语义属于 DLL，test_host 只拥有 fixture/接线/断言。旧ABI/消费者及应用v1–v4表保留，EXE 主库 v5 引入安装表，v6 引入更新登记，v7 引入 `app_preferences_ui`（SIP 自动升降与键盘避让独立开关）；EXE 目录空资源、SQL 页面队列与 SDK 已通过自动门，Notes Debug 交互人工基本通过。
+Positron 为 CE 5.0 / WM 5.0 / WM 6.x ARMV4I 提供十一个资源有界、稳定 C ABI 的公共 DLL 及独立消费者 positron.exe（单二进制 `5.00`、动态 `aygshell.dll`/纯 CE5 `CommandBar` 及免 `commdlg.dll` 选择器）。Runtime 具备元数据/app 引用、开发目录/只读资源及受限开发存储，JSON 提供严格解析/标量编码；产品语义属于 DLL，test_host 只拥有 fixture/接线/断言。旧 ABI 与 v1–v4 表保留，EXE 主库 v5–v7 引入安装、更新登记与 `app_preferences_ui`（SIP 自动升降/避让独立开关）；目录空资源、SQL 队列与 SDK 已过自动门，Notes Debug 人工基本通过。
 
 Media 的 WAV PCM8/16 与 IMA、短小 H.264/AAC/MJPEG/MP3、TS/PS MPEG/MP2 与 AMR-NB/WB、MPEG-4 Part 2、AVI H.263、FLV H.264/AAC 和 H.264 Annex-B 解码/守卫合同已有双配置设备证据；单流时钟、固定 ADTS 变化拒绝与有界 MP4 混合源时钟保持，实际设备音频时钟同步仍未实现。Fragment CSS 坐标和 DB 契约验收继续有效。既有 EXE 人工门仍为 About 章节位置、Debug 构建时间和 Release CAB 安装版本，分别验收，不改变打包版本规则。
 
@@ -260,45 +260,7 @@ popup、旋转/DPI 仍待人工门；本轮 ROADMAP 已复核并明确这些 bac
 
 ### EXE 同文档导航与滚动恢复自动门通过
 
-EXE 已建立当前 GET 文档的 Browser identity 绑定，同文档 target 保留 DOM/session/
-native 控件，调用 Browser traversal/hash 通知；pushState/离页提交前保存实际双轴位置，网络
-history/刷新在 layout 后恢复并尊重 manual。刷新取得新 identity，POST 不绑定旧导航栈。
-字面 UTF-8/空/缺失/legacy fragment 由 Core ByToken 提供 CSS 几何并只换算一次 DPI；百分号
-编码片段和 HTTP 跨文档初始片段仍未接入，不能复制 URL 引擎来补齐。
-
-用户复现 A 的片段跳转会打断正在加载的 B；原因是 EXE 同文档入口无条件取消当前候选。
-现仅修正 EXE 调度/UI：fragment 不取消 B、不增加 generation，保留 A 的 DOM/session，
-地址栏与加载标题继续表示 B；同步 B 的已提交地址快照，失败恢复 A 最新片段与原标题。
-push/replaceState 也同步该快照；外链 C 仍取消/退休 B，B 迟到完成不覆盖 C；B 成功替换 A。
-URL 同文档分类、history、资源终态和提交资格仍由原公共 DLL 提供，无 ABI 或 DLL 改动；
-明确的 Back/Forward/go 取消策略未扩大修改。
-
-Debug 独立启动夹具用 event 暂停真实 worker，不联网，随后通过 Browser resource 数据和原
-parse/commit 路径控制交错。设备断言覆盖 fragment/full URL/repeated/missing、generation/
-取消状态/旧页保留、replaceState 后回滚、C 替换及 stale B 的 UI 隔离、B 最终提交。
-`fragment-pending selftest OK phase=4` 已纳入 app_history_gate 必需条件，不以夹具冒充真实
-HTTP transport 或人工点击验收。最终 C89、审计、正式 Debug/Release build/CAB 通过，EXE
-零错误/警告；Release ASCII/UTF-16 不含 fragment-pending/pending-b/replacement-c 夹具。
-用户正常退出并暂停其他构建后串行执行；Debug 曾在 prebuild 提前退出，无编译错误线索，
-日志留在 `tmp/app-fragment-pending-build-failures/debug-prebuild.log`，正式重试通过，失败不转为通过。
-
-相邻 Debug 正式设备门 `tmp/device-runs/20261003-002348-app-history-adjacent/` 选择
-`136,407,1080-1083,1134,1330,999`，selected/observed 9/9、唯一 TESTBENCH PASS、零 ERROR/FAIL、
-Core 路径匹配、双空间预检和 crash_check=PASS，完整回收日志后清理目录；该门不代表本轮重跑。
-此前完整 Debug 包 `tmp/device-runs/20261003-093754-app-fragment-pending/` 共 31 文件；正式
-module-audit 与 EXE 门前复审均 holders=0 unavailable=0。`app-history/positron-debug.log`
-记录 fragment-pending/history/pointer/system-info/internal-pages 自检 OK、newtab history=1；
-EXE/九个 DLL SHA256 回读匹配 10/10、crash_check=PASS。设备为 320×320、128 DPI
-Microsoft DeviceEmulator；该包原 PID 3190149122 已由用户正常退出，包保留在
-`\Storage Card\Temp\Positron-device-gate\app-fragment-pending-20261003-093754\positron.exe`。
-未强杀、重置、回退内置存储或修改 WMDC。真实 A/B 加载中片段点击、C 替换与网络失败回滚
-仍待人工复核；新部署前重新检查 guest holder，不沿用先前运行状态。
-
-早期 scroll/diagnostic 两包的 phase=7 legacy 锚点失败仍保留；夹具 inline anchor 没有可用
-box，最终按 TEST1083 改为 block 并预查 geometry，原滚动断言、卸载不派发与刷新 identity
-隔离断言全部通过。`tmp/device-runs/20261002-231242-app-history-final/` 的提前构建失败未部署，
-不能追认为通过。本轮 ROADMAP 已移除完成的导航候选并保留 URL/人工边界；Media/DB 状态不覆盖。
-真实地址栏 Enter、HTTP 跨页/刷新恢复、native 输入状态、焦点与旋转仍待人工复核。
+EXE 已建立 GET 文档 Browser identity 绑定，同文档片段跳转保留 DOM/session/native 控件、不取消加载中候选 B、同步 B 快照并在失败时恢复 A 最新片段；外链 C 仍取消 B，B 迟到不覆盖 C。Debug 独立夹具 `fragment-pending selftest OK phase=4` 与相邻门 `20261003-002348`（9/9）、`20261003-093754`（31 文件、10/10 哈希、crash PASS）通过，Release 排除夹具。百分号片段与 HTTP 跨文档初始片段仍待公共 URL owner；真实 Back/Forward/刷新、A/B 交错点击、native 焦点与旋转待人工复核。
 
 Debug 增量时间头由 `build.bat` 调 `write_build_time.ps1 -IfDirty` 刷新（`.vcproj` 保 `-IfMissing`），连编同步重编 `app_version.obj`、空增量零重编、Release 排除；`app_internal_pages.c`/`app_settings_store_debug.c` 自检修复过 `app_settings_gate`（20261127-142519）与 `app_downloads_gate`（20261127-142914）。
 
@@ -312,21 +274,7 @@ Debug `tmp/device-runs/20261127-203735-media-mp4-audio-debug/` 与 Release `tmp/
 
 ### Core Fragment DPI 已验收与应用人工门
 
-消费者报告 About 版本/系统章节跳转过远，源码确认 `PCore_FragmentInfoById/ByToken` 直接返回设备布局坐标，与公开 CSS px 契约矛盾。修复复用文档自身的 layout DPI 转换 x/y/w/h，不改变 ABI、EXE 或其他几何 API。测试宿主对物理滚动、modal hit/paint 与 native geometry 探针显式转换；逻辑视口 fixture 明确使用 96 DPI。组件调用说明已同步。
-
-正式 Release 门 `tmp/device-runs/20261002-102935-fragment-dpi-acceptance/` 选择 `13,1080-1083,1101,1105,1106,1108,1311,1330,999`，结果 PASS、selected/observed 12/12、唯一 TESTBENCH PASS、零 ERROR/FAIL、无新增 dump；设备为 480×640、192 DPI，空间与无 DLL holder 审计通过，日志完整回收。TEST13 三段真实导航均完成；TEST1311 保护文字裁剪。TEST1330 在同一设备分别布局 96/144/192 DPI，覆盖章节 CSS 坐标与实际滚动后顶部像素、负坐标、ID/name 优先、隐藏/缺失/未布局失败不改输出、文档 DPI 快照隔离、native 控件/链接物理命中与重复释放。C89、仓库审计、设备门配置单测和正式 Debug/Release build 均通过。当前验收目录清理部分失败，门记录 `preserved_cleanup_failed`；不把剩余文件写成已删除。
-
-恢复设备门时另确认两个宿主前置问题：Release `/O2` 将 fixture 内联到 `run_configured_tests`，入口栈帧约 181 KiB，超过宿主 64 KiB；仅该控制分发器关闭优化后正式 Release 恢复执行，DLL 与 fixture 优化不变。TEST1106 的结果文字 mutation 会使 retained layout 失效，旧同步探针未处理已排队的 WM 重排就继续点击；探针现在在 JS 返回后有界处理该消息，再取几何，原 cancel/close 断言保持不变。此前失败日志仍在本地，不把它们转为通过。
-
-本仿真器的外置目录可复制完整包，但 Release 启动仍返回 device=126，早期 Debug 零日志不能证明执行；本轮有效测试使用内置 Temp。大文件 16 KiB RAPI 写入遭遇 `0x80072746` 后，正式门重开当前会话并仅重试一次 1 KiB 写入，已成功完成多次部署。没有重置设备、杀 WMDC 或强杀应用。闲置 `internal-pages-1002` 的 25 个文件及稳定日志已完整存入 `tmp/device-runs/internal-pages-1002-archive-20261002-102443/`，再精确清理以恢复空间；无法删除的剩余文件保留，备份可恢复。排错规则见 [TROUBLESHOOTING](../docs/TROUBLESHOOTING.md)。
-
-剩余门只是真实应用 About 章节视觉复核，不重新要求 TEST232/263。ROADMAP 已复核并移除完成的 Core 候选，把 About 位置确认保留为人工 backlog。应用代码未修改；部署时必须使用同一正式 stage 的 EXE/DLL，不能沿用仍返回设备坐标的旧 Core。
-
-About 人工复核包的本地证据在 `tmp/device-runs/20261002-103209-fragment-about-review/`。
-当时完整部署后的只读模块审计和 EXE/九个 DLL 回读 SHA256 均通过；应用启动请求返回 PID，
-但随后的 Toolhelp 快照不可用，不能凭 PID 宣称界面可见。设备上的该旧包已按用户清空旧部署的
-授权删除，仅余无法删除的传输临时文件；继续人工复核必须重新部署，不能沿用旧路径或 PID。
-这不否定此前独立宿主的匹配路径和 12 项 PASS。
+`PCore_FragmentInfoById/ByToken` 按文档 layout DPI 换算 CSS px 坐标（不改 ABI）；Release 门 `tmp/device-runs/20261002-102935-fragment-dpi-acceptance/` 12/12 PASS（480×640/192 DPI，TEST1330 覆 96/144/192 DPI），已关 `run_configured_tests` Release `/O2` 栈帧膨胀并修 TEST1106 重排时序。旧 About 人工复核包（`20261002-103209`）已删，剩余仅真实 About 章节视觉复核，须用同一正式 stage 重新部署；排障见 [TROUBLESHOOTING](../docs/TROUBLESHOOTING.md)。
 
 ### 内部页面自动门
 
@@ -415,7 +363,9 @@ WMDC 连接由用户手动完成，只使用当前唯一目标；新部署不覆
 
 ## 路线图复核与唯一下一步
 
-路线图已复核（含 P0 UI/UX、v7 SIP、Core 统一聚焦、`TEST1391` DB 同步、EXE Cookie Jar、`TEST1392`–`1395` 大区与 CSS 缓存、JS 加固及本轮 Win32 实站渲染修复 `TEST1396`）。HTTP Cookie 见 [Cookie 验收](../docs/history/HTTP_COOKIE_ACCEPTANCE.md)；EXE 共享 jar Debug `114313` `PASS`。
+路线图已复核（含 P0 UI/UX、v7 SIP、Core 统一聚焦、`TEST1391` DB 同步、EXE Cookie Jar、`TEST1392`–`1395` 大区与 CSS 缓存、JS 加固、Win32 实站渲染修复 `TEST1396` 及 P3C CE 5.0 / WM 5.0 单二进制兼容）。HTTP Cookie 见 [Cookie 验收](../docs/history/HTTP_COOKIE_ACCEPTANCE.md)；EXE 共享 jar Debug `114313` `PASS`。
+
+CE 5.0 / WM 5.0 单二进制兼容（P3C）与硬件 Back 键方向键模式切换已落地：16 个 ARMV4I 工程切 `/subsystem:windowsce,5.00`（CAB `OSVersionMin=5.00`，`package_nightly_cab.ps1` 门禁同步更新），去静态 `aygshell.lib`/`imaging.lib`/`wininet.lib`/`toolhelp.lib`，补纯 C `MulDiv`、Core 动态 `GetViewportOrgEx`/`GetWindowOrgEx`、Image 动态 `AlphaBlend`+256 KiB 分带软混合、HTTP 动态 `wininet.dll`、清理工具动态 `toolhelp.dll`、EXE 动态 `aygshell.dll`（带序数回退、纯 CE5 顶部 `CommandBar` 与 `--force-ce5-shell`）、免 `commdlg.dll` 选择器及 `HI_RES_AWARE`；`verify_arm_binaries.ps1` 硬锁 `5.00`、零违禁导入及零 CE5 缺失 `COREDLL` 序数（1877/1883/1985/1988）。硬件 Back 键（`SHCMBM_OVERRIDEKEY` + 动态 `SHSendBackToFocusWindow` ord 97）在非编辑态不作历史后退，用于切换方向键焦点/四向滚动模式，连按 3 次退出；地址栏右侧常驻 `Focus`/`Scroll`（`焦点`/`滚动`）徽章、右菜单及 `newtab`/`welcome`/`controls` 首屏明示提示，编辑态仍保留删字/取消；仓库与内置页措辞已更新为“WM6 主线、兼容 WM5/CE5”。四配置全编 0 错（ARMV4I Debug/Release 15/15 PE 门禁 + Release CAB 载荷验证均过），Win32 Debug/Release 24/24 PASS 且 `positron.exe --selftest-ui` 退出 0。实测 WM 5.0 PPC/SP（`WinCE 5.1.1700`）：旧 `5.02` 报 `error=1150`；新 `5.00` `positron.exe` 普通 WM5、`--force-ce5-shell`、TLS 1.2 HTTPS 与 WM5 SP 交互启动通过（WM 5.0 无 Slot 60/61，`test_host` 11 DLL 约 11.1 MiB 时 `1330`/`1342`/`1392` 受 Slot-0 限制）；纯 CE5/WM5 SP 实体按键与视觉留人工复核。
 
 UA 统一为 `Mozilla/5.0 (Windows CE; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Positron/0.2 Mobile Safari/537.36`；`positron.exe` 具 `--headless` 离屏截图/指标、HTTP(S) 样式表非致命降级（`app://` 保 `REQUIRED`）与单页可选脚本 2 MiB 封顶。现代预算与 WinCE `0x42000000+` Slot-0 卸载已落：HTTP 完整正文 4 MiB（≥64 KiB 走 12 MiB 大区池）；Browser/App URL 统一 2048 B、子资源 192 项/6 MiB（动态 URL + ≥32 KiB 走 8 MiB 大区池）；Core 2048 变量/256 KiB、内联 `<svg>` 64 KiB/512 节点、CSS 缓存 1 MiB/512 KiB/3 MiB、图解码即释 Slot-0 原始字节；另含表现属性/浮动/`<br>`/实体/`gdi_font_split()`/百分比高图、隐藏/`0x0` 控件与 `opacity:0`/离屏 `transform`/`clip-path`/大 `blur()` 抑制、`mask-image`、Color 4 `rgb/hsl`/`#rgba`/`#rrggbbaa`/`color-mix()`、`calc/min/max/clamp`/`light-dark`/`flow-root`/`-webkit-box`/`-webkit-line-clamp`、`@layer`/`@supports`/`@property`/`:is()/:where()`/LTR 逻辑属性/BOM、MQ4 小数与 `libcss` 逗号容错、Flex §4/§9.4/`gap`、`::before`/`::after`、经典脚本过滤。四配置全编 0 错（ARMV4I 15/15 PE + Release CAB），Win32 Debug/Release 均 24/24 PASS，无头 14 站 14/14 提交（`wiki_en` MAE `109.9→21.4`、`github_sqlite` 宽 `8051→497px`）。WM6 模拟器（240×320/96 DPI，`holders=0 unavailable=0`，0 新增 dump）：双配置均 17/17 PASS（Rel `20261220-191009-next222`、Dbg `20261220-190542-next222`；`39,1314-1319,1342,1350,1365,1388,1392-1396,999`）；同批修正 `pimage_raster.cpp` 大图 `CreateDIBSection` 挤占 32 MiB Slot 0（改 256 KiB 分带 `AlphaBlend`）与 `pimage_arena.c` `>=2 MiB` 直分槽兜底。下一步：有限 CSS Grid 或进 P3。
 

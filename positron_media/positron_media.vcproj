@@ -26,7 +26,7 @@
 				MinimalRebuild="true" RuntimeLibrary="1" UsePrecompiledHeader="0"
 				WarningLevel="3" DebugInformationFormat="3" CompileAs="1" />
 			<Tool Name="VCResourceCompilerTool" PreprocessorDefinitions="_DEBUG;_WIN32_WCE=$(CEVER);UNDER_CE;$(PLATFORMDEFINES)" Culture="2052" AdditionalIncludeDirectories="$(IntDir)" />
-			<Tool Name="VCLinkerTool" AdditionalDependencies="..\third_party\ffmpeg-3.4.14\positron_ffmpeg_armv4i.lib ole32.lib strmiids.lib" AdditionalOptions=" /subsystem:windowsce,5.02 /map:$(OutDir)\positron_media.map" OutputFile="$(OutDir)\positron_media.dll" LinkIncremental="2" DelayLoadDLLs="$(NOINHERIT)" GenerateDebugInformation="true" ProgramDatabaseFile="$(OutDir)\positron_media.pdb" SubSystem="0" StackReserveSize="65536" StackCommitSize="4096" RandomizedBaseAddress="1" DataExecutionPrevention="0" ImportLibrary="$(OutDir)\positron_media.lib" />
+			<Tool Name="VCLinkerTool" AdditionalDependencies="..\third_party\ffmpeg-3.4.14\positron_ffmpeg_armv4i.lib ole32.lib strmiids.lib" AdditionalOptions=" /subsystem:windowsce,5.00 /map:$(OutDir)\positron_media.map" OutputFile="$(OutDir)\positron_media.dll" LinkIncremental="2" DelayLoadDLLs="$(NOINHERIT)" GenerateDebugInformation="true" ProgramDatabaseFile="$(OutDir)\positron_media.pdb" SubSystem="0" StackReserveSize="65536" StackCommitSize="4096" RandomizedBaseAddress="1" DataExecutionPrevention="0" ImportLibrary="$(OutDir)\positron_media.lib" />
 			<DeploymentTool ForceDirty="-1" RemoteDirectory="" RegisterOutput="0" AdditionalFiles="" />
 			<DebuggerTool />
 		</Configuration>
@@ -40,7 +40,7 @@
 				PreprocessorDefinitions="NDEBUG;_WIN32_WCE=$(CEVER);UNDER_CE;$(PLATFORMDEFINES);WINCE;_WINDOWS;_USRDLL;POSITRON_MEDIA_EXPORTS;PMEDIA_HAS_FFMPEG;$(ARCHFAM);$(_ARCHFAM_);_UNICODE;UNICODE;_CRT_SECURE_NO_WARNINGS"
 				RuntimeLibrary="0" UsePrecompiledHeader="0" WarningLevel="3" DebugInformationFormat="3" CompileAs="1" />
 			<Tool Name="VCResourceCompilerTool" PreprocessorDefinitions="NDEBUG;_WIN32_WCE=$(CEVER);UNDER_CE;$(PLATFORMDEFINES)" Culture="2052" AdditionalIncludeDirectories="$(IntDir)" />
-			<Tool Name="VCLinkerTool" AdditionalDependencies="..\third_party\ffmpeg-3.4.14\positron_ffmpeg_armv4i.lib ole32.lib strmiids.lib" AdditionalOptions=" /subsystem:windowsce,5.02" OutputFile="$(OutDir)\positron_media.dll" LinkIncremental="1" DelayLoadDLLs="$(NOINHERIT)" GenerateDebugInformation="true" ProgramDatabaseFile="$(OutDir)\positron_media.pdb" SubSystem="0" StackReserveSize="65536" StackCommitSize="4096" OptimizeReferences="2" EnableCOMDATFolding="2" RandomizedBaseAddress="1" DataExecutionPrevention="0" ImportLibrary="$(OutDir)\positron_media.lib" />
+			<Tool Name="VCLinkerTool" AdditionalDependencies="..\third_party\ffmpeg-3.4.14\positron_ffmpeg_armv4i.lib ole32.lib strmiids.lib" AdditionalOptions=" /subsystem:windowsce,5.00" OutputFile="$(OutDir)\positron_media.dll" LinkIncremental="1" DelayLoadDLLs="$(NOINHERIT)" GenerateDebugInformation="true" ProgramDatabaseFile="$(OutDir)\positron_media.pdb" SubSystem="0" StackReserveSize="65536" StackCommitSize="4096" OptimizeReferences="2" EnableCOMDATFolding="2" RandomizedBaseAddress="1" DataExecutionPrevention="0" ImportLibrary="$(OutDir)\positron_media.lib" />
 			<DeploymentTool ForceDirty="-1" RemoteDirectory="" RegisterOutput="0" AdditionalFiles="" />
 			<DebuggerTool />
 		</Configuration>

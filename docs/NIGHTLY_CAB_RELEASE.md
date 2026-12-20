@@ -1,6 +1,6 @@
 # Nightly CAB 发布
 
-这条发布通道生成 Windows Mobile 6 Professional / ARMV4I 的标准 Smart Device CAB。它与现有的 nightly ZIP 独立：使用滚动 `nightly-cab` tag/release，不修改 `nightly`，也不上传 ZIP。
+这条发布通道生成主线面向 Windows Mobile 6、同时兼容 WM5 / CE 5.0（ARMV4I）的标准 Smart Device CAB。它与现有的 nightly ZIP 独立：使用滚动 `nightly-cab` tag/release，不修改 `nightly`，也不上传 ZIP。
 
 产品 CAB 包含十个公共 DLL，包含 DB、Archive 和 Runtime，排除 Media。完整 stage 与 nightly ZIP 包含十一个公共 DLL。
 
@@ -9,7 +9,7 @@
 项目入口是 `positron_cab\positron_cab.vddproj`，已经加入 `Positron.sln`。CAB 项目只消费 Release 产物，项目配置为：
 
 - `ProductName = Positron`；`Manufacturer = Positron`；
-- `OSVersionMin = 5.02`，`OSVersionMax = 6.99`；VS2008 不接受空的上限值，`6.99` 是面向 WM6 的合法有效上界；
+- `OSVersionMin = 5.00`，`OSVersionMax = 6.99`；允许在 CE 5.0 / WM5 / WM6 上安装，VS2008 不接受空的上限值，`6.99` 是合法有效上界；
 - `Compress = true`，允许卸载；
 - 不使用 `Setup.dll`、`CESetupDLL`、自注册、COM 注册或数字签名；
 - Debug 配置不参与发布，发布只使用 `Release|Windows Mobile 6 Professional SDK (ARMV4I)`。
@@ -32,7 +32,7 @@ scripts\package_nightly_cab.bat -SkipSourceBuild -SkipUpload
 
 1. 核对版本库中的唯一命名许可证、字体和 Release 源码输出是否完整，防止把缺失输入交给部署项目后才得到模糊的 CabWiz 错误；
 2. 临时把 `__POSITRON_CAB_VERSION__` 替换为 `YYYY.MM.DD.NN`，把 `__POSITRON_CAB_BUILD_DATE__` 替换为 `YYYY-MM-DD`，再通过 VS2008 `devenv.com` 增量构建全解决方案或单独的 `positron_cab` 项目；
-3. 恢复未写入版本值的 `.vddproj`，读取 VS2008 生成的 INF/CAB，并核对 `VersionMin=5.02`、安装目录、10 个 DLL、3 个字体、许可证、快捷方式、HKLM 注册表和值类型；
+3. 恢复未写入版本值的 `.vddproj`，读取 VS2008 生成的 INF/CAB，并核对 `VersionMin=5.00`、安装目录、10 个 DLL、3 个字体、许可证、快捷方式、HKLM 注册表和值类型；
 4. 检查 CAB 的 `MSCF` 标识和禁止文件，解包读取 `_setup.xml`，核对19个载荷文件及EXE/十个DLL的目标目录与Release输出SHA-256，再生成清单；解包证据保留在输出目录的唯一payload子目录。
 
 输出默认位于 `tmp\nightly-cab\`：

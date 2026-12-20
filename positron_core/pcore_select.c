@@ -20,6 +20,9 @@
  */
 
 #include <windows.h>
+#ifdef _WIN32_WCE
+#include "positron_ce5_compat.h"
+#endif
 #include <limits.h>
 #include <string.h>
 #include <strings.h>

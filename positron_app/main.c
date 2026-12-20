@@ -15,6 +15,9 @@
  */
 
 #include <windows.h>
+#ifdef _WIN32_WCE
+#include "positron_ce5_compat.h"
+#endif
 #include <aygshell.h>
 #include <commdlg.h>
 #include <stdlib.h>
@@ -22,6 +25,8 @@
 #include <string.h>
 #include <wchar.h>
 
+#include "app_shell_compat.h"
+#include "app_file_picker.h"
 #include "app_debug.h"
 #ifdef _DEBUG
 #include "app_cookie_debug.h"
@@ -89,6 +94,9 @@
 #define APP_SETTINGS_TIMER_ID   9
 #define APP_RUNTIME_TIMER_ID    10
 #define APP_HEADLESS_TIMER_ID   11
+#define APP_BACK_HINT_TIMER_ID  12
+#define APP_BACK_EXIT_WINDOW_MS 1500UL
+#define APP_BACK_HINT_MS        2000U
 #define APP_HEADLESS_DEFAULT_WIDTH      480
 #define APP_HEADLESS_DEFAULT_HEIGHT     640
 #define APP_HEADLESS_DEFAULT_TIMEOUT_MS 20000UL
@@ -256,6 +264,10 @@ static unsigned long g_settings_page_sequence;
 static int g_visits_enabled;
 static int g_visits_redrawing;
 static int g_visits_confirm_open;
+static int g_dpad_scroll_mode;
+static int g_back_press_count;
+static DWORD g_back_press_tick;
+static int g_back_hotkey_held;
 #ifdef _DEBUG
 static int g_ui_selftest_active;
 static int g_settings_live_mode;
@@ -861,6 +873,37 @@ static int app_address_height(void)
     return app_address_outer_height(g_address, client_height);
 }
 
+static int g_menu_bar_is_ce5_cmdbar;
+
+static int app_top_chrome_height(void)
+{
+#ifdef _WIN32_WCE
+    if (g_menu_bar_is_ce5_cmdbar && g_menu_bar != NULL) {
+        int h = CommandBar_Height(g_menu_bar);
+        return h > 0 ? h : 0;
+    }
+#endif
+    return 0;
+}
+
+static HMENU app_menu_bar_get_submenu(HWND menu_bar, UINT cmd_id)
+{
+    if (menu_bar == NULL) {
+        return NULL;
+    }
+#ifdef _WIN32_WCE
+    if (g_menu_bar_is_ce5_cmdbar) {
+        HMENU bar = CommandBar_GetMenu(menu_bar, 0);
+        if (bar == NULL) {
+            return NULL;
+        }
+        return GetSubMenu(bar, (cmd_id == APP_CMD_MENU) ? 1 : 0);
+    }
+#endif
+    return (HMENU) SendMessage(menu_bar, SHCMBM_GETSUBMENU, 0,
+            (LPARAM) cmd_id);
+}
+
 static int app_command_bar_top(HWND hwnd, const RECT *client)
 {
     RECT command_bar;
@@ -868,6 +911,9 @@ static int app_command_bar_top(HWND hwnd, const RECT *client)
 
     if (client == NULL) {
         return 0;
+    }
+    if (g_menu_bar_is_ce5_cmdbar) {
+        return client->bottom;
     }
     if (g_menu_bar != NULL && GetWindowRect(g_menu_bar, &command_bar)) {
         point.x = command_bar.left;
@@ -900,7 +946,7 @@ static void app_page_rect(HWND hwnd, RECT *rect)
     GetClientRect(hwnd, &client);
     rect->left = 0;
     rect->right = client.right;
-    rect->top = app_address_height();
+    rect->top = app_top_chrome_height() + app_address_height();
     rect->bottom = app_command_bar_top(hwnd, &client);
     if (rect->right < rect->left) {
         rect->right = rect->left;
@@ -913,10 +959,12 @@ static void app_page_rect(HWND hwnd, RECT *rect)
 static void app_reposition_controls(HWND hwnd)
 {
     RECT client;
+    int top_offset;
     int address_height;
     int width;
 
     GetClientRect(hwnd, &client);
+    top_offset = app_top_chrome_height();
     address_height = app_address_height();
     width = client.right - client.left;
     if (width < 1) {
@@ -932,9 +980,10 @@ static void app_reposition_controls(HWND hwnd)
          * An EXE-side inset leaves stale pixels behind after rotation and
          * makes the page origin disagree with the address control's bottom. */
         if (g_address_bar != NULL) {
-            AppAddressBar_Move(g_address_bar, width, address_height, g_dpi);
+            AppAddressBar_MoveAt(g_address_bar, top_offset, width,
+                    address_height, g_dpi);
         } else {
-            MoveWindow(g_address, 0, 0, width, address_height, TRUE);
+            MoveWindow(g_address, 0, top_offset, width, address_height, TRUE);
         }
     }
 }
@@ -1972,6 +2021,10 @@ static int app_parse_startup_arguments(LPWSTR command_line,
             g_startup_approve_pxi=1;
             continue;
         }
+        if (app_command_ascii_equal(argument, "--force-ce5-shell")) {
+            AppShell_SetForceCe5(1);
+            continue;
+        }
         if (app_command_ascii_equal(argument, "--headless") ||
                 app_command_ascii_equal(argument, "--headless=new")) {
             if (g_headless_mode) {
@@ -2698,8 +2751,32 @@ static int app_file_picker_system(HWND owner, WCHAR *file_path,
     picker.lpstrTitle = title;
     picker.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST;
 #ifdef _WIN32_WCE
-    picker.ExFlags = OFN_EXFLAG_NOFILECREATE;
-    return GetOpenFileNameEx(&picker) ? 1 : 0;
+    if (!AppShell_IsSmartphone() && !AppShell_IsForceCe5()) {
+        int ex_rc;
+        picker.ExFlags = OFN_EXFLAG_NOFILECREATE;
+        ex_rc = AppShell_GetOpenFileNameEx(&picker);
+        if (ex_rc >= 0) {
+            return ex_rc;
+        }
+    }
+    if (AppFilePicker_HasNativeCommDlg()) {
+        OPENFILENAMEW std_picker;
+        memset(&std_picker, 0, sizeof(std_picker));
+        std_picker.lStructSize = sizeof(std_picker);
+        std_picker.hwndOwner = owner;
+        std_picker.lpstrFilter = picker.lpstrFilter;
+        std_picker.lpstrFile = file_path;
+        std_picker.nMaxFile = (DWORD) file_path_capacity;
+        std_picker.lpstrFileTitle = file_title;
+        std_picker.nMaxFileTitle = (DWORD) file_title_capacity;
+        std_picker.lpstrTitle = title;
+        std_picker.Flags = picker.Flags;
+        return GetOpenFileNameW(&std_picker) ? 1 : 0;
+    }
+    return AppFilePicker_OpenFile(owner,
+            g_instance != NULL ? g_instance : GetModuleHandle(NULL),
+            title, AppI18n_CurrentLanguage() == APP_LANGUAGE_ZH_CN,
+            file_path, file_path_capacity, file_title, file_title_capacity);
 #else
     return GetOpenFileNameW(&picker) ? 1 : 0;
 #endif
@@ -3854,34 +3931,90 @@ static int app_init_shell_dialog(HWND hwnd)
 {
     SHINITDLGINFO shell_init;
 
+    if (!AppShell_IsAygShellAvailable()) {
+        return 0;
+    }
     memset(&shell_init, 0, sizeof(shell_init));
     shell_init.dwMask = SHIDIM_FLAGS;
     shell_init.dwFlags = SHIDIF_SIZEDLGFULLSCREEN | SHIDIF_SIPDOWN;
     shell_init.hDlg = hwnd;
-    return SHInitDialog(&shell_init) ? 0 : 1;
+    return AppShell_InitDialog(&shell_init) ? 0 : 1;
 }
 
 static int app_create_menu_bar(HWND hwnd)
 {
 #ifdef _WIN32_WCE
-    SHMENUBARINFO menu_info;
+    HINSTANCE res_inst;
+    UINT bar_id;
 
-    memset(&menu_info, 0, sizeof(menu_info));
-    menu_info.cbSize = sizeof(menu_info);
-    menu_info.hwndParent = hwnd;
-    menu_info.nToolBarId = AppI18n_MenuBarResource();
-    menu_info.hInstRes = (g_instance != NULL) ? g_instance :
-            GetModuleHandle(NULL);
-    if (menu_info.nToolBarId == 0) {
+    g_menu_bar_is_ce5_cmdbar = 0;
+    res_inst = (g_instance != NULL) ? g_instance : GetModuleHandle(NULL);
+    bar_id = AppI18n_MenuBarResource();
+    if (bar_id == 0) {
         AppHostContext_SetMenuBar(&g_app, NULL);
         return 1;
     }
-    if (!SHCreateMenuBar(&menu_info) || menu_info.hwndMB == NULL) {
-        AppHostContext_SetMenuBar(&g_app, NULL);
-        return 1;
+    if (AppShell_IsAygShellAvailable()) {
+        SHMENUBARINFO menu_info;
+
+        memset(&menu_info, 0, sizeof(menu_info));
+        menu_info.cbSize = sizeof(menu_info);
+        menu_info.hwndParent = hwnd;
+        menu_info.nToolBarId = bar_id;
+        menu_info.hInstRes = res_inst;
+        if (AppShell_CreateMenuBar(&menu_info) && menu_info.hwndMB != NULL) {
+            AppShell_OverrideBackKey(menu_info.hwndMB);
+            AppHostContext_SetMenuBar(&g_app, menu_info.hwndMB);
+            return 0;
+        }
     }
-    AppHostContext_SetMenuBar(&g_app, menu_info.hwndMB);
-    return 0;
+    /* Pure Windows CE 5.0 (or --force-ce5-shell) fallback: standard commctrl
+     * top CommandBar with Menus + Close adornment (zero aygshell.dll). */
+    {
+        HWND cmdbar;
+        UINT menu_id;
+        HMENU bar_menu;
+        WCHAR left_label[64];
+        WCHAR right_label[64];
+        MENUITEMINFOW mii;
+
+        menu_id = (bar_id == IDR_APP_MENUBAR_ZH) ?
+                IDR_APP_MENU_ZH : IDR_APP_MENU_EN;
+        cmdbar = CommandBar_Create(res_inst, hwnd, 1);
+        if (cmdbar == NULL) {
+            AppHostContext_SetMenuBar(&g_app, NULL);
+            return 1;
+        }
+        if (!CommandBar_InsertMenubar(cmdbar, res_inst, menu_id, 0)) {
+            CommandBar_Destroy(cmdbar);
+            AppHostContext_SetMenuBar(&g_app, NULL);
+            return 1;
+        }
+        CommandBar_AddAdornments(cmdbar, 0, 0);
+        bar_menu = CommandBar_GetMenu(cmdbar, 0);
+        if (bar_menu != NULL) {
+            if (LoadStringW(res_inst, (bar_id == IDR_APP_MENUBAR_ZH) ?
+                    IDS_APP_TABS_ZH : IDS_APP_TABS_EN, left_label, 64) <= 0) {
+                wcscpy(left_label, L"Tabs");
+            }
+            if (LoadStringW(res_inst, (bar_id == IDR_APP_MENUBAR_ZH) ?
+                    IDS_APP_MENU_ZH : IDS_APP_MENU_EN, right_label, 64) <= 0) {
+                wcscpy(right_label, L"Menu");
+            }
+            memset(&mii, 0, sizeof(mii));
+            mii.cbSize = sizeof(mii);
+            mii.fMask = MIIM_TYPE;
+            mii.fType = MFT_STRING;
+            mii.dwTypeData = left_label;
+            SetMenuItemInfoW(bar_menu, 0, TRUE, &mii);
+            mii.dwTypeData = right_label;
+            SetMenuItemInfoW(bar_menu, 1, TRUE, &mii);
+            CommandBar_DrawMenuBar(cmdbar, 0);
+        }
+        g_menu_bar_is_ce5_cmdbar = 1;
+        AppHostContext_SetMenuBar(&g_app, cmdbar);
+        return 0;
+    }
 #else
     HINSTANCE res_inst;
     UINT bar_id;
@@ -4955,7 +5088,13 @@ static void app_downloads_command(HWND hwnd, const char *url)
             chosen = 0; /* Only explicit Debug fixture: observe seed, cancel. */
         } else
 #endif
-        chosen = GetSaveFileNameW(&picker);
+        if (AppFilePicker_HasNativeCommDlg()) {
+            chosen = GetSaveFileNameW(&picker);
+        } else {
+            chosen = AppFilePicker_SaveFile(hwnd,
+                    g_instance != NULL ? g_instance : GetModuleHandle(NULL),
+                    picker.lpstrTitle, chinese, path, APP_DOWNLOAD_PATH_MAX);
+        }
         g_download_picker_open = 0;
         if (!chosen) return;
         if (g_tabs_closing || g_app.tab_id != tab_id || g_document != document ||
@@ -8867,6 +9006,10 @@ static LRESULT CALLBACK app_address_proc(HWND hwnd, UINT message,
         PostMessage(parent, APP_WM_ADDRESS_CANCEL, g_app.tab_id, 0);
         return 0;
     }
+    if (message == WM_KEYDOWN && wparam == VK_DOWN) {
+        PostMessage(parent, APP_WM_ADDRESS_CANCEL, g_app.tab_id, 0);
+        return 0;
+    }
     if (message == WM_KEYDOWN && wparam == VK_TAB) {
         int reverse;
 
@@ -9906,6 +10049,137 @@ static void app_bind_controls(AppControlsContext *controls)
             app_nav_focus_sync_point);
 }
 
+static int app_is_editing_text(void)
+{
+    HWND focus;
+    WCHAR class_name[32];
+
+    if (g_address_bar != NULL && AppAddressBar_IsEditing(g_address_bar)) {
+        return 1;
+    }
+    focus = GetFocus();
+    if (focus == NULL) {
+        return 0;
+    }
+    if (g_address != NULL && focus == g_address) {
+        return 1;
+    }
+    class_name[0] = L'\0';
+    if (GetClassNameW(focus, class_name,
+            (int) (sizeof(class_name) / sizeof(class_name[0]))) > 0 &&
+            lstrcmpiW(class_name, L"EDIT") == 0) {
+        return 1;
+    }
+    return 0;
+}
+
+static int app_is_combobox_dropped(void)
+{
+    HWND focus;
+    WCHAR class_name[32];
+
+    focus = GetFocus();
+    if (focus == NULL) {
+        return 0;
+    }
+    class_name[0] = L'\0';
+    if (GetClassNameW(focus, class_name,
+            (int) (sizeof(class_name) / sizeof(class_name[0]))) > 0 &&
+            lstrcmpiW(class_name, L"COMBOBOX") == 0) {
+        return SendMessage(focus, CB_GETDROPPEDSTATE, 0, 0) != 0;
+    }
+    return 0;
+}
+
+static void app_update_dpad_menu(void)
+{
+    HMENU right;
+    WCHAR label[96];
+    MENUITEMINFOW mii;
+
+    if (g_menu_bar == NULL) {
+        return;
+    }
+    right = app_menu_bar_get_submenu(g_menu_bar, APP_CMD_MENU);
+    if (right == NULL) {
+        return;
+    }
+    if (AppI18n_LoadString(g_dpad_scroll_mode ?
+            APP_TEXT_DPAD_MENU_SCROLL : APP_TEXT_DPAD_MENU_FOCUS,
+            label, (int) (sizeof(label) / sizeof(label[0]))) > 0) {
+        memset(&mii, 0, sizeof(mii));
+        mii.cbSize = sizeof(mii);
+        mii.fMask = MIIM_TYPE;
+        mii.fType = MFT_STRING;
+        mii.dwTypeData = label;
+        SetMenuItemInfoW(right, APP_CMD_DPAD_MODE, FALSE, &mii);
+    }
+    CheckMenuItem(right, APP_CMD_DPAD_MODE, MF_BYCOMMAND |
+            (g_dpad_scroll_mode ? MF_CHECKED : MF_UNCHECKED));
+}
+
+static void app_update_dpad_ui(void)
+{
+    WCHAR badge[32];
+
+    if (g_address_bar != NULL) {
+        if (AppI18n_LoadString(g_dpad_scroll_mode ?
+                APP_TEXT_DPAD_BADGE_SCROLL : APP_TEXT_DPAD_BADGE_FOCUS,
+                badge, (int) (sizeof(badge) / sizeof(badge[0]))) <= 0) {
+            wcscpy(badge, g_dpad_scroll_mode ? L"Scroll" : L"Focus");
+        }
+        AppAddressBar_SetBadge(g_address_bar, badge, g_dpad_scroll_mode,
+                APP_CMD_DPAD_MODE);
+    }
+    app_update_dpad_menu();
+}
+
+static void app_set_dpad_scroll_mode(int scroll_mode, int show_hint)
+{
+    g_dpad_scroll_mode = scroll_mode ? 1 : 0;
+    if (g_dpad_scroll_mode && g_page_window != NULL &&
+            IsWindow(g_page_window) && !app_is_editing_text() &&
+            GetFocus() != g_page_window) {
+        SetFocus(g_page_window);
+    }
+    app_update_dpad_ui();
+    if (show_hint && g_window != NULL && IsWindow(g_window)) {
+        app_set_status(g_dpad_scroll_mode ?
+                APP_TEXT_STATUS_DPAD_SCROLL : APP_TEXT_STATUS_DPAD_FOCUS);
+        SetTimer(g_window, APP_BACK_HINT_TIMER_ID, APP_BACK_HINT_MS, NULL);
+    }
+}
+
+static void app_handle_back_key(HWND hwnd)
+{
+    DWORD now;
+
+    if (hwnd == NULL || !IsWindow(hwnd) || g_tabs_closing) {
+        return;
+    }
+    now = GetTickCount();
+    if (g_back_press_count > 0 &&
+            (DWORD) (now - g_back_press_tick) <= APP_BACK_EXIT_WINDOW_MS) {
+        g_back_press_count++;
+    } else {
+        g_back_press_count = 1;
+    }
+    g_back_press_tick = now;
+    if (g_back_press_count >= 3) {
+        g_back_press_count = 0;
+        KillTimer(hwnd, APP_BACK_HINT_TIMER_ID);
+        PostMessage(hwnd, WM_CLOSE, 0, 0);
+        return;
+    }
+    if (g_back_press_count == 2) {
+        app_set_dpad_scroll_mode(!g_dpad_scroll_mode, 0);
+        app_set_status(APP_TEXT_STATUS_BACK_EXIT);
+        SetTimer(hwnd, APP_BACK_HINT_TIMER_ID, APP_BACK_HINT_MS, NULL);
+    } else {
+        app_set_dpad_scroll_mode(!g_dpad_scroll_mode, 1);
+    }
+}
+
 static LRESULT CALLBACK app_page_window_proc(HWND hwnd, UINT message,
         WPARAM wparam, LPARAM lparam)
 {
@@ -10209,8 +10483,25 @@ static LRESULT CALLBACK app_page_window_proc(HWND hwnd, UINT message,
                     g_page_height - line_step : g_page_height;
             if (page_step < 16) page_step = 16;
             if (wparam == VK_ESCAPE) {
-                if (g_navigation_request != NULL && !g_navigation_closing) {
-                    app_stop_navigation();
+                if ((lparam & 0x40000000L) == 0) {
+                    app_handle_back_key(g_window);
+                }
+                return 0;
+            }
+            if (g_dpad_scroll_mode && (wparam == VK_UP || wparam == VK_DOWN ||
+                    wparam == VK_LEFT || wparam == VK_RIGHT)) {
+                int scroll_step;
+
+                scroll_step = app_scale_dpi(32);
+                if (scroll_step < 20) scroll_step = 20;
+                if (wparam == VK_UP) {
+                    app_scroll_by(hwnd, 0, -scroll_step);
+                } else if (wparam == VK_DOWN) {
+                    app_scroll_by(hwnd, 0, scroll_step);
+                } else if (wparam == VK_LEFT) {
+                    app_scroll_by(hwnd, -scroll_step, 0);
+                } else {
+                    app_scroll_by(hwnd, scroll_step, 0);
                 }
                 return 0;
             }
@@ -10303,6 +10594,28 @@ static LRESULT CALLBACK app_window_proc(HWND hwnd, UINT message,
         return 0;
     case WM_INITMENUPOPUP:
         app_tabs_update_menu();
+        app_update_dpad_menu();
+        break;
+    case WM_HOTKEY:
+        if (HIWORD(lparam) == VK_ESCAPE) {
+            if (app_is_editing_text()) {
+                AppShell_SendBackToFocusWindow(message, wparam, lparam);
+                return 0;
+            }
+            if ((LOWORD(lparam) & 0x1000) != 0) {
+                g_back_hotkey_held = 0;
+                return 0;
+            }
+            if (app_is_combobox_dropped()) {
+                SendMessage(GetFocus(), CB_SHOWDROPDOWN, FALSE, 0);
+                return 0;
+            }
+            if (!g_back_hotkey_held) {
+                g_back_hotkey_held = 1;
+                app_handle_back_key(hwnd);
+            }
+            return 0;
+        }
         break;
 #ifndef _WIN32_WCE
     case SHCMBM_GETSUBMENU:
@@ -10317,9 +10630,12 @@ static LRESULT CALLBACK app_window_proc(HWND hwnd, UINT message,
         app_reposition_page(hwnd);
         return 0;
     case WM_ACTIVATE:
-        if (LOWORD(wparam) == WA_INACTIVE)
+        if (LOWORD(wparam) == WA_INACTIVE) {
+            g_back_hotkey_held = 0;
             app_page_pointer_cancel(g_page_window);
-        SHHandleWMActivate(hwnd, wparam, lparam, &g_shell_activate, FALSE);
+        }
+        AppShell_HandleWMActivate(hwnd, wparam, lparam, &g_shell_activate,
+                FALSE);
         if (g_script != NULL) {
             (void) AppScript_SetFocus(g_script,
                     LOWORD(wparam) != WA_INACTIVE ? 1 : 0);
@@ -10331,7 +10647,7 @@ static LRESULT CALLBACK app_window_proc(HWND hwnd, UINT message,
         }
         return 0;
     case WM_SETTINGCHANGE:
-        SHHandleWMSettingChange(hwnd, wparam, lparam, &g_shell_activate);
+        AppShell_HandleWMSettingChange(hwnd, wparam, lparam, &g_shell_activate);
         return 0;
     case WM_SYSCOLORCHANGE:
         if (g_address_bar != NULL) {
@@ -10412,6 +10728,10 @@ static LRESULT CALLBACK app_window_proc(HWND hwnd, UINT message,
             return 0;
         case APP_CMD_ADDRESS:
             AppAddressBar_BeginEdit(g_address_bar);
+            return 0;
+        case APP_CMD_DPAD_MODE:
+            g_back_press_count = 0;
+            app_set_dpad_scroll_mode(!g_dpad_scroll_mode, 1);
             return 0;
         case APP_CMD_REFRESH:
             app_refresh(hwnd);
@@ -10567,6 +10887,12 @@ static LRESULT CALLBACK app_window_proc(HWND hwnd, UINT message,
         }
         return 0;
     case WM_TIMER:
+        if (wparam == APP_BACK_HINT_TIMER_ID) {
+            KillTimer(hwnd, APP_BACK_HINT_TIMER_ID);
+            g_back_press_count = 0;
+            app_restore_page_status();
+            return 0;
+        }
         if (wparam == APP_HEADLESS_TIMER_ID) {
             KillTimer(hwnd, APP_HEADLESS_TIMER_ID);
             if (g_headless_mode && !g_headless_done) {
@@ -10688,6 +11014,7 @@ static LRESULT CALLBACK app_window_proc(HWND hwnd, UINT message,
         KillTimer(hwnd, APP_RUNTIME_TIMER_ID);
         KillTimer(hwnd, APP_LOADING_TIMER_ID);
         KillTimer(hwnd, APP_HEADLESS_TIMER_ID);
+        KillTimer(hwnd, APP_BACK_HINT_TIMER_ID);
         g_script_refresh_pending = 0;
         g_script_refresh_form_reset = 0;
         g_script_refresh_context = NULL;
@@ -10730,6 +11057,7 @@ static int app_create_controls(HWND hwnd)
     }
     AppAddressBar_SetSipAuto(g_address_bar,
             g_settings_values.sip_auto_enabled);
+    app_update_dpad_ui();
     return 0;
 }
 
@@ -10740,6 +11068,14 @@ static void app_dispatch_ui_message(MSG *message)
     address_message = message->hwnd != NULL &&
             g_address_bar != NULL && (message->hwnd == g_address ||
             message->hwnd == AppAddressBar_View(g_address_bar));
+    if (message->message == WM_KEYDOWN && message->wParam == VK_ESCAPE &&
+            !address_message && !app_is_editing_text() &&
+            !app_is_combobox_dropped()) {
+        if ((message->lParam & 0x40000000L) == 0) {
+            app_handle_back_key(g_window);
+        }
+        return;
+    }
     /* These are native EDIT/custom presentation messages, not a dialog or
      * command-bar interaction. Keep pointer/focus/typing and private worker
      * completion out of the modeless-dialog navigation filter. */
@@ -10788,8 +11124,7 @@ static void app_tabs_update_menu(void)
     UINT flags;
 
     if (!g_tabs_enabled || g_menu_bar == NULL) return;
-    menu = (HMENU) SendMessage(g_menu_bar, SHCMBM_GETSUBMENU, 0,
-            (LPARAM) APP_CMD_TABS);
+    menu = app_menu_bar_get_submenu(g_menu_bar, APP_CMD_TABS);
     if (menu == NULL) return;
     /* GetMenuItemCount is not exported by the WM6 SDK. Bounded positional
      * deletion works with the native two-softkey menu implementation. */
@@ -11221,8 +11556,8 @@ static int app_tabs_debug_menu(int expect_forward)
     int refresh_position;
     int close_position;
 
-    left = (HMENU) SendMessage(g_menu_bar, SHCMBM_GETSUBMENU, 0, APP_CMD_TABS);
-    right = (HMENU) SendMessage(g_menu_bar, SHCMBM_GETSUBMENU, 0, APP_CMD_MENU);
+    left = app_menu_bar_get_submenu(g_menu_bar, APP_CMD_TABS);
+    right = app_menu_bar_get_submenu(g_menu_bar, APP_CMD_MENU);
     if (left == NULL || right == NULL) return 1;
     /* Rebuild repeatedly to catch incomplete bounded deletion/duplicates. */
     for (i = 0; i < 3; i++) app_tabs_update_menu();
@@ -11433,7 +11768,7 @@ static int app_tabs_debug_check(void)
     if (!app_tabs_select(g_tab_order[g_tab_count - 1]) ||
             !app_tabs_new() || g_tab_count != APP_TAB_MAX ||
             app_tabs_new() || g_tab_count != APP_TAB_MAX) goto done;
-    menu = (HMENU) SendMessage(g_menu_bar, SHCMBM_GETSUBMENU, 0, APP_CMD_TABS);
+    menu = app_menu_bar_get_submenu(g_menu_bar, APP_CMD_TABS);
     app_tabs_update_menu();
     memset(&menu_info, 0, sizeof(menu_info));
     menu_info.cbSize = sizeof(menu_info);
@@ -12758,5 +13093,6 @@ startup_ready:
     while (GetMessage(&message, NULL, 0, 0) > 0) {
         app_dispatch_ui_message(&message);
     }
+    AppShell_Shutdown();
     return (int) message.wParam;
 }

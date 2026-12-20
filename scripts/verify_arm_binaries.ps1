@@ -47,9 +47,18 @@ $targets = @(
 
 $forbiddenGlobal = @(
     "MSVCR90.dll", "MSVCR90D.dll", "MSVCP90.dll", "MSVCP90D.dll",
-    "MFC90U.dll", "MFC90UD.dll", "IMAGING.dll"
+    "MFC90U.dll", "MFC90UD.dll", "IMAGING.dll", "AYGSHELL.dll",
+    "WININET.dll", "toolhelp.dll"
 )
-$forbiddenDll = @("AYGSHELL.dll", "commctrl.dll")
+$forbiddenDll = @("commctrl.dll")
+# COREDLL.dll ordinals absent from Windows CE 5.0 (STANDARDSDK_500):
+# 1877=MulDiv, 1883=AlphaBlend, 1985=GetWindowOrgEx, 1988=GetViewportOrgEx
+$forbiddenCoreOrdinals = @{
+    1877 = "MulDiv"
+    1883 = "AlphaBlend"
+    1985 = "GetWindowOrgEx"
+    1988 = "GetViewportOrgEx"
+}
 
 $failures = @()
 foreach ($t in $targets) {
@@ -67,14 +76,28 @@ foreach ($t in $targets) {
     if (-not $mach -or $mach.ToString() -notmatch "1C2 machine \(Thumb\)") {
         $failures += "${leaf}: expected 1C2 Thumb machine, got '$mach'"
     }
-    if (-not $subv -or $subv.ToString() -notmatch "5\.0[012]\s+subsystem version") {
-        $failures += "${leaf}: unexpected subsystem version '$subv'"
+    if (-not $subv -or $subv.ToString() -notmatch "5\.00\s+subsystem version") {
+        $failures += "${leaf}: expected 5.00 subsystem version (CE5/WM5 compat), got '$subv'"
     }
     if (-not $subs -or $subs.ToString() -notmatch "Windows CE GUI") {
         $failures += "${leaf}: expected Windows CE GUI subsystem, got '$subs'"
     }
     if (-not ($dlls | Where-Object { $_ -ieq "COREDLL.dll" })) {
         $failures += "${leaf}: missing COREDLL.dll import"
+    }
+    $inCoreDll = $false
+    foreach ($line in ($imp -split "`r?`n")) {
+        if ($line -match '^\s+Summary\s*$') { break }
+        if ($line -match '^\s+([A-Za-z0-9_\-\.]+\.dll)\s*$') {
+            $inCoreDll = ($Matches[1] -ieq "COREDLL.dll")
+            continue
+        }
+        if ($inCoreDll -and $line -match '^\s+Ordinal\s+(\d+)\s*$') {
+            $ord = [int]$Matches[1]
+            if ($forbiddenCoreOrdinals.ContainsKey($ord)) {
+                $failures += "${leaf}: forbidden CE5-missing COREDLL.dll ordinal $ord ($($forbiddenCoreOrdinals[$ord]))"
+            }
+        }
     }
     foreach ($d in $dlls) {
         if ($forbiddenGlobal | Where-Object { $_ -ieq $d }) {

@@ -69,7 +69,7 @@
 			/>
 			<Tool
 				Name="VCLinkerTool"
-				AdditionalOptions=" /subsystem:windowsce,5.02"
+				AdditionalOptions=" /subsystem:windowsce,5.00"
 				AdditionalDependencies="positron_json.lib"
 				AdditionalLibraryDirectories="..\positron_json\bin\$(ConfigurationName)"
 				OutputFile="$(OutDir)\positron_db.dll"
@@ -161,7 +161,7 @@
 			/>
 			<Tool
 				Name="VCLinkerTool"
-				AdditionalOptions=" /subsystem:windowsce,5.02"
+				AdditionalOptions=" /subsystem:windowsce,5.00"
 				AdditionalDependencies="positron_json.lib"
 				AdditionalLibraryDirectories="..\positron_json\bin\$(ConfigurationName)"
 				OutputFile="$(OutDir)\positron_db.dll"

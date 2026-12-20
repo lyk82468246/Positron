@@ -68,9 +68,9 @@
 			/>
 			<Tool
 				Name="VCLinkerTool"
-				AdditionalDependencies="positron_tls.lib ws2.lib wininet.lib"
+				AdditionalDependencies="positron_tls.lib ws2.lib"
 				AdditionalLibraryDirectories="..\positron_tls\bin\$(ConfigurationName)"
-				AdditionalOptions=" /subsystem:windowsce,5.02"
+				AdditionalOptions=" /subsystem:windowsce,5.00"
 				OutputFile="$(OutDir)\positron_http.dll"
 				LinkIncremental="2"
 				DelayLoadDLLs="$(NOINHERIT)"
@@ -159,9 +159,9 @@
 			/>
 			<Tool
 				Name="VCLinkerTool"
-				AdditionalDependencies="positron_tls.lib ws2.lib wininet.lib"
+				AdditionalDependencies="positron_tls.lib ws2.lib"
 				AdditionalLibraryDirectories="..\positron_tls\bin\$(ConfigurationName)"
-				AdditionalOptions=" /subsystem:windowsce,5.02"
+				AdditionalOptions=" /subsystem:windowsce,5.00"
 				OutputFile="$(OutDir)\positron_http.dll"
 				LinkIncremental="1"
 				DelayLoadDLLs="$(NOINHERIT)"

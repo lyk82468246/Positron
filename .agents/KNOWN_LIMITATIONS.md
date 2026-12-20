@@ -5,11 +5,9 @@
 
 ## 平台与工具链
 
-- 目标是 Windows Mobile 6 / Windows CE 5.2 ARMV4I，不支持现代桌面 Windows API 假设。
+- 目标覆盖 CE 5.0 / WM 5.0 / WM 6.x ARMV4I（`5.00` 单二进制、动态壳/网络/工具链与免 `commdlg` 回退）；WM 5.0/CE 5.0 无 Slot 60/61，`test_host` 全量 11 DLL 时 Slot-0 较紧，缺 Imaging COM 的 CE5 ROM 对光栅返 `PIMAGE_ERROR_PLATFORM`；纯 CE5/WM5 Smartphone 实机 UI 待人工。
 - EXE 平台/组件信息不保证识别 WM/WEH 发行版或 edition；不从 PocketPC、SDK/build 猜测。
-- 正式构建依赖 Visual Studio 2008 SP1 与 Windows Mobile 6 Professional SDK。
-- 产品 C 代码受 C89 约束；部分第三方源码依赖仓库转换器和 WinCE CRT shim。
-- VS/WMDC/Device Emulator 属于外部专有工具链，仓库不能提供或重现完整安装环境。
+- 正式构建依赖 VS2008 SP1 + WM6 Pro SDK（生成兼容 CE 5.0 / WM 5.0 / WM 6.x 的 `5.00` 二进制）；VS/WMDC/Emulator 为外部专有工具链，仓库不分发。
 - WM6 的 Smart Minimize 可能保留进程和系统级 DLL 映射；跨 stage 运行存在混用旧 DLL 的风险。
 - 模块审计需 `holders=0 unavailable=0`；Toolhelp unavailable 必须 fail closed，需重启重跑。
   默认不杀进程，清理须显式开关。

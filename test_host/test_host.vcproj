@@ -67,9 +67,9 @@
 			/>
 			<Tool
 				Name="VCLinkerTool"
-				AdditionalDependencies="positron_tls.lib positron_json.lib positron_archive.lib positron_runtime.lib positron_http.lib positron_db.lib positron_hubbub.lib positron_netsurf.lib positron_libcss.lib positron_libdom.lib positron_core.lib positron_image.lib positron_script.lib positron_browser.lib positron_media.lib ws2.lib aygshell.lib commctrl.lib"
+				AdditionalDependencies="positron_tls.lib positron_json.lib positron_archive.lib positron_runtime.lib positron_http.lib positron_db.lib positron_hubbub.lib positron_netsurf.lib positron_libcss.lib positron_libdom.lib positron_core.lib positron_image.lib positron_script.lib positron_browser.lib positron_media.lib ws2.lib commctrl.lib"
 				AdditionalLibraryDirectories="..\positron_tls\bin\$(ConfigurationName);..\positron_json\bin\$(ConfigurationName);..\positron_archive\bin\$(ConfigurationName);..\positron_runtime\bin\$(ConfigurationName);..\positron_http\bin\$(ConfigurationName);..\positron_db\bin\$(ConfigurationName);..\positron_hubbub\bin\$(ConfigurationName);..\positron_netsurf\bin\$(ConfigurationName);..\positron_libcss\bin\$(ConfigurationName);..\positron_libdom\bin\$(ConfigurationName);..\positron_core\bin\$(ConfigurationName);..\positron_image\bin\$(ConfigurationName);..\positron_script\bin\$(ConfigurationName);..\positron_browser\bin\$(ConfigurationName);..\positron_media\bin\$(ConfigurationName)"
-				AdditionalOptions=" /subsystem:windowsce,5.02"
+				AdditionalOptions=" /subsystem:windowsce,5.00"
 				OutputFile="$(OutDir)\test_host.exe"
 				LinkIncremental="2"
 				DelayLoadDLLs="$(NOINHERIT)"
@@ -156,9 +156,9 @@
 			/>
 			<Tool
 				Name="VCLinkerTool"
-				AdditionalDependencies="positron_tls.lib positron_json.lib positron_archive.lib positron_runtime.lib positron_http.lib positron_db.lib positron_hubbub.lib positron_netsurf.lib positron_libcss.lib positron_libdom.lib positron_core.lib positron_image.lib positron_script.lib positron_browser.lib positron_media.lib ws2.lib aygshell.lib commctrl.lib"
+				AdditionalDependencies="positron_tls.lib positron_json.lib positron_archive.lib positron_runtime.lib positron_http.lib positron_db.lib positron_hubbub.lib positron_netsurf.lib positron_libcss.lib positron_libdom.lib positron_core.lib positron_image.lib positron_script.lib positron_browser.lib positron_media.lib ws2.lib commctrl.lib"
 				AdditionalLibraryDirectories="..\positron_tls\bin\$(ConfigurationName);..\positron_json\bin\$(ConfigurationName);..\positron_archive\bin\$(ConfigurationName);..\positron_runtime\bin\$(ConfigurationName);..\positron_http\bin\$(ConfigurationName);..\positron_db\bin\$(ConfigurationName);..\positron_hubbub\bin\$(ConfigurationName);..\positron_netsurf\bin\$(ConfigurationName);..\positron_libcss\bin\$(ConfigurationName);..\positron_libdom\bin\$(ConfigurationName);..\positron_core\bin\$(ConfigurationName);..\positron_image\bin\$(ConfigurationName);..\positron_script\bin\$(ConfigurationName);..\positron_browser\bin\$(ConfigurationName);..\positron_media\bin\$(ConfigurationName)"
-				AdditionalOptions=" /subsystem:windowsce,5.02"
+				AdditionalOptions=" /subsystem:windowsce,5.00"
 				OutputFile="$(OutDir)\test_host.exe"
 				LinkIncremental="1"
 				DelayLoadDLLs="$(NOINHERIT)"

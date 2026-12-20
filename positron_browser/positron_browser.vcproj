@@ -34,7 +34,7 @@
 			<Tool Name="VCPreLinkEventTool" />
 			<Tool Name="VCLinkerTool" AdditionalDependencies="positron_json.lib positron_script.lib"
 				AdditionalLibraryDirectories="..\positron_json\bin\$(ConfigurationName);..\positron_script\bin\$(ConfigurationName)"
-				AdditionalOptions=" /subsystem:windowsce,5.02"
+				AdditionalOptions=" /subsystem:windowsce,5.00"
 				OutputFile="$(OutDir)\positron_browser.dll" LinkIncremental="2"
 				DelayLoadDLLs="$(NOINHERIT)" GenerateDebugInformation="true"
 				ProgramDatabaseFile="$(OutDir)\positron_browser.pdb" SubSystem="0"
@@ -70,7 +70,7 @@
 			<Tool Name="VCPreLinkEventTool" />
 			<Tool Name="VCLinkerTool" AdditionalDependencies="positron_json.lib positron_script.lib"
 				AdditionalLibraryDirectories="..\positron_json\bin\$(ConfigurationName);..\positron_script\bin\$(ConfigurationName)"
-				AdditionalOptions=" /subsystem:windowsce,5.02"
+				AdditionalOptions=" /subsystem:windowsce,5.00"
 				OutputFile="$(OutDir)\positron_browser.dll" LinkIncremental="1"
 				DelayLoadDLLs="$(NOINHERIT)" GenerateDebugInformation="true"
 				ProgramDatabaseFile="$(OutDir)\positron_browser.pdb" SubSystem="0"

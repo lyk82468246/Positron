@@ -7,7 +7,7 @@ Positron 的正式目标是：
 - Visual Studio 2008 SP1 / MSVC 9.0；
 - Windows Mobile 6 Professional SDK；
 - `Windows Mobile 6 Professional SDK (ARMV4I)` solution platform；
-- Windows Mobile 6 Professional Emulator 或兼容 ARMV4I 设备；
+- Windows Mobile 6 Professional Emulator 或兼容 ARMV4I 设备（主线为 WM6，单一 `5.00` 二进制同时兼容 WM5 Pocket PC / Standard 与 CE 5.0）；
 - Python 3，用于移植、生成、回归和仓库审计脚本。
 
 微软编译器、SDK、模拟器和设备镜像是外部专有依赖，仓库不能分发。第三方开源组件本身已经 vendored，正常 clone 不应在构建时临时下载源码。
@@ -53,7 +53,7 @@ Debug|Windows Mobile 6 Professional SDK (ARMV4I)
 
 完整 VS2008 输出写入根目录 `vs2008-build.log`。构建失败时先查看该文件中最早的编译或链接错误，不要只处理末尾的连锁报错。
 
-正式工程配置是构建结果的权威来源。不要直接调用编译器拼接源文件，不要维护一个绕过 `Positron.sln` 的“临时可用”二进制路径。
+正式工程配置是构建结果的权威来源。不要直接调用编译器拼接源文件，不要维护一个绕过 `Positron.sln` 的“临时可用”二进制路径。所有 ARMV4I 产物统一使用 `/subsystem:windowsce,5.00` 并不静态链接 `aygshell.lib`、`imaging.lib`、`wininet.lib`、`toolhelp.lib` 及 CE 5.0 缺失的 `coredll` 序号；`scripts\verify_arm_binaries.ps1` 在每次构建后自动校验上述兼容性门禁。
 
 ## 主要输出
 

@@ -1,18 +1,19 @@
 # Positron 浏览器应用
 
-`positron_app` 是 Positron 的独立 WM6 Professional 应用消费者，输出固定名称
-`positron.exe`。它通过 `positron_core.dll`、`positron_browser.dll`、
+`positron_app` 是 Positron 的独立浏览器应用消费者，输出固定名称
+`positron.exe`。主线目标为 Windows Mobile 6，同时单一 ARMV4I 二进制向下兼容
+Windows Mobile 5.0（Pocket PC / Standard）与 Windows CE 5.0。它通过 `positron_core.dll`、`positron_browser.dll`、
 `positron_http.dll` 的公开 import library 访问页面能力；设置服务适配器另消费公开 JSON API，
-Debug 夹具消费公开 Script API，DB 候选在 worker 中动态加载匹配 DLL。WM6 窗口、地址栏、Shell command
-bar、菜单、输入优先级和页面导航策略属于应用。
+Debug 夹具消费公开 Script API，DB 候选在 worker 中动态加载匹配 DLL。窗口、地址栏、动态 `aygshell.dll` / CE5 CommandBar 命令栏、
+菜单、输入优先级和页面导航策略属于应用。
 
 ## 应用范围
 
 当前版本提供单窗口、最多四个标签的网络浏览、内部起始页和离线验收页：
 
-- 使用标准 WM6 caption 和 `SHCreateMenuBar` softkey command bar；左 softkey 为 `Tabs` / `标签页`，
-  右 softkey 打开固定原生菜单，包含主页、地址栏、历史记录、下载、设置、关于和退出；
-- caption 下只有一行紧凑 native EDIT 地址栏；Enter 提交，Escape 恢复最近一次已提交地址；
+- 在 WM5/WM6 上动态加载 `aygshell.dll` 创建标准两键 `SHCreateMenuBar`（纯 CE 5.0 或 `--force-ce5-shell` 回退为标准 `CommandBar`）；左 softkey 为 `Tabs` / `标签页`，
+  右 softkey 打开固定原生菜单，包含主页、地址栏、方向键模式切换、历史记录、下载、设置、关于和退出；
+- caption 下只有一行紧凑 native EDIT 地址栏（非编辑态右侧显示当前方向键模式徽章 `Focus`/`Scroll` 或 `焦点`/`滚动`，支持触控点按切换）；Enter 提交，Escape 或方向键下恢复最近一次已提交地址；
 - 内部页面包含 `positron://newtab`、`about`、`history`、`downloads`、`settings`，
   英语/简体中文模板嵌入 EXE。无参数、空地址和主页菜单打开 newtab；
   `version`/`system` 规范化为 `positron://about#version`/`#system`。
@@ -23,8 +24,7 @@ bar、菜单、输入优先级和页面导航策略属于应用。
   `positron_http.dll` 执行，Browser candidate/resource transaction 负责 generation、取消、
   stale 和 required-document commit gate；网络页面只有在 Core 完成 parse/style/layout 后才替换
   当前页面；请求失败时保留旧页面；
-- 页面空白点击不会关闭窗口；页面链接可用触摸或鼠标点击激活；页面焦点可用
-  Up/Down/Enter 操作，Backspace 保留给 native 地址栏编辑。
+- 页面空白点击不会关闭窗口；页面链接可用触摸或鼠标点击激活；非编辑文本时，硬件 Back 键（或 Escape）不执行历史后退，而是用于在**焦点模式**（Up/Down 切换控件与链接、Enter 激活）与**滚动模式**（Up/Down/Left/Right 四向滑动页面）之间切换；快速连按 3 次 Back 键退出程序。编辑文本时 Back/Backspace 保留给 native EDIT 删除文字。
 
 左菜单依次提供后退、条件前进、标签列表、可选的新建标签、刷新和关闭标签，中间用原生分隔符分组；当前
 标签打勾。尾部已是 newtab 时直接选择它，不重复增加新建项。每页独立保存文档、脚本、
@@ -112,8 +112,9 @@ Browser 保留其有界脚本回退；本批没有新增 ABI。将普通 `conten
 
 脚本 `form.reset()` 的 native 控件同步、脚本 `requestSubmit()` 与 direct
 `form.submit()`、单行 EDIT 隐式 Enter、POST/multipart/dialog 以及 native file picker 仍未设备验收；
-脚本自行构造的 File/Blob→multipart 仍没有公共转换入口；SIP/IME、
-书签和 WM6 Standard 仍未接入；完整 ClipboardEvent/async clipboard 也不在范围内。
+脚本自行构造的 File/Blob→multipart 仍没有公共转换入口；在无 `commdlg.dll` 的 ROM 或 Smartphone 上
+文件打开/保存会自动回退到内置模态文件选择器；SIP/IME、
+书签和完整 ClipboardEvent/async clipboard 仍不在范围内。
 持久偏好通过 settings 页面编辑，不要求手工配置文件。
 
 ## 内部地址

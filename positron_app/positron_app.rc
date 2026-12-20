@@ -5,6 +5,10 @@
 
 #pragma code_page(65001)
 
+#ifdef _WIN32_WCE
+HI_RES_AWARE CEUX { 1 }
+#endif
+
 LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
 
 IDR_APP_RUNTIME_SDK RCDATA "resources/positron-sdk-v1.js"
@@ -34,6 +38,7 @@ BEGIN
     BEGIN
         MENUITEM "Home", APP_CMD_HOME
         MENUITEM "Open Address", APP_CMD_ADDRESS
+        MENUITEM "D-Pad: Focus (Back)", APP_CMD_DPAD_MODE
         MENUITEM SEPARATOR
         MENUITEM "History", APP_CMD_HISTORY
         MENUITEM "Downloads", APP_CMD_DOWNLOADS
@@ -129,6 +134,13 @@ BEGIN
     IDS_FILE_FILTER_ALL_EN "All files (*.*)"
     IDS_NOTICE_HTTP_ERROR_EN "Page failed to load (HTTP %d)."
     IDS_NOTICE_NETWORK_ERROR_EN "Page failed to load. Check network or URL."
+    IDS_DPAD_BADGE_FOCUS_EN "Focus"
+    IDS_DPAD_BADGE_SCROLL_EN "Scroll"
+    IDS_DPAD_MENU_FOCUS_EN "D-Pad: Focus (Back)"
+    IDS_DPAD_MENU_SCROLL_EN "D-Pad: Scroll (Back)"
+    IDS_STATUS_DPAD_FOCUS_EN "Focus mode (Back: Scroll | 3x: Exit)"
+    IDS_STATUS_DPAD_SCROLL_EN "Scroll mode (Back: Focus | 3x: Exit)"
+    IDS_STATUS_BACK_EXIT_EN "Press Back once more to exit"
 END
 
 /* UTF-8 templates are embedded; dynamic sections are filled by the EXE. */
@@ -168,6 +180,7 @@ BEGIN
     BEGIN
         MENUITEM "主页", APP_CMD_HOME
         MENUITEM "打开地址", APP_CMD_ADDRESS
+        MENUITEM "方向键：焦点 (返回键)", APP_CMD_DPAD_MODE
         MENUITEM SEPARATOR
         MENUITEM "历史记录", APP_CMD_HISTORY
         MENUITEM "下载", APP_CMD_DOWNLOADS
@@ -263,6 +276,13 @@ BEGIN
     IDS_FILE_FILTER_ALL_ZH "所有文件 (*.*)"
     IDS_NOTICE_HTTP_ERROR_ZH "页面加载失败（HTTP %d）。"
     IDS_NOTICE_NETWORK_ERROR_ZH "页面加载失败，请检查网络或网址。"
+    IDS_DPAD_BADGE_FOCUS_ZH "焦点"
+    IDS_DPAD_BADGE_SCROLL_ZH "滚动"
+    IDS_DPAD_MENU_FOCUS_ZH "方向键：焦点 (返回键)"
+    IDS_DPAD_MENU_SCROLL_ZH "方向键：滚动 (返回键)"
+    IDS_STATUS_DPAD_FOCUS_ZH "焦点模式（返回切滚动 | 连按3次退出）"
+    IDS_STATUS_DPAD_SCROLL_ZH "滚动模式（返回切焦点 | 连按3次退出）"
+    IDS_STATUS_BACK_EXIT_ZH "再按 1 次返回键退出"
 END
 
 IDR_APP_WELCOME_ZH RCDATA "resources/zh-CN/welcome.html"

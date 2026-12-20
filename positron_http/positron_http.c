@@ -2043,7 +2043,98 @@ static int phttp_redirect_allowed(int current_scheme, const char* next_url)
     return next_scheme != PHTTP_SCHEME_HTTP;
 }
 
-/* ---- plaintext HTTP via WinInet (WM6 built-in) ------------------- */
+/* ---- plaintext HTTP via WinInet (WM5/WM6/CE5 built-in, dynamically loaded on WinCE) ---- */
+
+#ifdef _WIN32_WCE
+typedef HINTERNET (WINAPI *pfn_InternetOpenW_t)(LPCWSTR, DWORD, LPCWSTR, LPCWSTR, DWORD);
+typedef HINTERNET (WINAPI *pfn_InternetConnectW_t)(HINTERNET, LPCWSTR, INTERNET_PORT, LPCWSTR, LPCWSTR, DWORD, DWORD, DWORD_PTR);
+typedef BOOL (WINAPI *pfn_InternetSetOptionW_t)(HINTERNET, DWORD, LPVOID, DWORD);
+typedef HINTERNET (WINAPI *pfn_HttpOpenRequestW_t)(HINTERNET, LPCWSTR, LPCWSTR, LPCWSTR, LPCWSTR, LPCWSTR*, DWORD, DWORD_PTR);
+typedef BOOL (WINAPI *pfn_HttpAddRequestHeadersW_t)(HINTERNET, LPCWSTR, DWORD, DWORD);
+typedef BOOL (WINAPI *pfn_HttpSendRequestW_t)(HINTERNET, LPCWSTR, DWORD, LPVOID, DWORD);
+typedef BOOL (WINAPI *pfn_HttpQueryInfoW_t)(HINTERNET, DWORD, LPVOID, LPDWORD, LPDWORD);
+typedef BOOL (WINAPI *pfn_InternetReadFile_t)(HINTERNET, LPVOID, DWORD, LPDWORD);
+typedef BOOL (WINAPI *pfn_InternetCloseHandle_t)(HINTERNET);
+
+typedef struct phttp_wininet_api {
+    LONG loaded;
+    HMODULE module;
+    pfn_InternetOpenW_t pInternetOpenW;
+    pfn_InternetConnectW_t pInternetConnectW;
+    pfn_InternetSetOptionW_t pInternetSetOptionW;
+    pfn_HttpOpenRequestW_t pHttpOpenRequestW;
+    pfn_HttpAddRequestHeadersW_t pHttpAddRequestHeadersW;
+    pfn_HttpSendRequestW_t pHttpSendRequestW;
+    pfn_HttpQueryInfoW_t pHttpQueryInfoW;
+    pfn_InternetReadFile_t pInternetReadFile;
+    pfn_InternetCloseHandle_t pInternetCloseHandle;
+} phttp_wininet_api;
+
+static phttp_wininet_api g_wininet;
+
+static int phttp_wininet_ensure(void)
+{
+    if (InterlockedCompareExchange(&g_wininet.loaded, 0, 0) == 2) {
+        return g_wininet.pInternetOpenW != NULL ? 1 : 0;
+    }
+    if (InterlockedCompareExchange(&g_wininet.loaded, 1, 0) == 0) {
+        HMODULE mod = LoadLibraryW(L"wininet.dll");
+        if (mod != NULL) {
+            pfn_InternetOpenW_t fn_open = (pfn_InternetOpenW_t) GetProcAddress(mod, L"InternetOpenW");
+            pfn_InternetConnectW_t fn_conn = (pfn_InternetConnectW_t) GetProcAddress(mod, L"InternetConnectW");
+            pfn_InternetSetOptionW_t fn_setopt = (pfn_InternetSetOptionW_t) GetProcAddress(mod, L"InternetSetOptionW");
+            pfn_HttpOpenRequestW_t fn_req = (pfn_HttpOpenRequestW_t) GetProcAddress(mod, L"HttpOpenRequestW");
+            pfn_HttpAddRequestHeadersW_t fn_addhdr = (pfn_HttpAddRequestHeadersW_t) GetProcAddress(mod, L"HttpAddRequestHeadersW");
+            pfn_HttpSendRequestW_t fn_send = (pfn_HttpSendRequestW_t) GetProcAddress(mod, L"HttpSendRequestW");
+            pfn_HttpQueryInfoW_t fn_qinfo = (pfn_HttpQueryInfoW_t) GetProcAddress(mod, L"HttpQueryInfoW");
+            pfn_InternetReadFile_t fn_read = (pfn_InternetReadFile_t) GetProcAddress(mod, L"InternetReadFile");
+            pfn_InternetCloseHandle_t fn_close = (pfn_InternetCloseHandle_t) GetProcAddress(mod, L"InternetCloseHandle");
+            if (fn_open && fn_conn && fn_setopt && fn_req && fn_addhdr &&
+                    fn_send && fn_qinfo && fn_read && fn_close) {
+                g_wininet.module = mod;
+                g_wininet.pInternetOpenW = fn_open;
+                g_wininet.pInternetConnectW = fn_conn;
+                g_wininet.pInternetSetOptionW = fn_setopt;
+                g_wininet.pHttpOpenRequestW = fn_req;
+                g_wininet.pHttpAddRequestHeadersW = fn_addhdr;
+                g_wininet.pHttpSendRequestW = fn_send;
+                g_wininet.pHttpQueryInfoW = fn_qinfo;
+                g_wininet.pInternetReadFile = fn_read;
+                g_wininet.pInternetCloseHandle = fn_close;
+            } else {
+                FreeLibrary(mod);
+            }
+        }
+        InterlockedExchange(&g_wininet.loaded, 2);
+    } else {
+        while (InterlockedCompareExchange(&g_wininet.loaded, 0, 0) != 2) {
+            Sleep(1);
+        }
+    }
+    return g_wininet.pInternetOpenW != NULL ? 1 : 0;
+}
+
+#define PHTTP_WI_OPEN            g_wininet.pInternetOpenW
+#define PHTTP_WI_CONNECT         g_wininet.pInternetConnectW
+#define PHTTP_WI_SETOPTION       g_wininet.pInternetSetOptionW
+#define PHTTP_WI_OPENREQUEST     g_wininet.pHttpOpenRequestW
+#define PHTTP_WI_ADDHEADERS      g_wininet.pHttpAddRequestHeadersW
+#define PHTTP_WI_SENDREQUEST     g_wininet.pHttpSendRequestW
+#define PHTTP_WI_QUERYINFO       g_wininet.pHttpQueryInfoW
+#define PHTTP_WI_READFILE        g_wininet.pInternetReadFile
+#define PHTTP_WI_CLOSE           g_wininet.pInternetCloseHandle
+#else
+static int phttp_wininet_ensure(void) { return 1; }
+#define PHTTP_WI_OPEN            InternetOpenW
+#define PHTTP_WI_CONNECT         InternetConnectW
+#define PHTTP_WI_SETOPTION       InternetSetOptionW
+#define PHTTP_WI_OPENREQUEST     HttpOpenRequestW
+#define PHTTP_WI_ADDHEADERS      HttpAddRequestHeadersW
+#define PHTTP_WI_SENDREQUEST     HttpSendRequestW
+#define PHTTP_WI_QUERYINFO       HttpQueryInfoW
+#define PHTTP_WI_READFILE        InternetReadFile
+#define PHTTP_WI_CLOSE           InternetCloseHandle
+#endif
 
 /* Fetch a plain http:// resource using WM6's own WinInet stack rather than a
  * hand-rolled socket/HTTP path (Positron patches WM6, it does not reinvent its
@@ -2070,7 +2161,7 @@ static void wininet_read_cache_policy(HINTERNET hReq, int cookie_sent,
     has_sc = 0;
     idx = 0;
     sz = sizeof(wbuf);
-    if (HttpQueryInfoW(hReq, HTTP_QUERY_SET_COOKIE, wbuf, &sz, &idx) ||
+    if (PHTTP_WI_QUERYINFO(hReq, HTTP_QUERY_SET_COOKIE, wbuf, &sz, &idx) ||
             GetLastError() == ERROR_INSUFFICIENT_BUFFER) {
         has_sc = 1;
     }
@@ -2079,7 +2170,7 @@ static void wininet_read_cache_policy(HINTERNET hReq, int cookie_sent,
         for (;;) {
             char tmp[256];
             sz = sizeof(wbuf);
-            if (!HttpQueryInfoW(hReq, HTTP_QUERY_CACHE_CONTROL, wbuf, &sz, &idx)) {
+            if (!PHTTP_WI_QUERYINFO(hReq, HTTP_QUERY_CACHE_CONTROL, wbuf, &sz, &idx)) {
                 break;
             }
             if (WideCharToMultiByte(CP_UTF8, 0, wbuf, -1, tmp, sizeof(tmp), NULL, NULL) > 1) {
@@ -2093,7 +2184,7 @@ static void wininet_read_cache_policy(HINTERNET hReq, int cookie_sent,
         }
         idx = 0;
         sz = sizeof(wbuf);
-        if (HttpQueryInfoW(hReq, HTTP_QUERY_VARY, wbuf, &sz, &idx)) {
+        if (PHTTP_WI_QUERYINFO(hReq, HTTP_QUERY_VARY, wbuf, &sz, &idx)) {
             WideCharToMultiByte(CP_UTF8, 0, wbuf, -1, vary, sizeof(vary), NULL, NULL);
             vary[sizeof(vary) - 1] = '\0';
         }
@@ -2127,11 +2218,17 @@ static int wininet_fetch(const char* method, const char* host, int port,
     out_loc[0] = '\0';
     *out_status = 0;
 
+    if (!phttp_wininet_ensure()) {
+        resp_set_error(resp, "WinInet unavailable on this device");
+        phttp_observer_note_failure(observer, "WININET");
+        return 1;
+    }
+
     MultiByteToWideChar(CP_UTF8, 0, host, -1, whost, 256);
     MultiByteToWideChar(CP_UTF8, 0, path, -1, wpath, 1024);
     MultiByteToWideChar(CP_UTF8, 0, method, -1, wmethod, 8);
 
-    hInet = InternetOpenW(PHTTP_DEFAULT_USER_AGENT_W,
+    hInet = PHTTP_WI_OPEN(PHTTP_DEFAULT_USER_AGENT_W,
                           jar ? INTERNET_OPEN_TYPE_DIRECT : INTERNET_OPEN_TYPE_PRECONFIG,
                           NULL, NULL, 0);
     if (hInet == NULL) {
@@ -2145,7 +2242,7 @@ static int wininet_fetch(const char* method, const char* host, int port,
      * never claim that a DNS or TCP sub-stage completed separately. */
     phttp_observer_emit(observer, PHTTP_PHASE_CONNECTING, -1, -1,
                         PHTTP_OBSERVER_FLAG_PHASE_MERGED);
-    hConn = InternetConnectW(hInet, whost, (INTERNET_PORT)port, NULL, NULL,
+    hConn = PHTTP_WI_CONNECT(hInet, whost, (INTERNET_PORT)port, NULL, NULL,
                              INTERNET_SERVICE_HTTP, 0, 0);
     if (hConn == NULL) {
         char eb[160];
@@ -2162,11 +2259,11 @@ static int wininet_fetch(const char* method, const char* host, int port,
     if (jar) {
         DWORD timeout = 30000;
         flags |= INTERNET_FLAG_NO_COOKIES | INTERNET_FLAG_NO_AUTH | INTERNET_FLAG_NO_UI;
-        InternetSetOption(hInet, INTERNET_OPTION_CONNECT_TIMEOUT, &timeout, sizeof(timeout));
-        InternetSetOption(hInet, INTERNET_OPTION_SEND_TIMEOUT, &timeout, sizeof(timeout));
-        InternetSetOption(hInet, INTERNET_OPTION_RECEIVE_TIMEOUT, &timeout, sizeof(timeout));
+        PHTTP_WI_SETOPTION(hInet, INTERNET_OPTION_CONNECT_TIMEOUT, &timeout, sizeof(timeout));
+        PHTTP_WI_SETOPTION(hInet, INTERNET_OPTION_SEND_TIMEOUT, &timeout, sizeof(timeout));
+        PHTTP_WI_SETOPTION(hInet, INTERNET_OPTION_RECEIVE_TIMEOUT, &timeout, sizeof(timeout));
     }
-    hReq = HttpOpenRequestW(hConn, wmethod, wpath, NULL, NULL, NULL, flags, 0);
+    hReq = PHTTP_WI_OPENREQUEST(hConn, wmethod, wpath, NULL, NULL, NULL, flags, 0);
     if (hReq == NULL) {
         resp_set_error(resp, "HttpOpenRequest failed");
         phttp_observer_note_failure(observer, "WININET");
@@ -2188,7 +2285,7 @@ static int wininet_fetch(const char* method, const char* host, int port,
                 wh = (WCHAR*)HeapAlloc(GetProcessHeap(), 0, capacity * sizeof(WCHAR));
                 if (!wh) { resp_set_error(resp, "header allocation failed"); goto wdone; }
                 wlen = MultiByteToWideChar(CP_UTF8, 0, headers[i], -1, wh, capacity);
-                added = wlen > 0 && HttpAddRequestHeadersW(hReq, wh, (DWORD)-1,
+                added = wlen > 0 && PHTTP_WI_ADDHEADERS(hReq, wh, (DWORD)-1,
                         HTTP_ADDREQ_FLAG_ADD | HTTP_ADDREQ_FLAG_REPLACE);
                 HeapFree(GetProcessHeap(), 0, wh);
                 if (!added) {
@@ -2199,7 +2296,7 @@ static int wininet_fetch(const char* method, const char* host, int port,
                 continue;
             }
             wlen = MultiByteToWideChar(CP_UTF8, 0, headers[i], -1, wh, 512);
-            if (wlen <= 0 || !HttpAddRequestHeadersW(hReq, wh, (DWORD)-1,
+            if (wlen <= 0 || !PHTTP_WI_ADDHEADERS(hReq, wh, (DWORD)-1,
                     HTTP_ADDREQ_FLAG_ADD | HTTP_ADDREQ_FLAG_REPLACE)) {
                 resp_set_error(resp, "invalid request header");
                 phttp_observer_note_failure(observer, "INVALID_ARGUMENT");
@@ -2209,8 +2306,8 @@ static int wininet_fetch(const char* method, const char* host, int port,
     }
 
     phttp_observer_emit(observer, PHTTP_PHASE_SENDING_REQUEST, -1, -1, 0);
-    if (!HttpSendRequestW(hReq, NULL, 0, (LPVOID)body,
-                          (DWORD)(body != NULL ? body_len : 0))) {
+    if (!PHTTP_WI_SENDREQUEST(hReq, NULL, 0, (LPVOID)body,
+                              (DWORD)(body != NULL ? body_len : 0))) {
         char eb[160];
         _snprintf(eb, sizeof(eb) - 1, "%s:%d (http): HttpSendRequest err=%lu",
                   host, port, (unsigned long)GetLastError());
@@ -2228,7 +2325,7 @@ static int wininet_fetch(const char* method, const char* host, int port,
     phttp_observer_emit(observer, PHTTP_PHASE_RECEIVING_HEADERS, -1, -1, 0);
     code = 0;
     sz = sizeof(code);
-    if (!HttpQueryInfoW(hReq,
+    if (!PHTTP_WI_QUERYINFO(hReq,
             HTTP_QUERY_STATUS_CODE | HTTP_QUERY_FLAG_NUMBER,
             &code, &sz, NULL)) {
         resp_set_error(resp, "HttpQueryInfo status failed");
@@ -2243,7 +2340,7 @@ static int wininet_fetch(const char* method, const char* host, int port,
     {
         WCHAR wloc[1024];
         DWORD lsz = sizeof(wloc);
-        if (HttpQueryInfoW(hReq, HTTP_QUERY_LOCATION, wloc, &lsz, NULL)) {
+        if (PHTTP_WI_QUERYINFO(hReq, HTTP_QUERY_LOCATION, wloc, &lsz, NULL)) {
             WideCharToMultiByte(CP_UTF8, 0, wloc, -1, out_loc, loc_cap,
                                 NULL, NULL);
             out_loc[loc_cap - 1] = '\0';
@@ -2263,7 +2360,7 @@ static int wininet_fetch(const char* method, const char* host, int port,
         for (count = 0; count < 64; ++count) {
             int bytes;
             length = 4097 * sizeof(WCHAR);
-            if (!HttpQueryInfoW(hReq, HTTP_QUERY_SET_COOKIE, wide_cookie, &length, &index)) break;
+            if (!PHTTP_WI_QUERYINFO(hReq, HTTP_QUERY_SET_COOKIE, wide_cookie, &length, &index)) break;
             if (length >= 4097 * sizeof(WCHAR) || length % sizeof(WCHAR)) continue;
             wide_cookie[length / sizeof(WCHAR)] = 0;
             bytes = WideCharToMultiByte(CP_UTF8, 0, wide_cookie, -1, cookie, 4097, NULL, NULL);
@@ -2281,7 +2378,7 @@ static int wininet_fetch(const char* method, const char* host, int port,
     content_length = 0;
     sz = sizeof(content_length);
     total = -1;
-    if (HttpQueryInfoW(hReq,
+    if (PHTTP_WI_QUERYINFO(hReq,
             HTTP_QUERY_CONTENT_LENGTH | HTTP_QUERY_FLAG_NUMBER,
             &content_length, &sz, NULL)) {
         total = (content_length <= 0x7fffffffUL) ?
@@ -2300,7 +2397,7 @@ static int wininet_fetch(const char* method, const char* host, int port,
         char  tmp[2048];
         DWORD got;
         for (;;) {
-            if (!InternetReadFile(hReq, tmp, sizeof(tmp), &got)) {
+            if (!PHTTP_WI_READFILE(hReq, tmp, sizeof(tmp), &got)) {
                 *out_status = 0;
                 resp_set_error(resp, "response body read failed");
                 phttp_observer_note_failure(observer, "HTTP_BODY");
@@ -2341,13 +2438,13 @@ static int wininet_fetch(const char* method, const char* host, int port,
 
 wdone:
     if (hReq != NULL) {
-        InternetCloseHandle(hReq);
+        PHTTP_WI_CLOSE(hReq);
     }
     if (hConn != NULL) {
-        InternetCloseHandle(hConn);
+        PHTTP_WI_CLOSE(hConn);
     }
     if (hInet != NULL) {
-        InternetCloseHandle(hInet);
+        PHTTP_WI_CLOSE(hInet);
     }
     return rc;
 }

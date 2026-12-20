@@ -32,9 +32,9 @@
 				Culture="2052" AdditionalIncludeDirectories="$(IntDir)" />
 			<Tool Name="VCPreLinkEventTool" />
 			<Tool Name="VCLinkerTool"
-				AdditionalDependencies="positron_libjpeg.lib positron_libsvgtiny.lib positron_libdom.lib positron_expat.lib positron_netsurf.lib imaging.lib ole32.lib"
+				AdditionalDependencies="positron_libjpeg.lib positron_libsvgtiny.lib positron_libdom.lib positron_expat.lib positron_netsurf.lib ole32.lib"
 				AdditionalLibraryDirectories="..\positron_libjpeg\bin\$(ConfigurationName);..\positron_libsvgtiny\bin\$(ConfigurationName);..\positron_libdom\bin\$(ConfigurationName);..\positron_expat\bin\$(ConfigurationName);..\positron_netsurf\bin\$(ConfigurationName)"
-				AdditionalOptions=" /subsystem:windowsce,5.02"
+				AdditionalOptions=" /subsystem:windowsce,5.00"
 				OutputFile="$(OutDir)\positron_image.dll" LinkIncremental="2"
 				DelayLoadDLLs="$(NOINHERIT)" GenerateDebugInformation="true"
 				ProgramDatabaseFile="$(OutDir)\positron_image.pdb" SubSystem="0"
@@ -71,9 +71,9 @@
 				Culture="2052" AdditionalIncludeDirectories="$(IntDir)" />
 			<Tool Name="VCPreLinkEventTool" />
 			<Tool Name="VCLinkerTool"
-				AdditionalDependencies="positron_libjpeg.lib positron_libsvgtiny.lib positron_libdom.lib positron_expat.lib positron_netsurf.lib imaging.lib ole32.lib"
+				AdditionalDependencies="positron_libjpeg.lib positron_libsvgtiny.lib positron_libdom.lib positron_expat.lib positron_netsurf.lib ole32.lib"
 				AdditionalLibraryDirectories="..\positron_libjpeg\bin\$(ConfigurationName);..\positron_libsvgtiny\bin\$(ConfigurationName);..\positron_libdom\bin\$(ConfigurationName);..\positron_expat\bin\$(ConfigurationName);..\positron_netsurf\bin\$(ConfigurationName)"
-				AdditionalOptions=" /subsystem:windowsce,5.02"
+				AdditionalOptions=" /subsystem:windowsce,5.00"
 				OutputFile="$(OutDir)\positron_image.dll" LinkIncremental="1"
 				DelayLoadDLLs="$(NOINHERIT)" GenerateDebugInformation="true"
 				ProgramDatabaseFile="$(OutDir)\positron_image.pdb" SubSystem="0"

@@ -1,7 +1,6 @@
 <!doctype html><html lang="zh-CN"><head><title>键盘和焦点</title></head>
 <body><h1>键盘和焦点</h1>
-<p>Tab 会在原生应用控件之间移动。当页面拥有焦点时，向上和向下方向键会访问这些链接，Enter 会激活当前链接。</p>
-<p>向左和向右方向键水平滚动。Page Up 和 Page Down 垂直滚动。Escape 不会意外变成历史记录返回操作。</p>
+<p>Tab 会在原生应用控件之间移动。在<strong>焦点</strong>模式下，向上和向下方向键会切换链接与控件，Enter 激活，左右键水平滚动；非输入文字时按<strong>返回键</strong>（或 Escape）可切换为<strong>滚动</strong>模式，使用四向方向键自由滑动浏览页面（当前模式显示在地址栏右侧）。返回键不会触发历史后退，连按 3 次返回键可退出程序。</p>
 <p><a id="welcome" tabindex="0"
 href="positron://welcome">返回欢迎页面</a></p>
 <p><a id="welcome2" tabindex="0"
@@ -9,7 +8,7 @@ href="positron://welcome">使用第二个链接返回</a></p>
 <h2>输入约定</h2>
 <p>地址栏使用原生 EDIT 控件。Enter 提交地址，Escape 恢复最近一次提交的地址。Backspace 仍然是 EDIT 控件的删除键。</p>
 <h2>原生文本控件</h2>
-<p>下面的文本框、密码框和多行文本框都是原生 WM6 EDIT 子窗口。它们的值、焦点以及 beforeinput/input/change 路径已经接入 Core 文档。</p>
+<p>下面的文本框、密码框和多行文本框都是原生 EDIT 子窗口。它们的值、焦点以及 beforeinput/input/change 路径已经接入 Core 文档。</p>
 <p><label for="display-name">显示名称</label><br>
 <input id="display-name" type="text" value="WM6 用户"></p>
 <p><label for="secret">密码</label><br>
@@ -17,7 +16,7 @@ href="positron://welcome">使用第二个链接返回</a></p>
 <p><label for="notes">备注</label><br>
 <textarea id="notes" rows="3">原生多行文本。</textarea></p>
 <h2>原生选择控件</h2>
-<p>单选和多选 SELECT 使用 WM6 的 COMBOBOX/LISTBOX 原生控件。选中状态会提交回 Core 文档，并接入 Browser 的 input/change 事件桥。</p>
+<p>单选和多选 SELECT 使用原生 COMBOBOX/LISTBOX 控件。选中状态会提交回 Core 文档，并接入 Browser 的 input/change 事件桥。</p>
 <p><label for="region">地区</label><br>
 <select id="region"><option value="cn" selected>中国大陆</option>
 <option value="sg">新加坡</option><option value="us">美国</option></select></p>
@@ -25,7 +24,7 @@ href="positron://welcome">使用第二个链接返回</a></p>
 <select id="topics" multiple size="3"><option value="core" selected>Core</option>
 <option value="browser">Browser</option><option value="wm6">WM6</option></select></p>
 <h2>原生开关控件</h2>
-<p>复选框和单选按钮使用原生 WM6 BUTTON 子窗口。勾选状态和单选组规则仍由 Core 管理，Browser 接收可信的 click、input 和 change 事件。</p>
+<p>复选框和单选按钮使用原生 BUTTON 子窗口。勾选状态和单选组规则仍由 Core 管理，Browser 接收可信的 click、input 和 change 事件。</p>
 <p><input id="remember" type="checkbox" checked> 记住此设备</p>
 <p><input id="mode-fast" type="radio" name="mode" checked> 快速模式<br>
 <input id="mode-safe" type="radio" name="mode"> 安全模式</p>

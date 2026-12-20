@@ -4,7 +4,7 @@
 
 ## 运行包
 
-把 ZIP 解压到 Windows Mobile 6 / Windows CE 设备或模拟器的共享目录，保持下面的结构不变，然后运行 `test_host.exe`：
+把 ZIP 解压到 Windows Mobile 6（或兼容的 WM5 / Windows CE 5.0）设备或模拟器的共享目录，保持下面的结构不变，然后运行 `test_host.exe`：
 
 ```text
 positron_tls.dll

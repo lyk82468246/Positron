@@ -21,6 +21,9 @@
  */
 
 #include <windows.h>
+#ifdef _WIN32_WCE
+#include "positron_ce5_compat.h"
+#endif
 #include <string.h>
 #include <stdlib.h>              /* malloc / free for measurement buffers */
 
@@ -299,11 +302,43 @@ static int pcore_gdi_wide_normalize(WCHAR *text, int length)
     return write_index;
 }
 
-void pcore_plot_context_begin(pcore_plot_ctx *ctx, HDC hdc)
+static void pcore_gdi_get_origin(HDC hdc, int *out_x, int *out_y)
 {
     POINT viewport_org;
     POINT window_org;
+#ifdef _WIN32_WCE
+    typedef BOOL (WINAPI *pfn_get_org_t)(HDC, LPPOINT);
+    static int resolved = 0;
+    static pfn_get_org_t pGetViewportOrgEx = NULL;
+    static pfn_get_org_t pGetWindowOrgEx = NULL;
 
+    if (!resolved) {
+        HMODULE core = GetModuleHandleW(L"coredll.dll");
+        if (core != NULL) {
+            pGetViewportOrgEx = (pfn_get_org_t) GetProcAddress(core,
+                    L"GetViewportOrgEx");
+            pGetWindowOrgEx = (pfn_get_org_t) GetProcAddress(core,
+                    L"GetWindowOrgEx");
+        }
+        resolved = 1;
+    }
+    if (pGetViewportOrgEx != NULL && pGetWindowOrgEx != NULL &&
+            pGetViewportOrgEx(hdc, &viewport_org) &&
+            pGetWindowOrgEx(hdc, &window_org)) {
+        *out_x = viewport_org.x - window_org.x;
+        *out_y = viewport_org.y - window_org.y;
+    }
+#else
+    if (GetViewportOrgEx(hdc, &viewport_org) &&
+            GetWindowOrgEx(hdc, &window_org)) {
+        *out_x = viewport_org.x - window_org.x;
+        *out_y = viewport_org.y - window_org.y;
+    }
+#endif
+}
+
+void pcore_plot_context_begin(pcore_plot_ctx *ctx, HDC hdc)
+{
     if (ctx == NULL) {
         return;
     }
@@ -321,11 +356,7 @@ void pcore_plot_context_begin(pcore_plot_ctx *ctx, HDC hdc)
     if (hdc != NULL) {
         ctx->base_save = SaveDC(hdc);
         ctx->base_active = (ctx->base_save != 0) ? 1 : 0;
-        if (GetViewportOrgEx(hdc, &viewport_org) &&
-                GetWindowOrgEx(hdc, &window_org)) {
-            ctx->origin_x = viewport_org.x - window_org.x;
-            ctx->origin_y = viewport_org.y - window_org.y;
-        }
+        pcore_gdi_get_origin(hdc, &ctx->origin_x, &ctx->origin_y);
     }
 }
 

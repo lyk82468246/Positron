@@ -28,8 +28,8 @@
 				Culture="2052" AdditionalIncludeDirectories="$(IntDir)" />
 			<Tool Name="VCPreLinkEventTool" />
 			<Tool Name="VCLinkerTool"
-				AdditionalDependencies="toolhelp.lib"
-				AdditionalOptions=" /subsystem:windowsce,5.02"
+				AdditionalDependencies=""
+				AdditionalOptions=" /subsystem:windowsce,5.00"
 				OutputFile="$(OutDir)\positron_process_cleanup.exe"
 				LinkIncremental="2" DelayLoadDLLs="$(NOINHERIT)"
 				GenerateDebugInformation="true"
@@ -67,8 +67,8 @@
 				Culture="2052" AdditionalIncludeDirectories="$(IntDir)" />
 			<Tool Name="VCPreLinkEventTool" />
 			<Tool Name="VCLinkerTool"
-				AdditionalDependencies="toolhelp.lib"
-				AdditionalOptions=" /subsystem:windowsce,5.02"
+				AdditionalDependencies=""
+				AdditionalOptions=" /subsystem:windowsce,5.00"
 				OutputFile="$(OutDir)\positron_process_cleanup.exe"
 				LinkIncremental="1" DelayLoadDLLs="$(NOINHERIT)"
 				GenerateDebugInformation="true"

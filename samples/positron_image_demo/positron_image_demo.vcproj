@@ -29,9 +29,9 @@
 				Culture="2052" AdditionalIncludeDirectories="$(IntDir)" />
 			<Tool Name="VCPreLinkEventTool" />
 			<Tool Name="VCLinkerTool"
-				AdditionalDependencies="positron_image.lib aygshell.lib"
+				AdditionalDependencies="positron_image.lib"
 				AdditionalLibraryDirectories="..\..\positron_image\bin\$(ConfigurationName)"
-				AdditionalOptions=" /subsystem:windowsce,5.02"
+				AdditionalOptions=" /subsystem:windowsce,5.00"
 				OutputFile="$(OutDir)\positron_image_demo.exe" LinkIncremental="2"
 				DelayLoadDLLs="$(NOINHERIT)" GenerateDebugInformation="true"
 				ProgramDatabaseFile="$(OutDir)\positron_image_demo.pdb" SubSystem="0"
@@ -69,9 +69,9 @@
 				Culture="2052" AdditionalIncludeDirectories="$(IntDir)" />
 			<Tool Name="VCPreLinkEventTool" />
 			<Tool Name="VCLinkerTool"
-				AdditionalDependencies="positron_image.lib aygshell.lib"
+				AdditionalDependencies="positron_image.lib"
 				AdditionalLibraryDirectories="..\..\positron_image\bin\$(ConfigurationName)"
-				AdditionalOptions=" /subsystem:windowsce,5.02"
+				AdditionalOptions=" /subsystem:windowsce,5.00"
 				OutputFile="$(OutDir)\positron_image_demo.exe" LinkIncremental="1"
 				DelayLoadDLLs="$(NOINHERIT)" GenerateDebugInformation="true"
 				ProgramDatabaseFile="$(OutDir)\positron_image_demo.pdb" SubSystem="0"

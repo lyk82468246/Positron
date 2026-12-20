@@ -55,7 +55,7 @@ function Assert-InfFile([string]$infPath, [string]$version, [string]$buildDate) 
     if ($processorMatches.Count -gt 0 -and $processorMatches[0].Groups[1].Value -notmatch "^(?:2577|ARMV4I)$") {
         Fail "CAB INF 的 ProcessorType 不是 ARMV4I / 2577"
     }
-    Assert-InfContains $text "(?m)^\s*VersionMin\s*=\s*5\.02\s*$" "VersionMin=5.02"
+    Assert-InfContains $text "(?m)^\s*VersionMin\s*=\s*5\.00\s*$" "VersionMin=5.00"
     Assert-InfContains $text "(?m)^\s*VersionMax\s*=\s*6\.99\s*$" "VersionMax=6.99（VS2008 合法上限）"
     Assert-InfContains $text "%InstallDir%" "应用安装目录"
     Assert-InfContains $text "%CE2%" "Windows 目录"
@@ -345,7 +345,7 @@ if (Test-Path -LiteralPath $legacyReadme) {
     Remove-Item -LiteralPath $legacyReadme -Force
 }
 $releaseNotes = @(
-    "Windows Mobile 6 Professional / ARMV4I 的标准 Smart Device CAB。",
+    "面向 Windows Mobile 6（主线平台，同时兼容 WM5 / CE 5.0 ARMV4I）的标准 Smart Device CAB。",
     "",
     "- Asset: $finalName",
     "- Channel/tag: $tag",

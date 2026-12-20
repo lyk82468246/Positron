@@ -450,7 +450,7 @@
         "Name" = "8:Microsoft Visual Studio"
         "ProductName" = "8:Positron"
         "Manufacturer" = "8:Positron"
-        "OSVersionMin" = "8:5.02"
+        "OSVersionMin" = "8:5.00"
         "OSVersionMax" = "8:6.99"
         "NoUninstall" = "11:FALSE"
         "Compress" = "11:TRUE"

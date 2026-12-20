@@ -13,6 +13,60 @@
 #include <stdio.h>
 #include <string.h>
 
+typedef HANDLE (WINAPI *pfn_CreateToolhelp32Snapshot_t)(DWORD, DWORD);
+typedef BOOL (WINAPI *pfn_Process32First_t)(HANDLE, LPPROCESSENTRY32);
+typedef BOOL (WINAPI *pfn_Process32Next_t)(HANDLE, LPPROCESSENTRY32);
+typedef BOOL (WINAPI *pfn_Module32First_t)(HANDLE, LPMODULEENTRY32);
+typedef BOOL (WINAPI *pfn_Module32Next_t)(HANDLE, LPMODULEENTRY32);
+typedef BOOL (WINAPI *pfn_CloseToolhelp32Snapshot_t)(HANDLE);
+
+static HMODULE g_toolhelp_mod = NULL;
+static int g_toolhelp_loaded = 0;
+static pfn_CreateToolhelp32Snapshot_t g_pCreateToolhelp32Snapshot = NULL;
+static pfn_Process32First_t g_pProcess32First = NULL;
+static pfn_Process32Next_t g_pProcess32Next = NULL;
+static pfn_Module32First_t g_pModule32First = NULL;
+static pfn_Module32Next_t g_pModule32Next = NULL;
+static pfn_CloseToolhelp32Snapshot_t g_pCloseToolhelp32Snapshot = NULL;
+
+static int ensure_toolhelp_loaded(void)
+{
+    if (g_toolhelp_loaded) {
+        return g_pCreateToolhelp32Snapshot != NULL ? 1 : 0;
+    }
+    g_toolhelp_loaded = 1;
+    g_toolhelp_mod = LoadLibraryW(L"toolhelp.dll");
+    if (g_toolhelp_mod == NULL) {
+        return 0;
+    }
+    g_pCreateToolhelp32Snapshot = (pfn_CreateToolhelp32Snapshot_t)
+            GetProcAddress(g_toolhelp_mod, L"CreateToolhelp32Snapshot");
+    g_pProcess32First = (pfn_Process32First_t)
+            GetProcAddress(g_toolhelp_mod, L"Process32First");
+    g_pProcess32Next = (pfn_Process32Next_t)
+            GetProcAddress(g_toolhelp_mod, L"Process32Next");
+    g_pModule32First = (pfn_Module32First_t)
+            GetProcAddress(g_toolhelp_mod, L"Module32First");
+    g_pModule32Next = (pfn_Module32Next_t)
+            GetProcAddress(g_toolhelp_mod, L"Module32Next");
+    g_pCloseToolhelp32Snapshot = (pfn_CloseToolhelp32Snapshot_t)
+            GetProcAddress(g_toolhelp_mod, L"CloseToolhelp32Snapshot");
+    if (!g_pCreateToolhelp32Snapshot || !g_pProcess32First ||
+            !g_pProcess32Next || !g_pModule32First ||
+            !g_pModule32Next || !g_pCloseToolhelp32Snapshot) {
+        FreeLibrary(g_toolhelp_mod);
+        g_toolhelp_mod = NULL;
+        g_pCreateToolhelp32Snapshot = NULL;
+        g_pProcess32First = NULL;
+        g_pProcess32Next = NULL;
+        g_pModule32First = NULL;
+        g_pModule32Next = NULL;
+        g_pCloseToolhelp32Snapshot = NULL;
+        return 0;
+    }
+    return 1;
+}
+
 static HANDLE g_log = INVALID_HANDLE_VALUE;
 
 static const WCHAR *g_positron_modules[] = {
@@ -101,8 +155,14 @@ static HANDLE audit_snapshot(DWORD flags, DWORD process_id,
 
     snapshot = INVALID_HANDLE_VALUE;
     error = ERROR_SUCCESS;
+    if (!ensure_toolhelp_loaded()) {
+        if (out_error != NULL) {
+            *out_error = ERROR_MOD_NOT_FOUND;
+        }
+        return INVALID_HANDLE_VALUE;
+    }
     for (attempt = 0; attempt < 3; ++attempt) {
-        snapshot = CreateToolhelp32Snapshot(flags, process_id);
+        snapshot = g_pCreateToolhelp32Snapshot(flags, process_id);
         if (snapshot != INVALID_HANDLE_VALUE) {
             if (out_error != NULL) {
                 *out_error = ERROR_SUCCESS;
@@ -160,7 +220,7 @@ static int audit_positron_modules(void)
     }
 
     process_entry.dwSize = sizeof(process_entry);
-    process_ok = Process32First(process_snapshot, &process_entry);
+    process_ok = g_pProcess32First(process_snapshot, &process_entry);
     if (!process_ok) {
         unavailable++;
         error = GetLastError();
@@ -183,7 +243,7 @@ static int audit_positron_modules(void)
             write_text(line);
         } else {
             module_entry.dwSize = sizeof(module_entry);
-            module_ok = Module32First(module_snapshot, &module_entry);
+            module_ok = g_pModule32First(module_snapshot, &module_entry);
             if (!module_ok) {
                 unavailable++;
                 error = GetLastError();
@@ -223,13 +283,13 @@ static int audit_positron_modules(void)
                     line[sizeof(line) - 1] = '\0';
                     write_text(line);
                 }
-                module_ok = Module32Next(module_snapshot, &module_entry);
+                module_ok = g_pModule32Next(module_snapshot, &module_entry);
             }
-            CloseToolhelp32Snapshot(module_snapshot);
+            g_pCloseToolhelp32Snapshot(module_snapshot);
         }
-        process_ok = Process32Next(process_snapshot, &process_entry);
+        process_ok = g_pProcess32Next(process_snapshot, &process_entry);
     }
-    CloseToolhelp32Snapshot(process_snapshot);
+    g_pCloseToolhelp32Snapshot(process_snapshot);
     _snprintf(line, sizeof(line) - 1,
             "module_audit holders=%d unavailable=%d\r\n",
             holders, unavailable);
@@ -376,10 +436,12 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrev,
         return audit_result;
     }
     write_text("Positron process cleanup v1\r\n");
-    snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS |
-            TH32CS_SNAPNOHEAPS, 0);
+    snapshot = ensure_toolhelp_loaded() ?
+            g_pCreateToolhelp32Snapshot(TH32CS_SNAPPROCESS |
+                    TH32CS_SNAPNOHEAPS, 0) : INVALID_HANDLE_VALUE;
     if (snapshot == INVALID_HANDLE_VALUE) {
-        error = GetLastError();
+        error = g_pCreateToolhelp32Snapshot != NULL ? GetLastError() :
+                ERROR_MOD_NOT_FOUND;
         current_pid = GetCurrentProcessId();
         targets = 0;
         failures = 0;
@@ -404,7 +466,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrev,
     targets = 0;
     failures = 0;
     entry.dwSize = sizeof(entry);
-    ok = Process32First(snapshot, &entry);
+    ok = g_pProcess32First(snapshot, &entry);
     while (ok) {
         if (entry.th32ProcessID != current_pid &&
                 is_gate_target(entry.szExeFile)) {
@@ -435,9 +497,9 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrev,
             line[sizeof(line) - 1] = '\0';
             write_text(line);
         }
-        ok = Process32Next(snapshot, &entry);
+        ok = g_pProcess32Next(snapshot, &entry);
     }
-    CloseToolhelp32Snapshot(snapshot);
+    g_pCloseToolhelp32Snapshot(snapshot);
     _snprintf(line, sizeof(line) - 1,
             "summary target_count=%d failed=%d\r\n", targets, failures);
     line[sizeof(line) - 1] = '\0';

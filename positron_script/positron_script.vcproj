@@ -35,7 +35,7 @@
 			<Tool Name="VCManagedResourceCompilerTool" />
 			<Tool Name="VCResourceCompilerTool" />
 			<Tool Name="VCPreLinkEventTool" />
-			<Tool Name="VCLinkerTool" AdditionalOptions=" /subsystem:windowsce,5.02"
+			<Tool Name="VCLinkerTool" AdditionalOptions=" /subsystem:windowsce,5.00"
 				OutputFile="$(OutDir)\positron_script.dll" LinkIncremental="2"
 				DelayLoadDLLs="$(NOINHERIT)" GenerateDebugInformation="true"
 				ProgramDatabaseFile="$(OutDir)\positron_script.pdb" SubSystem="0"
@@ -71,7 +71,7 @@
 			<Tool Name="VCManagedResourceCompilerTool" />
 			<Tool Name="VCResourceCompilerTool" />
 			<Tool Name="VCPreLinkEventTool" />
-			<Tool Name="VCLinkerTool" AdditionalOptions=" /subsystem:windowsce,5.02"
+			<Tool Name="VCLinkerTool" AdditionalOptions=" /subsystem:windowsce,5.00"
 				OutputFile="$(OutDir)\positron_script.dll" LinkIncremental="1"
 				DelayLoadDLLs="$(NOINHERIT)" GenerateDebugInformation="true"
 				ProgramDatabaseFile="$(OutDir)\positron_script.pdb" SubSystem="0"

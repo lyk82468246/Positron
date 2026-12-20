@@ -33,8 +33,66 @@
 #include <stdlib.h>     /* malloc / free for fetched-CSS buffers */
 #include <wchar.h>
 #ifdef _WIN32_WCE
-#include <aygshell.h>   /* SHFullScreen / SHSipPreference - control the SIP */
+#include "positron_ce5_compat.h"
+#include <aygshell.h>   /* struct/flag definitions only; resolved dynamically */
 #define TH_GETPROC(mod, name) GetProcAddress((mod), L##name)
+
+typedef BOOL (WINAPI *th_SHFullScreen_fn)(HWND, DWORD);
+typedef BOOL (WINAPI *th_SHSipPreference_fn)(HWND, SIPSTATE);
+typedef BOOL (WINAPI *th_GetOpenFileNameEx_fn)(LPOPENFILENAMEEX);
+
+static int g_th_aygshell_loaded = 0;
+static HMODULE g_th_aygshell_mod = NULL;
+static th_SHFullScreen_fn g_th_SHFullScreen = NULL;
+static th_SHSipPreference_fn g_th_SHSipPreference = NULL;
+static th_GetOpenFileNameEx_fn g_th_GetOpenFileNameEx = NULL;
+
+static void th_aygshell_ensure(void)
+{
+    if (g_th_aygshell_loaded) return;
+    g_th_aygshell_loaded = 1;
+    g_th_aygshell_mod = LoadLibraryW(L"aygshell.dll");
+    if (g_th_aygshell_mod == NULL) return;
+    g_th_SHFullScreen = (th_SHFullScreen_fn) GetProcAddress(
+            g_th_aygshell_mod, L"SHFullScreen");
+    if (g_th_SHFullScreen == NULL) {
+        g_th_SHFullScreen = (th_SHFullScreen_fn) GetProcAddress(
+                g_th_aygshell_mod, (LPCWSTR) MAKEINTRESOURCEW(65));
+    }
+    g_th_SHSipPreference = (th_SHSipPreference_fn) GetProcAddress(
+            g_th_aygshell_mod, L"SHSipPreference");
+    if (g_th_SHSipPreference == NULL) {
+        g_th_SHSipPreference = (th_SHSipPreference_fn) GetProcAddress(
+                g_th_aygshell_mod, (LPCWSTR) MAKEINTRESOURCEW(21));
+    }
+    g_th_GetOpenFileNameEx = (th_GetOpenFileNameEx_fn) GetProcAddress(
+            g_th_aygshell_mod, L"GetOpenFileNameEx");
+    if (g_th_GetOpenFileNameEx == NULL) {
+        g_th_GetOpenFileNameEx = (th_GetOpenFileNameEx_fn) GetProcAddress(
+                g_th_aygshell_mod, (LPCWSTR) MAKEINTRESOURCEW(2042));
+    }
+}
+
+static BOOL th_sh_fullscreen(HWND hwnd, DWORD state)
+{
+    th_aygshell_ensure();
+    return g_th_SHFullScreen != NULL ? g_th_SHFullScreen(hwnd, state) : FALSE;
+}
+
+static BOOL th_sh_sip_preference(HWND hwnd, SIPSTATE state)
+{
+    th_aygshell_ensure();
+    return g_th_SHSipPreference != NULL ? g_th_SHSipPreference(hwnd, state) : FALSE;
+}
+
+static int th_get_open_file_name_ex(OPENFILENAMEEX *picker)
+{
+    th_aygshell_ensure();
+    if (g_th_GetOpenFileNameEx != NULL) {
+        return g_th_GetOpenFileNameEx(picker) ? 1 : 0;
+    }
+    return GetOpenFileNameW((LPOPENFILENAMEW) picker) ? 1 : 0;
+}
 #else
 #define TH_GETPROC(mod, name) GetProcAddress((mod), name)
 #endif
@@ -23747,7 +23805,7 @@ static int pcore_file_picker_system(HWND owner, WCHAR *file_path,
     /* WM6's GetOpenFileNameEx has no separate cancel/error result. A false
      * return is therefore the user-cancel path; storage/conversion failures
      * are reported after a successful selection. */
-    return GetOpenFileNameEx(&picker) ? 1 : 0;
+    return th_get_open_file_name_ex(&picker);
 #else
     return GetOpenFileNameW(&picker) ? 1 : 0;
 #endif
@@ -25648,7 +25706,7 @@ static LRESULT CALLBACK PCoreWndProc(HWND hwnd, UINT msg,
         pcore_native_selects_rebuild(hwnd, 1);
         pcore_browser_script_notify_resize();
 #ifdef _WIN32_WCE
-        SHFullScreen(hwnd, SHFS_HIDESIPBUTTON);   /* keep SIP hidden on rotate */
+        th_sh_fullscreen(hwnd, SHFS_HIDESIPBUTTON);   /* keep SIP hidden on rotate */
 #endif
         InvalidateRect(hwnd, NULL, TRUE);   /* full repaint after a resize */
         return 0;
@@ -26042,8 +26100,8 @@ static LRESULT CALLBACK PCoreWndProc(HWND hwnd, UINT msg,
             if (HIWORD(wp) == EN_SETFOCUS) {
                 pcore_native_focus_changed((HWND) lp);
 #ifdef _WIN32_WCE
-                SHFullScreen(hwnd, SHFS_SHOWSIPBUTTON);
-                SHSipPreference(hwnd, SIP_UP);
+                th_sh_fullscreen(hwnd, SHFS_SHOWSIPBUTTON);
+                th_sh_sip_preference(hwnd, SIP_UP);
 #endif
                 return 0;
             }
@@ -26480,7 +26538,7 @@ static LRESULT CALLBACK PCoreWndProc(HWND hwnd, UINT msg,
         g_browser_script_initial_window_name[0] = '\0';
         g_browser_script_context_window_name[0] = '\0';
 #ifdef _WIN32_WCE
-        SHSipPreference(hwnd, SIP_FORCEDOWN);
+        th_sh_sip_preference(hwnd, SIP_FORCEDOWN);
 #endif
         pcore_navigation_set_loading(hwnd, 0);
         pcore_navigation_discard_progress_messages(hwnd);
@@ -27121,8 +27179,8 @@ static BOOL show_render_window(void)
     }
 #ifdef _WIN32_WCE
     /* Read-only view: hide the SIP button and keep the keyboard down. */
-    SHFullScreen(hwnd, SHFS_HIDESIPBUTTON);
-    SHSipPreference(hwnd, SIP_FORCEDOWN);
+    th_sh_fullscreen(hwnd, SHFS_HIDESIPBUTTON);
+    th_sh_sip_preference(hwnd, SIP_FORCEDOWN);
 #endif
     pcore_set_scrollbar(hwnd);
     if (g_browser_script_session.document == g_render_doc &&

@@ -26,6 +26,9 @@
  */
 
 #include <windows.h>
+#ifdef _WIN32_WCE
+#include "positron_ce5_compat.h"
+#endif
 #include <float.h>
 #include <limits.h>
 #include <math.h>

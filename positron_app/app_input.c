@@ -1,5 +1,8 @@
 #include <string.h>
 #include "app_input.h"
+#ifdef _WIN32_WCE
+#include "positron_ce5_compat.h"
+#endif
 
 void AppInput_PointerCancel(AppInputPointer *pointer)
 {

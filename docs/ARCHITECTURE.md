@@ -1,6 +1,6 @@
 # Positron 架构与公共边界
 
-Positron 面向 Windows Mobile 6 / Windows CE 5.2 ARMV4I，提供可组合的 TLS、JSON、数据库、HTTP、图像、媒体、脚本、文档模型、渲染、浏览器会话和资源应用元数据 DLL。公共接口统一使用稳定的 C ABI、UTF-8、opaque handle 和明确的内存所有权；宿主不能通过复制产品语义来绕过这些边界。十一个顶层 DLL 的主干能力状态和提升条件集中在 [`CAPABILITIES.md`](CAPABILITIES.md)，本文件只规定稳定的职责和数据流。
+Positron 主线面向 Windows Mobile 6 / Windows CE 5.2 ARMV4I，同时通过 `/subsystem:windowsce,5.00` 与可选系统 DLL 动态解析使同一套二进制向下兼容 Windows Mobile 5.0 与 Windows CE 5.0，提供可组合的 TLS、JSON、数据库、HTTP、图像、媒体、脚本、文档模型、渲染、浏览器会话和资源应用元数据 DLL。公共接口统一使用稳定的 C ABI、UTF-8、opaque handle 和明确的内存所有权；宿主不能通过复制产品语义来绕过这些边界。十一个顶层 DLL 的主干能力状态和提升条件集中在 [`CAPABILITIES.md`](CAPABILITIES.md)，本文件只规定稳定的职责和数据流。
 
 ## 设计目标
 
@@ -39,7 +39,7 @@ Positron 面向 Windows Mobile 6 / Windows CE 5.2 ARMV4I，提供可组合的 TL
 `positron.exe` 是独立应用消费者，将Core/Browser页面、HTTP网络、JSON数据及Runtime/Archive
 资源应用与安装能力接入同一WM窗口体系。浏览器主库由单一owner worker动态绑定DB公开API；
 实际链接与部署依赖以[应用工程](../positron_app/positron_app.vcproj)为准，不直接消费内部第三方库。
-EXE拥有窗口、native地址栏、WM6 Shell command bar、菜单、输入及应用策略。
+EXE拥有窗口、native地址栏、动态 `aygshell.dll` / CE5 CommandBar 命令栏、菜单、输入、内置无 `commdlg` 文件选择器及应用策略。
 `test_host.exe`仅承担回归fixture、平台接线和断言，不是应用UI或公共浏览器语义的所有者。
 
 ## 纯资源应用运行时方向

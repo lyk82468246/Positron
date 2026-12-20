@@ -522,11 +522,24 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE previous,
         demo_free_images();
         return demo_fail(L"Could not create demo window");
     }
-    if (!SHDoneButton(window, SHDB_SHOW)) {
-        DestroyWindow(window);
-        demo_free_images();
-        return demo_fail(L"Could not enable the title-bar OK button");
+#ifdef _WIN32_WCE
+    {
+        typedef BOOL (WINAPI *pfn_SHDoneButton_t)(HWND, DWORD);
+        HMODULE ayg = LoadLibraryW(L"aygshell.dll");
+        if (ayg != NULL) {
+            pfn_SHDoneButton_t fn = (pfn_SHDoneButton_t) GetProcAddress(
+                    ayg, L"SHDoneButton");
+            if (fn == NULL) {
+                fn = (pfn_SHDoneButton_t) GetProcAddress(ayg,
+                        (LPCWSTR) MAKEINTRESOURCEW(69));
+            }
+            if (fn != NULL) {
+                (void) fn(window, SHDB_SHOW);
+            }
+            FreeLibrary(ayg);
+        }
     }
+#endif
     ShowWindow(window, SW_SHOW);
     UpdateWindow(window);
     SetForegroundWindow(window);

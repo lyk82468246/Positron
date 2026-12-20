@@ -1,14 +1,18 @@
 #include <windows.h>
-#include <aygshell.h>
+#ifdef _WIN32_WCE
+#include "positron_ce5_compat.h"
+#endif
 #include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
 
+#include "app_shell_compat.h"
 #include "app_address_bar.h"
 #include "app_debug.h"
 
 #define APP_ADDRESS_VIEW_CLASS L"PositronAddressView"
 #define APP_ADDRESS_TEXT_MAX 4097
+#define APP_ADDRESS_BADGE_MAX 32
 #define APP_ADDRESS_ANIMATION_TIMER 1
 #define APP_ADDRESS_ANIMATION_MS 160
 
@@ -18,12 +22,16 @@ struct AppAddressBar {
     HFONT font; /* borrowed stock/EDIT font */
     WCHAR url[APP_ADDRESS_TEXT_MAX];
     WCHAR title[APP_ADDRESS_TEXT_MAX];
+    WCHAR badge[APP_ADDRESS_BADGE_MAX];
     int loading;
     int editing;
     int sip_auto;
     int dpi;
     int text_width;
     int text_height;
+    int badge_width;
+    int badge_highlighted;
+    int badge_command_id;
     DWORD started;
     HDC buffer_dc;
     HBITMAP buffer_bitmap;
@@ -98,6 +106,7 @@ static void app_address_measure(AppAddressBar *bar)
 
     bar->text_width = 0;
     bar->text_height = 0;
+    bar->badge_width = 0;
     dc = GetDC(bar->view);
     if (dc == NULL) return;
     old_font = (HFONT) SelectObject(dc, bar->font);
@@ -105,20 +114,58 @@ static void app_address_measure(AppAddressBar *bar)
     if (GetTextExtentPoint32W(dc, text, (int) wcslen(text), &size)) {
         bar->text_width = size.cx > 65535 ? 65535 : size.cx;
     }
+    if (bar->badge[0] != L'\0' && GetTextExtentPoint32W(dc, bar->badge,
+            (int) wcslen(bar->badge), &size)) {
+        bar->badge_width = size.cx > 4096 ? 4096 : size.cx;
+    }
     if (GetTextMetrics(dc, &metrics)) bar->text_height = metrics.tmHeight;
     SelectObject(dc, old_font);
     ReleaseDC(bar->view, dc);
 }
 
+static int app_address_badge_rect(const AppAddressBar *bar, const RECT *rect,
+        RECT *out_rect)
+{
+    int pad_x;
+    int margin;
+    int pill_w;
+    int min_text_w;
+
+    if (bar == NULL || rect == NULL || out_rect == NULL ||
+            bar->badge[0] == L'\0' || bar->badge_width <= 0) {
+        return 0;
+    }
+    pad_x = MulDiv(4, bar->dpi, 96);
+    if (pad_x < 2) pad_x = 2;
+    margin = MulDiv(1, bar->dpi, 96);
+    if (margin < 1) margin = 1;
+    pill_w = bar->badge_width + pad_x * 2;
+    min_text_w = MulDiv(48, bar->dpi, 96);
+    if ((rect->right - rect->left) < pill_w + min_text_w) {
+        return 0;
+    }
+    out_rect->right = rect->right - margin;
+    out_rect->left = out_rect->right - pill_w;
+    out_rect->top = rect->top + margin;
+    out_rect->bottom = rect->bottom - margin;
+    return out_rect->left < out_rect->right && out_rect->top < out_rect->bottom;
+}
+
 static void app_address_timer(AppAddressBar *bar)
 {
     RECT rect;
+    RECT badge_rect;
     int padding;
+    int text_area;
 
     GetClientRect(bar->view, &rect);
     padding = MulDiv(2, bar->dpi, 96);
-    if (!bar->editing && (bar->loading ||
-            bar->text_width > rect.right - padding * 2)) {
+    if (padding < 1) padding = 1;
+    text_area = rect.right - padding * 2;
+    if (app_address_badge_rect(bar, &rect, &badge_rect)) {
+        text_area = badge_rect.left - padding * 2;
+    }
+    if (!bar->editing && (bar->loading || bar->text_width > text_area)) {
         SetTimer(bar->view, APP_ADDRESS_ANIMATION_TIMER,
                 APP_ADDRESS_ANIMATION_MS, NULL);
     } else {
@@ -221,6 +268,8 @@ static void app_address_draw(AppAddressBar *bar, HDC dc, const RECT *rect)
 {
     RECT clip;
     RECT filled;
+    RECT badge_rect;
+    int has_badge;
     HFONT old_font;
     const WCHAR *text;
     COLORREF win_bg;
@@ -234,19 +283,23 @@ static void app_address_draw(AppAddressBar *bar, HDC dc, const RECT *rect)
     int offset;
     int fill_px;
     int saved;
+    int text_right;
     DWORD elapsed;
 
     text = app_address_text(bar);
     padding = MulDiv(2, bar->dpi, 96);
     if (padding < 1) padding = 1;
+    has_badge = app_address_badge_rect(bar, rect, &badge_rect);
+    text_right = has_badge ? badge_rect.left : rect->right;
     clip = *rect;
     clip.left += padding;
-    clip.right -= padding;
+    clip.right = text_right - padding;
+    if (clip.right < clip.left) clip.right = clip.left;
     elapsed = GetTickCount() - bar->started;
     offset = bar->loading ? 0 : app_address_offset(
             bar->text_width - (clip.right - clip.left), bar->dpi, elapsed);
     fill_px = bar->loading ? app_address_fill(
-            rect->right - rect->left, elapsed) : 0;
+            text_right - rect->left, elapsed) : 0;
     bar->last_drawn_valid = 1;
     bar->last_drawn_loading = bar->loading;
     bar->last_drawn_offset = offset;
@@ -265,6 +318,7 @@ static void app_address_draw(AppAddressBar *bar, HDC dc, const RECT *rect)
     if (bar->loading) {
         filled = *rect;
         filled.right = rect->left + fill_px;
+        if (filled.right > text_right) filled.right = text_right;
         if (filled.right > filled.left) {
             saved = SaveDC(dc);
             if (saved != 0) {
@@ -278,6 +332,45 @@ static void app_address_draw(AppAddressBar *bar, HDC dc, const RECT *rect)
                 RestoreDC(dc, saved);
             }
         }
+    }
+    if (has_badge) {
+        COLORREF badge_bg;
+        COLORREF badge_fg;
+        int badge_sys;
+        int badge_sys_idx;
+        int badge_x;
+        RECT divider;
+
+        if (bar->badge_highlighted) {
+            badge_bg = hl_bg;
+            badge_fg = hl_fg;
+            badge_sys = hl_sys;
+            badge_sys_idx = COLOR_HIGHLIGHT;
+        } else {
+            badge_bg = GetSysColor(COLOR_BTNFACE);
+            badge_fg = GetSysColor(COLOR_BTNTEXT);
+            if (app_address_luma_diff(badge_bg, badge_fg) >= 80) {
+                badge_sys = 1;
+                badge_sys_idx = COLOR_BTNFACE;
+            } else {
+                badge_bg = RGB(232, 232, 232);
+                badge_fg = RGB(32, 32, 32);
+                badge_sys = 0;
+                badge_sys_idx = COLOR_BTNFACE;
+            }
+        }
+        app_address_fill_solid(dc, &badge_rect, badge_bg, badge_sys_idx,
+                badge_sys);
+        divider = badge_rect;
+        divider.right = divider.left + 1;
+        app_address_fill_solid(dc, &divider, GetSysColor(COLOR_BTNSHADOW),
+                COLOR_BTNSHADOW, 1);
+        badge_x = badge_rect.left +
+                ((badge_rect.right - badge_rect.left) - bar->badge_width) / 2;
+        if (badge_x < badge_rect.left + 1) badge_x = badge_rect.left + 1;
+        SetTextColor(dc, badge_fg);
+        ExtTextOutW(dc, badge_x, y, ETO_CLIPPED, &badge_rect,
+                bar->badge, (UINT) wcslen(bar->badge), NULL);
     }
     SelectObject(dc, old_font);
 }
@@ -343,6 +436,8 @@ static LRESULT CALLBACK app_address_view_proc(HWND hwnd, UINT message,
     case WM_TIMER:
         if (wparam == APP_ADDRESS_ANIMATION_TIMER && !bar->editing &&
                 IsWindowVisible(hwnd)) {
+            RECT badge_rect;
+            int text_right;
             int padding;
             int offset;
             int fill_px;
@@ -351,12 +446,14 @@ static LRESULT CALLBACK app_address_view_proc(HWND hwnd, UINT message,
             GetClientRect(hwnd, &rect);
             padding = MulDiv(2, bar->dpi, 96);
             if (padding < 1) padding = 1;
+            text_right = app_address_badge_rect(bar, &rect, &badge_rect) ?
+                    badge_rect.left : rect.right;
             elapsed = GetTickCount() - bar->started;
             offset = bar->loading ? 0 : app_address_offset(
-                    bar->text_width - ((rect.right - rect.left) - padding * 2),
+                    bar->text_width - ((text_right - rect.left) - padding * 2),
                     bar->dpi, elapsed);
             fill_px = bar->loading ? app_address_fill(
-                    rect.right - rect.left, elapsed) : 0;
+                    text_right - rect.left, elapsed) : 0;
             if (!bar->last_drawn_valid ||
                     bar->last_drawn_loading != bar->loading ||
                     bar->last_drawn_offset != offset ||
@@ -368,11 +465,20 @@ static LRESULT CALLBACK app_address_view_proc(HWND hwnd, UINT message,
     case WM_LBUTTONDOWN: SetCapture(hwnd); return 0;
     case WM_LBUTTONUP:
         if (GetCapture() == hwnd) {
+            RECT badge_rect;
+
             ReleaseCapture();
             point.x = (short) LOWORD(lparam);
             point.y = (short) HIWORD(lparam);
             GetClientRect(hwnd, &rect);
-            if (PtInRect(&rect, point)) AppAddressBar_BeginEdit(bar);
+            if (bar->badge_command_id != 0 &&
+                    app_address_badge_rect(bar, &rect, &badge_rect) &&
+                    PtInRect(&badge_rect, point)) {
+                PostMessage(GetParent(hwnd), WM_COMMAND,
+                        MAKEWPARAM(bar->badge_command_id, 0), 0);
+            } else if (PtInRect(&rect, point)) {
+                AppAddressBar_BeginEdit(bar);
+            }
         }
         return 0;
     case WM_CANCELMODE:
@@ -433,14 +539,20 @@ HWND AppAddressBar_View(AppAddressBar *bar)
     return bar == NULL ? NULL : bar->view;
 }
 
-void AppAddressBar_Move(AppAddressBar *bar, int width, int height, int dpi)
+void AppAddressBar_MoveAt(AppAddressBar *bar, int top, int width, int height,
+        int dpi)
 {
     if (bar == NULL) return;
     bar->dpi = dpi > 0 ? dpi : 96;
     bar->last_drawn_valid = 0;
-    MoveWindow(bar->edit, 0, 0, width, height, TRUE);
-    MoveWindow(bar->view, 0, 0, width, height, TRUE);
+    MoveWindow(bar->edit, 0, top, width, height, TRUE);
+    MoveWindow(bar->view, 0, top, width, height, TRUE);
     app_address_changed(bar);
+}
+
+void AppAddressBar_Move(AppAddressBar *bar, int width, int height, int dpi)
+{
+    AppAddressBar_MoveAt(bar, 0, width, height, dpi);
 }
 
 static void app_address_copy(WCHAR *target, const WCHAR *text)
@@ -483,6 +595,28 @@ void AppAddressBar_SetLoading(AppAddressBar *bar, int loading)
     app_address_changed(bar);
 }
 
+void AppAddressBar_SetBadge(AppAddressBar *bar, const WCHAR *badge,
+        int highlighted, int command_id)
+{
+    size_t length;
+    int hi;
+
+    if (bar == NULL) return;
+    if (badge == NULL) badge = L"";
+    hi = highlighted ? 1 : 0;
+    if (wcscmp(bar->badge, badge) == 0 && bar->badge_highlighted == hi &&
+            bar->badge_command_id == command_id) {
+        return;
+    }
+    length = wcslen(badge);
+    if (length >= APP_ADDRESS_BADGE_MAX) length = APP_ADDRESS_BADGE_MAX - 1U;
+    memcpy(bar->badge, badge, length * sizeof(WCHAR));
+    bar->badge[length] = L'\0';
+    bar->badge_highlighted = hi;
+    bar->badge_command_id = command_id;
+    app_address_changed(bar);
+}
+
 void AppAddressBar_BeginEdit(AppAddressBar *bar)
 {
     if (bar == NULL) return;
@@ -496,7 +630,7 @@ void AppAddressBar_BeginEdit(AppAddressBar *bar)
     SetFocus(bar->edit);
     SendMessage(bar->edit, EM_SETSEL, 0, -1);
     if (bar->sip_auto && IsWindowVisible(GetParent(bar->edit))) {
-        SHSipPreference(bar->edit, SIP_UP);
+        AppShell_SipPreference(bar->edit, SIP_UP);
     }
 }
 
@@ -523,7 +657,7 @@ void AppAddressBar_EndEdit(AppAddressBar *bar)
     ShowWindow(bar->edit, SW_HIDE);
     parent = GetParent(bar->edit);
     if (bar->sip_auto && parent != NULL && IsWindowVisible(parent)) {
-        SHSipPreference(parent, SIP_DOWN);
+        AppShell_SipPreference(parent, SIP_DOWN);
     }
     app_address_changed(bar);
 }

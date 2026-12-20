@@ -1,6 +1,9 @@
 /* Offline consumer regression for Core fragment CSS/device coordinates.
  * Layout, lookup and paint remain in positron_core.dll. */
 #include <windows.h>
+#ifdef _WIN32_WCE
+#include "positron_ce5_compat.h"
+#endif
 #include <stdio.h>
 #include <string.h>
 #include "positron_core.h"

@@ -33,6 +33,163 @@ static float pimage_acosf(float value) { return (float) acos((double) value); }
 #include "pimage_raster.h"
 #include "pimage_arena.h"
 
+#ifdef _WIN32_WCE
+typedef BOOL (WINAPI *pimage_alphablend_fn)(HDC, int, int, int, int,
+        HDC, int, int, int, int, BLENDFUNCTION);
+
+static pimage_alphablend_fn pimage_resolve_alphablend(void)
+{
+    static int resolved = 0;
+    static pimage_alphablend_fn fn = NULL;
+
+    if (!resolved) {
+        HMODULE core = GetModuleHandleW(L"coredll.dll");
+        if (core != NULL) {
+            fn = (pimage_alphablend_fn) GetProcAddress(core, L"AlphaBlend");
+        }
+        resolved = 1;
+    }
+    return fn;
+}
+
+/* Pure-C banded premultiplied AC_SRC_OVER fallback for WinCE 5.0 ROMs built
+ * without SYSGEN_GDI_ALPHABLEND (coredll ordinal 1883). */
+static int pimage_software_alphablend_dib(HDC hdc, int dx, int dy,
+        int dw, int dh, HBITMAP src_dib, int sx, int sy, int sw, int sh)
+{
+    DIBSECTION ds;
+    const unsigned char *src_bits;
+    int src_total_w;
+    int src_total_h;
+    int src_bottom_up;
+    int src_stride;
+    int dst_stride;
+    int band_rows;
+    BITMAPINFO bmi;
+    unsigned char *tmp_bits;
+    HBITMAP tmp_bmp;
+    HDC tmp_dc;
+    HBITMAP old_bmp;
+    int row0;
+
+    if (dw <= 0 || dh <= 0 || sw <= 0 || sh <= 0 || src_dib == NULL) {
+        return 0;
+    }
+    memset(&ds, 0, sizeof(ds));
+    if (GetObject(src_dib, sizeof(ds), &ds) < (int) sizeof(BITMAP) ||
+            ds.dsBm.bmBits == NULL || ds.dsBm.bmBitsPixel != 32) {
+        return 0;
+    }
+    src_bits = (const unsigned char *) ds.dsBm.bmBits;
+    src_total_w = ds.dsBm.bmWidth;
+    src_total_h = ds.dsBmih.biHeight < 0 ? -ds.dsBmih.biHeight : ds.dsBmih.biHeight;
+    src_bottom_up = ds.dsBmih.biHeight > 0 ? 1 : 0;
+    src_stride = ds.dsBm.bmWidthBytes;
+    if (src_total_w <= 0 || src_total_h <= 0 || src_stride < src_total_w * 4) {
+        return 0;
+    }
+    dst_stride = dw * 4;
+    band_rows = (int) ((256U * 1024U) / (size_t) dst_stride);
+    if (band_rows < 1) band_rows = 1;
+    if (band_rows > dh) band_rows = dh;
+
+    memset(&bmi, 0, sizeof(bmi));
+    bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bmi.bmiHeader.biWidth = dw;
+    bmi.bmiHeader.biHeight = -band_rows; /* top-down */
+    bmi.bmiHeader.biPlanes = 1;
+    bmi.bmiHeader.biBitCount = 32;
+    bmi.bmiHeader.biCompression = BI_RGB;
+    tmp_bits = NULL;
+    tmp_bmp = CreateDIBSection(hdc, &bmi, DIB_RGB_COLORS,
+            (void **) &tmp_bits, NULL, 0);
+    if (tmp_bmp == NULL || tmp_bits == NULL) {
+        if (tmp_bmp != NULL) DeleteObject(tmp_bmp);
+        return 0;
+    }
+    tmp_dc = CreateCompatibleDC(hdc);
+    if (tmp_dc == NULL) {
+        DeleteObject(tmp_bmp);
+        return 0;
+    }
+    old_bmp = (HBITMAP) SelectObject(tmp_dc, tmp_bmp);
+
+    for (row0 = 0; row0 < dh; row0 += band_rows) {
+        int cur_rows = dh - row0;
+        int ry;
+        if (cur_rows > band_rows) cur_rows = band_rows;
+        BitBlt(tmp_dc, 0, 0, dw, cur_rows, hdc, dx, dy + row0, SRCCOPY);
+        for (ry = 0; ry < cur_rows; ry++) {
+            int src_y = sy + (int) (((__int64) (row0 + ry) * (__int64) sh) /
+                    (__int64) dh);
+            int buf_y;
+            const unsigned char *srow;
+            unsigned char *drow;
+            int rx;
+            if (src_y < 0) src_y = 0;
+            if (src_y >= src_total_h) src_y = src_total_h - 1;
+            buf_y = src_bottom_up ? (src_total_h - 1 - src_y) : src_y;
+            srow = src_bits + (size_t) buf_y * (size_t) src_stride;
+            drow = tmp_bits + (size_t) ry * (size_t) dst_stride;
+            for (rx = 0; rx < dw; rx++) {
+                int src_x = sx + (int) (((__int64) rx * (__int64) sw) /
+                        (__int64) dw);
+                const unsigned char *sp;
+                unsigned char *dp;
+                unsigned int sa;
+                if (src_x < 0) src_x = 0;
+                if (src_x >= src_total_w) src_x = src_total_w - 1;
+                sp = srow + (size_t) src_x * 4U;
+                sa = sp[3];
+                if (sa == 0U) continue;
+                dp = drow + (size_t) rx * 4U;
+                if (sa == 255U) {
+                    dp[0] = sp[0];
+                    dp[1] = sp[1];
+                    dp[2] = sp[2];
+                    dp[3] = 255U;
+                } else {
+                    unsigned int inv = 255U - sa;
+                    unsigned int b = (unsigned int) sp[0] +
+                            (((unsigned int) dp[0] * inv + 127U) / 255U);
+                    unsigned int g = (unsigned int) sp[1] +
+                            (((unsigned int) dp[1] * inv + 127U) / 255U);
+                    unsigned int r = (unsigned int) sp[2] +
+                            (((unsigned int) dp[2] * inv + 127U) / 255U);
+                    dp[0] = (unsigned char) (b > 255U ? 255U : b);
+                    dp[1] = (unsigned char) (g > 255U ? 255U : g);
+                    dp[2] = (unsigned char) (r > 255U ? 255U : r);
+                    dp[3] = 255U;
+                }
+            }
+        }
+        BitBlt(hdc, dx, dy + row0, dw, cur_rows, tmp_dc, 0, 0, SRCCOPY);
+    }
+
+    SelectObject(tmp_dc, old_bmp);
+    DeleteDC(tmp_dc);
+    DeleteObject(tmp_bmp);
+    return 1;
+}
+#endif /* _WIN32_WCE */
+
+static int pimage_alphablend_dib(HDC hdc, int dx, int dy, int dw, int dh,
+        HDC src_dc, HBITMAP src_dib, int sx, int sy, int sw, int sh,
+        BLENDFUNCTION blend)
+{
+#ifdef _WIN32_WCE
+    pimage_alphablend_fn fn = pimage_resolve_alphablend();
+    if (fn != NULL) {
+        return fn(hdc, dx, dy, dw, dh, src_dc, sx, sy, sw, sh, blend) ? 1 : 0;
+    }
+    return pimage_software_alphablend_dib(hdc, dx, dy, dw, dh, src_dib,
+            sx, sy, sw, sh);
+#else
+    (void) src_dib;
+    return AlphaBlend(hdc, dx, dy, dw, dh, src_dc, sx, sy, sw, sh, blend) ? 1 : 0;
+#endif
+}
+
 #define PIMAGE_RASTER_MAX_PIXELS 2097152
 #define PIMAGE_RASTER_CACHE_MAX_BYTES (2 * 1024 * 1024)
 
@@ -638,8 +795,9 @@ static int pimage_draw_rgba_banded(const unsigned char *rgba, HDC hdc,
                 dib_bits + (size_t) (band_rows - cur_rows) * (size_t) stride,
                 raster_width, y0, cur_rows, stride);
         src_y_top = 0;
-        if (!AlphaBlend(hdc, x, dst_y0, width, dst_y1 - dst_y0, memory_dc,
-                0, src_y_top, raster_width, cur_rows, blend)) {
+        if (!pimage_alphablend_dib(hdc, x, dst_y0, width, dst_y1 - dst_y0,
+                memory_dc, bitmap, 0, src_y_top, raster_width, cur_rows,
+                blend)) {
             ok = 0;
             break;
         }
@@ -747,7 +905,7 @@ static int pimage_draw_path_batch(pimage_raster_image *image,
     blend.BlendFlags = 0;
     blend.SourceConstantAlpha = 255;
     blend.AlphaFormat = AC_SRC_ALPHA;
-    ok = AlphaBlend(hdc, x, y, width, height, memory_dc,
+    ok = pimage_alphablend_dib(hdc, x, y, width, height, memory_dc, bitmap,
             0, 0, raster_width, raster_height, blend) ? 1 : 0;
     SelectObject(memory_dc, old_bitmap);
     DeleteDC(memory_dc);

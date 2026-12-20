@@ -8,6 +8,9 @@
  */
 
 #include <windows.h>
+#ifdef _WIN32_WCE
+#include "positron_ce5_compat.h"
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>

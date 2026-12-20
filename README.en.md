@@ -2,13 +2,13 @@
 
 **English** | [简体中文](README.md)
 
-The built-in Internet Explorer Mobile and networking stack on Windows Mobile 6 / 6.5 (Windows CE 5.2, ARMV4I) are long obsolete, while Visual Studio 2008, C89, and tight device memory budgets make porting modern desktop browser engines like Chromium/Blink or Gecko impractical. **Positron** takes a pragmatic approach: it ports and wraps **Mbed TLS**, **NetSurf** (HTML/CSS/DOM/layout), **Duktape** (JavaScript), **SQLite**, **cJSON**, **miniz**, **libjpeg-turbo**, **libsvgtiny/NanoSVG**, and **FFmpeg** into 11 modular, C-ABI DLLs that legacy Win32/WinCE applications can consume independently or combine into a lightweight web browser and pure-resource `app://` runtime (`positron.exe`).
+The built-in Internet Explorer Mobile and networking stack on Windows Mobile 6 / 6.5 (Windows CE 5.2, ARMV4I) and earlier Windows Mobile 5.0 / Windows CE 5.0 devices are long obsolete, while Visual Studio 2008, C89, and tight device memory budgets make porting modern desktop browser engines like Chromium/Blink or Gecko impractical. **Positron** takes a pragmatic approach: it ports and wraps **Mbed TLS**, **NetSurf** (HTML/CSS/DOM/layout), **Duktape** (JavaScript), **SQLite**, **cJSON**, **miniz**, **libjpeg-turbo**, **libsvgtiny/NanoSVG**, and **FFmpeg** into 11 modular, C-ABI DLLs that legacy Win32/WinCE applications can consume independently or combine into a lightweight web browser and pure-resource `app://` runtime (`positron.exe`).
 
 Positron does **not** aim to replicate a full modern desktop browser. Its goal is to provide composable, resource-bounded, device-tested public infrastructure and a constrained web runtime for Windows Mobile / WinCE. `test_host.exe` is a regression harness and example consumer, not the owner of public product APIs.
 
 ## Scope & Positioning
 
-- **Target platform:** Windows Mobile 6 / 6.5 Professional (Windows CE 5.2 / WinCE), ARMV4I.
+- **Target platform:** Mainline Windows Mobile 6 / 6.5 (Windows CE 5.2, ARMV4I); the same single ARMV4I binary (`/subsystem:windowsce,5.00`) runs compatibly on Windows Mobile 5.0 (Pocket PC and Standard) and Windows CE 5.0.
 - **Toolchain:** Visual Studio 2008 SP1 and Windows Mobile 6 Professional SDK (C89-compatible).
 - **Ported core stack:** Mbed TLS (TLS/HTTPS), NetSurf (HTML/CSS/DOM/layout), Duktape (JavaScript), SQLite, cJSON, miniz (ZIP), libjpeg-turbo + libsvgtiny/NanoSVG, and FFmpeg (bounded software media decoding).
 - **Public interface:** Stable C ABI, UTF-8 strings, opaque handles, explicit memory ownership, and fixed resource budgets.
