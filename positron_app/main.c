@@ -6405,11 +6405,15 @@ static int app_navigation_fetch_resource(AppNavigationRequest *request,
 }
 
 #define APP_NAV_SUBRESOURCE_WORKERS 3
+#define APP_NAV_OPTIONAL_SCRIPT_BATCH_MS 6000UL
+#define APP_NAV_OPTIONAL_OTHER_BATCH_MS  10000UL
 
 typedef struct AppSubresourceBatch {
     AppNavigationRequest *request;
     CRITICAL_SECTION lock;
     LONG abort_flag;
+    int has_deadline;
+    DWORD deadline_tick;
 } AppSubresourceBatch;
 
 typedef struct AppSubresourceUrls {
@@ -6477,6 +6481,13 @@ static int app_navigation_fetch_subresource_concurrent(
             return 0;
         }
         index = resource->index;
+        if (batch->has_deadline &&
+                (LONG) (GetTickCount() - batch->deadline_tick) >= 0) {
+            (void) app_navigation_resource_fail(request, index,
+                    PBROWSER_NAVIGATION_FAILURE_TRANSPORT);
+            LeaveCriticalSection(&batch->lock);
+            continue;
+        }
         if (request->worker_resume_stage == APP_NAV_COMMIT_SCRIPTS &&
                 request->runtime_app == NULL &&
                 request->script_resource_bytes >= APP_NAV_SCRIPT_BYTES_CAP) {
@@ -6525,6 +6536,10 @@ static int app_navigation_fetch_subresource_concurrent(
                     (response != NULL && response->error_msg[0] != '\0');
             retry = 0;
             if (transport_failure &&
+                    !(request->runtime_app == NULL &&
+                    request->worker_resume_stage == APP_NAV_COMMIT_SCRIPTS) &&
+                    !(batch->has_deadline &&
+                    (LONG) (GetTickCount() - batch->deadline_tick) >= 0) &&
                     PBrowser_NavigationResourceShouldRetry(
                     request->resource_transaction, index, 1,
                     &retry) == PBROWSER_OK && retry) {
@@ -6656,6 +6671,11 @@ static DWORD WINAPI app_navigation_worker(LPVOID parameter)
 
         batch.request = request;
         batch.abort_flag = 0;
+        batch.has_deadline = (request->runtime_app == NULL) ? 1 : 0;
+        batch.deadline_tick = GetTickCount() +
+                (request->worker_resume_stage == APP_NAV_COMMIT_SCRIPTS ?
+                APP_NAV_OPTIONAL_SCRIPT_BATCH_MS :
+                APP_NAV_OPTIONAL_OTHER_BATCH_MS);
         InitializeCriticalSection(&batch.lock);
         helper_target = AppResources_PendingCount(request) - 1;
         if (helper_target > APP_NAV_SUBRESOURCE_WORKERS - 1) {

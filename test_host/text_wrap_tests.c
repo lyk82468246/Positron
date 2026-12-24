@@ -9,6 +9,7 @@
 #include "positron_core.h"
 #include "positron_http.h"
 #include "positron_browser.h"
+#include "positron_image.h"
 
 static char g_wrap_error[256];
 static const char g_wrap_url[] =
@@ -385,6 +386,61 @@ static void compat1396_free_r6(void *pw, char *data)
     free(data);
 }
 
+static const unsigned char g_compat1396_webp_vp8l_red[38] = {
+    0x52, 0x49, 0x46, 0x46, 0x1e, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50,
+    0x56, 0x50, 0x38, 0x4c, 0x11, 0x00, 0x00, 0x00, 0x2f, 0x03, 0xc0, 0x00,
+    0x00, 0x07, 0x50, 0x94, 0x72, 0xd7, 0xa3, 0xff, 0x81, 0x88, 0xe8, 0x7f,
+    0x00, 0x00
+};
+
+static const unsigned char g_compat1396_webp_vp8_blue[72] = {
+    0x52, 0x49, 0x46, 0x46, 0x40, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50,
+    0x56, 0x50, 0x38, 0x20, 0x34, 0x00, 0x00, 0x00, 0xd0, 0x01, 0x00, 0x9d,
+    0x01, 0x2a, 0x04, 0x00, 0x04, 0x00, 0x00, 0xc0, 0x12, 0x25, 0xa0, 0x02,
+    0x74, 0xba, 0x01, 0xf8, 0x00, 0x03, 0xb0, 0x00, 0xfe, 0xf9, 0xe7, 0x03,
+    0xff, 0xb5, 0x2c, 0xfd, 0xa9, 0x67, 0xed, 0x4b, 0x3f, 0xed, 0x4b, 0x3f,
+    0xfb, 0xa7, 0xaf, 0x69, 0xeb, 0xda, 0x7a, 0xfe, 0x4a, 0x00, 0x00, 0x00
+};
+
+static void compat1396_webp_free(void *pw, char *data)
+{
+    (void) pw;
+    free(data);
+}
+
+static int compat1396_webp_fetch(void *pw, const char *url,
+        char **out_data, int *out_len)
+{
+    const unsigned char *src = NULL;
+    int slen = 0;
+    char *copy;
+    (void) pw;
+
+    if (url == NULL || out_data == NULL || out_len == NULL) {
+        return 1;
+    }
+    *out_data = NULL;
+    *out_len = 0;
+    if (strcmp(url, "http://test.local/pic.webp") == 0 ||
+            strcmp(url, "http://test.local/lazy1.webp") == 0) {
+        src = g_compat1396_webp_vp8l_red;
+        slen = (int) sizeof(g_compat1396_webp_vp8l_red);
+    } else if (strcmp(url, "http://test.local/lazy2.webp") == 0) {
+        src = g_compat1396_webp_vp8_blue;
+        slen = (int) sizeof(g_compat1396_webp_vp8_blue);
+    } else {
+        return 1;
+    }
+    copy = (char *) malloc((size_t) slen);
+    if (copy == NULL) {
+        return 1;
+    }
+    memcpy(copy, src, (size_t) slen);
+    *out_data = copy;
+    *out_len = slen;
+    return 0;
+}
+
 BOOL test1396_web_layout_compat(void)
 {
     HANDLE doc = NULL;
@@ -396,6 +452,7 @@ BOOL test1396_web_layout_compat(void)
     HANDLE doc7 = NULL;
     HANDLE doc8 = NULL;
     HANDLE doc9 = NULL;
+    HANDLE doc10 = NULL;
     HDC screen = NULL;
     HDC dc = NULL;
     HBITMAP bmp = NULL;
@@ -1445,6 +1502,121 @@ BOOL test1396_web_layout_compat(void)
         }
     }
 
+    /* 17. Round 9 real-site invariants:
+     *     - Native WebP decoding in positron_image (lossless VP8L, lossy VP8,
+     *       and corrupt RIFF/WEBP fail-closed)
+     *     - Core <picture><source type='image/webp'> selection + lazy
+     *       data-src / data-original fallback when src/srcset are absent */
+    {
+        static const unsigned char k_bad_webp[16] = {
+            'R', 'I', 'F', 'F', 8, 0, 0, 0, 'W', 'E', 'B', 'P', 'V', 'P', '8', ' '
+        };
+        static const char k_html10[] =
+            "<!doctype html><html><head><style>"
+            "html,body{margin:0;padding:0;background:#ffffff;}"
+            "img{display:block;width:24px;height:24px;}"
+            "</style></head><body>"
+            "<picture><source type='image/webp' srcset='http://test.local/pic.webp 1x'>"
+            "<img id='wpic' src='http://test.local/fallback.png'></picture>"
+            "<img id='l1' data-src='http://test.local/lazy1.webp'>"
+            "<img id='l2' data-original='http://test.local/lazy2.webp'>"
+            "</body></html>";
+        PIMAGE_BITMAP wbmp = NULL;
+        int ww = 0, wh = 0;
+        int found = 0, fetched = 0;
+
+        if (PImage_CreateBitmapFromMemory(
+                (const char *) g_compat1396_webp_vp8l_red,
+                (int) sizeof(g_compat1396_webp_vp8l_red), &wbmp) != PIMAGE_OK ||
+                wbmp == NULL ||
+                PImage_BitmapGetInfo(wbmp, &ww, &wh) != PIMAGE_OK ||
+                ww != 4 || wh != 4) {
+            if (wbmp != NULL) { PImage_FreeBitmap(wbmp); }
+            _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                    "VP8L red WebP decode failed (%dx%d)", ww, wh);
+            goto done;
+        }
+        PImage_FreeBitmap(wbmp);
+        wbmp = NULL;
+
+        if (PImage_CreateBitmapFromMemory(
+                (const char *) g_compat1396_webp_vp8_blue,
+                (int) sizeof(g_compat1396_webp_vp8_blue), &wbmp) != PIMAGE_OK ||
+                wbmp == NULL ||
+                PImage_BitmapGetInfo(wbmp, &ww, &wh) != PIMAGE_OK ||
+                ww != 4 || wh != 4) {
+            if (wbmp != NULL) { PImage_FreeBitmap(wbmp); }
+            _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                    "VP8 blue WebP decode failed (%dx%d)", ww, wh);
+            goto done;
+        }
+        PImage_FreeBitmap(wbmp);
+        wbmp = NULL;
+
+        if (PImage_CreateBitmapFromMemory((const char *) k_bad_webp,
+                (int) sizeof(k_bad_webp), &wbmp) == PIMAGE_OK || wbmp != NULL) {
+            if (wbmp != NULL) { PImage_FreeBitmap(wbmp); }
+            strcpy(g_compat1396_error, "corrupt WebP did not fail closed");
+            goto done;
+        }
+
+        doc10 = PCore_ParseHTML(k_html10, (unsigned int) strlen(k_html10));
+        if (doc10 == NULL) {
+            strcpy(g_compat1396_error, "doc10 parse failed");
+            goto done;
+        }
+        PCore_SetDeviceViewport(480, 640, 96);
+        if (PCore_StyleDocument(doc10, NULL) != 0 ||
+                PCore_FetchImageResources(doc10, compat1396_webp_fetch,
+                        compat1396_webp_free, NULL, &found, &fetched) != 0 ||
+                found != 3 || fetched != 3 ||
+                PCore_LayoutDocument(doc10, 480, 640) != 0) {
+            _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                    "doc10 WebP/lazy fetch failed (found=%d fetched=%d)",
+                    found, fetched);
+            goto done;
+        }
+        PCore_PaintDocument(doc10, dc, 0, 0);
+        if (!compat1396_rect(doc10, "wpic", &x1, &y1, &w1, &h1)) {
+            strcpy(g_compat1396_error, "doc10 wpic rect missing");
+            goto done;
+        }
+        px = GetPixel(dc, x1 + 12, y1 + 12);
+        if (GetRValue(px) < 180 || GetGValue(px) > 80 || GetBValue(px) > 80) {
+            _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                    "doc10 picture WebP pixel mismatch: 0x%06lx",
+                    (unsigned long) px);
+            goto done;
+        }
+        if (!compat1396_rect(doc10, "l1", &x1, &y1, &w1, &h1)) {
+            strcpy(g_compat1396_error, "doc10 l1 rect missing");
+            goto done;
+        }
+        px = GetPixel(dc, x1 + 12, y1 + 12);
+        if (GetRValue(px) < 180 || GetGValue(px) > 80 || GetBValue(px) > 80) {
+            _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                    "doc10 data-src WebP pixel mismatch: 0x%06lx",
+                    (unsigned long) px);
+            goto done;
+        }
+        if (!compat1396_rect(doc10, "l2", &x1, &y1, &w1, &h1)) {
+            strcpy(g_compat1396_error, "doc10 l2 rect missing");
+            goto done;
+        }
+        px = GetPixel(dc, x1 + 12, y1 + 12);
+        if (GetBValue(px) < 170 || GetRValue(px) > 70) {
+            int wx = 0, wy = 0, ww2 = 0, wh2 = 0;
+            int lx = 0, ly = 0, lw2 = 0, lh2 = 0;
+            compat1396_rect(doc10, "wpic", &wx, &wy, &ww2, &wh2);
+            compat1396_rect(doc10, "l1", &lx, &ly, &lw2, &lh2);
+            _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                    "doc10 data-original WebP pixel mismatch: 0x%06lx wpic=(%d,%d %dx%d) l1=(%d,%d %dx%d) l2=(%d,%d %dx%d)",
+                    (unsigned long) px, wx, wy, ww2, wh2, lx, ly, lw2, lh2,
+                    x1, y1, w1, h1);
+            goto done;
+        }
+    }
+
     ok = 1;
 
 done:
@@ -1452,6 +1624,7 @@ done:
     if (bmp != NULL) { DeleteObject(bmp); }
     if (dc != NULL) { DeleteDC(dc); }
     if (screen != NULL) { ReleaseDC(NULL, screen); }
+    if (doc10 != NULL) { PCore_FreeDocument(doc10); }
     if (doc9 != NULL) { PCore_FreeDocument(doc9); }
     if (doc8 != NULL) { PCore_FreeDocument(doc8); }
     if (doc7 != NULL) { PCore_FreeDocument(doc7); }

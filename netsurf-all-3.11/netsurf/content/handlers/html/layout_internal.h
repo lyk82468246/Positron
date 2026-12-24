@@ -489,9 +489,15 @@ static inline void layout_find_dimensions(
 				if (css_computed_position(box->style) ==
 						CSS_POSITION_ABSOLUTE &&
 						box->parent) {
-					/* Box is absolutely positioned */
-					assert(box->float_container);
-					containing_block = box->float_container;
+					/* Box is absolutely positioned; during flex/grid
+					 * pre-passes float_container may not yet be bound. */
+					containing_block = box->float_container ?
+							box->float_container :
+							box->parent;
+					while (containing_block != NULL &&
+							containing_block->style == NULL) {
+						containing_block = containing_block->parent;
+					}
 				} else if (box->float_container &&
 					css_computed_position(box->style) !=
 						CSS_POSITION_ABSOLUTE &&
@@ -517,13 +523,15 @@ static inline void layout_find_dimensions(
 					containing_block = box->parent->parent;
 				}
 
-				if (containing_block) {
+				if (containing_block && containing_block->style) {
 					css_fixed f = 0;
 					css_unit u = CSS_UNIT_PX;
 
 					cbhtype = css_computed_height(
 							containing_block->style,
 							&f, &u);
+				} else {
+					containing_block = NULL;
 				}
 
 				if (containing_block &&

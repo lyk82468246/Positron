@@ -400,6 +400,24 @@ hubbub_error process_start_tag(hubbub_treebuilder *treebuilder,
 			type == TD || type == TFOOT || type == TH ||
 			type == THEAD || type == TR) {
 		/** \todo parse error */
+	} else if (type == UNKNOWN &&
+			((token->data.tag.name.len == 6 &&
+			  (token->data.tag.name.ptr[0] == 's' || token->data.tag.name.ptr[0] == 'S') &&
+			  (token->data.tag.name.ptr[1] == 'o' || token->data.tag.name.ptr[1] == 'O') &&
+			  (token->data.tag.name.ptr[2] == 'u' || token->data.tag.name.ptr[2] == 'U') &&
+			  (token->data.tag.name.ptr[3] == 'r' || token->data.tag.name.ptr[3] == 'R') &&
+			  (token->data.tag.name.ptr[4] == 'c' || token->data.tag.name.ptr[4] == 'C') &&
+			  (token->data.tag.name.ptr[5] == 'e' || token->data.tag.name.ptr[5] == 'E')) ||
+			 (token->data.tag.name.len == 5 &&
+			  (token->data.tag.name.ptr[0] == 't' || token->data.tag.name.ptr[0] == 'T') &&
+			  (token->data.tag.name.ptr[1] == 'r' || token->data.tag.name.ptr[1] == 'R') &&
+			  (token->data.tag.name.ptr[2] == 'a' || token->data.tag.name.ptr[2] == 'A') &&
+			  (token->data.tag.name.ptr[3] == 'c' || token->data.tag.name.ptr[3] == 'C') &&
+			  (token->data.tag.name.ptr[4] == 'k' || token->data.tag.name.ptr[4] == 'K')))) {
+		/* HTML5 void elements <source> and <track> must not be pushed onto the
+		 * open element stack, otherwise </picture> pops <source> and leaves
+		 * <picture> open for the rest of the document. */
+		err = insert_element(treebuilder, &token->data.tag, false);
 	} else {
 		err = process_phrasing_in_body(treebuilder, token);
 	}
@@ -473,6 +491,21 @@ hubbub_error process_end_tag(hubbub_treebuilder *treebuilder,
 			(treebuilder->context.enable_scripting && 
 					type == NOSCRIPT)) {
 		/** \todo parse error */
+	} else if (type == UNKNOWN &&
+			((token->data.tag.name.len == 6 &&
+			  (token->data.tag.name.ptr[0] == 's' || token->data.tag.name.ptr[0] == 'S') &&
+			  (token->data.tag.name.ptr[1] == 'o' || token->data.tag.name.ptr[1] == 'O') &&
+			  (token->data.tag.name.ptr[2] == 'u' || token->data.tag.name.ptr[2] == 'U') &&
+			  (token->data.tag.name.ptr[3] == 'r' || token->data.tag.name.ptr[3] == 'R') &&
+			  (token->data.tag.name.ptr[4] == 'c' || token->data.tag.name.ptr[4] == 'C') &&
+			  (token->data.tag.name.ptr[5] == 'e' || token->data.tag.name.ptr[5] == 'E')) ||
+			 (token->data.tag.name.len == 5 &&
+			  (token->data.tag.name.ptr[0] == 't' || token->data.tag.name.ptr[0] == 'T') &&
+			  (token->data.tag.name.ptr[1] == 'r' || token->data.tag.name.ptr[1] == 'R') &&
+			  (token->data.tag.name.ptr[2] == 'a' || token->data.tag.name.ptr[2] == 'A') &&
+			  (token->data.tag.name.ptr[3] == 'c' || token->data.tag.name.ptr[3] == 'C') &&
+			  (token->data.tag.name.ptr[4] == 'k' || token->data.tag.name.ptr[4] == 'K')))) {
+		/* Ignore stray end tags for HTML5 void <source>/<track>. */
 	} else {
 		err = process_0generic_in_body(treebuilder, type);
 	}

@@ -7730,6 +7730,8 @@ static int pcore_image_source_type_supported(dom_string *type)
             pcore_image_source_token_equal(data + start, end - start,
             "image/jpeg") ||
             pcore_image_source_token_equal(data + start, end - start,
+            "image/webp") ||
+            pcore_image_source_token_equal(data + start, end - start,
             "image/gif") ||
             pcore_image_source_token_equal(data + start, end - start,
             "image/bmp")) {
@@ -8080,6 +8082,26 @@ int pcore_image_selected_source(dom_node *image, char *out_url,
         pcore_image_source_copy(dom_string_data(src),
                 dom_string_byte_length(src), out_url, url_capacity,
                 out_bytes);
+    } else if (srcset == NULL || dom_string_byte_length(srcset) == 0) {
+        static const char *const lazy_attrs[3] = {
+            "data-src", "data-original", "data-lazy-src"
+        };
+        int li;
+        for (li = 0; li < 3; li++) {
+            dom_string *lazy_val = NULL;
+            if (pcore_relation_attribute_value((dom_element *) image,
+                    lazy_attrs[li], &lazy_val) == 0 &&
+                    lazy_val != NULL) {
+                size_t lbytes = dom_string_byte_length(lazy_val);
+                if (lbytes > 0) {
+                    pcore_image_source_copy(dom_string_data(lazy_val),
+                            lbytes, out_url, url_capacity, out_bytes);
+                    dom_string_unref(lazy_val);
+                    break;
+                }
+                dom_string_unref(lazy_val);
+            }
+        }
     }
     if (srcset != NULL) {
         dom_string_unref(srcset);

@@ -109,7 +109,7 @@ ZIP 仅有界 STORE/DEFLATE；PXI 首装与 HTTP 完整正文 gzip 已接线。
 
 ## 图像与 SVG
 
-- 位图能力受 WM Imaging 与固定 libjpeg-turbo 版本限制，不宣称支持所有损坏或渐进编码边界。
+- 位图能力覆盖 WM Imaging/GDI+（BMP/PNG/JPEG/GIF）、固定 libjpeg-turbo 与固定 libwebp 1.4.0 纯 C 解码子集（VP8/VP8L/ALPH/VP8X/动图首帧 ANMF，不含 AVIF/动图播放），不宣称支持所有损坏或渐进编码边界；`<img>` 在缺 `src`/`srcset` 时支持 `data-src`/`data-original`/`data-lazy-src` 懒图兜底。
 - SVG 是 libsvgtiny 与 NanoSVG 的有限组合，不支持完整 SVG DOM、filter、完整像素级 mask/clipPath、animation、script、external resource、paint server 和任意文本排版（当前仅提供 `<mask>`/`<clipPath>` 定义剥离、alpha 渐变遮罩透明度近似与 `opacity` 属性穿透）。
 - 径向渐变焦点、spread method、复杂继承和部分 alpha 边界仍不完整。
 - WinWorld navbar 所需的 `rgba()` stroke、`stroke-opacity` 和三种 linecap 已由 Image/TEST1319 覆盖；这不代表完整 SVG/CSS cascade 或应用截图通过。

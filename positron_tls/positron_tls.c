@@ -798,10 +798,62 @@ static SOCKET ptls_tcp_connect(const char* host, int port,
     sa.sin_port   = htons((u_short)port);
     sa.sin_addr.s_addr = cached_addr;
 
-    if (connect(s, (struct sockaddr*)&sa, sizeof(sa)) == SOCKET_ERROR) {
-        ptls_set_error_wsa("connect() failed");
-        closesocket(s);
-        return INVALID_SOCKET;
+    /* Bound TCP connect to 10s and blocking reads/writes to 12s
+     * so a single blackholed host cannot stall a worker forever. */
+    {
+        u_long nb = 1;
+        int connected = 0;
+        DWORD io_timeout_ms = 12000;
+
+        if (ioctlsocket(s, FIONBIO, &nb) == 0) {
+            int rc = connect(s, (struct sockaddr*)&sa, sizeof(sa));
+            if (rc == 0) {
+                connected = 1;
+            } else {
+                int wsa = WSAGetLastError();
+                if (wsa == WSAEWOULDBLOCK || wsa == WSAEINPROGRESS) {
+                    fd_set wfds;
+                    fd_set efds;
+                    struct timeval tv;
+                    int sel;
+
+                    FD_ZERO(&wfds);
+                    FD_ZERO(&efds);
+                    FD_SET(s, &wfds);
+                    FD_SET(s, &efds);
+                    tv.tv_sec = 10;
+                    tv.tv_usec = 0;
+                    sel = select(0, NULL, &wfds, &efds, &tv);
+                    if (sel > 0 && FD_ISSET(s, &wfds) && !FD_ISSET(s, &efds)) {
+                        int so_err = 0;
+                        int so_len = sizeof(so_err);
+                        if (getsockopt(s, SOL_SOCKET, SO_ERROR,
+                                (char*)&so_err, &so_len) == 0 && so_err == 0) {
+                            connected = 1;
+                        } else {
+                            WSASetLastError(so_err != 0 ? so_err : WSAECONNREFUSED);
+                        }
+                    } else if (sel == 0) {
+                        WSASetLastError(WSAETIMEDOUT);
+                    }
+                }
+            }
+            nb = 0;
+            if (connected && ioctlsocket(s, FIONBIO, &nb) != 0) {
+                connected = 0;
+            }
+        } else if (connect(s, (struct sockaddr*)&sa, sizeof(sa)) == 0) {
+            connected = 1;
+        }
+        if (!connected) {
+            ptls_set_error_wsa("connect() failed");
+            closesocket(s);
+            return INVALID_SOCKET;
+        }
+        (void)setsockopt(s, SOL_SOCKET, SO_RCVTIMEO,
+                (const char*)&io_timeout_ms, sizeof(io_timeout_ms));
+        (void)setsockopt(s, SOL_SOCKET, SO_SNDTIMEO,
+                (const char*)&io_timeout_ms, sizeof(io_timeout_ms));
     }
     return s;
 }

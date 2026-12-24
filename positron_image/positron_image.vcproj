@@ -22,8 +22,8 @@
 			<Tool Name="VCWebServiceProxyGeneratorTool" />
 			<Tool Name="VCMIDLTool" />
 			<Tool Name="VCCLCompilerTool" ExecutionBucket="7" Optimization="0"
-				AdditionalIncludeDirectories=".;..\third_party\libjpeg-turbo;..\netsurf-all-3.11\libsvgtiny\include;..\compat"
-				PreprocessorDefinitions="_DEBUG;_WIN32_WCE=$(CEVER);UNDER_CE;$(PLATFORMDEFINES);WINCE;DEBUG;_WINDOWS;_USRDLL;POSITRON_IMAGE_EXPORTS;XML_STATIC;$(ARCHFAM);$(_ARCHFAM_);_UNICODE;UNICODE;_CRT_SECURE_NO_WARNINGS"
+				AdditionalIncludeDirectories=".;..\third_party\libjpeg-turbo;..\third_party\libwebp;..\netsurf-all-3.11\libsvgtiny\include;..\compat"
+				PreprocessorDefinitions="_DEBUG;_WIN32_WCE=$(CEVER);UNDER_CE;$(PLATFORMDEFINES);WINCE;DEBUG;_WINDOWS;_USRDLL;POSITRON_IMAGE_EXPORTS;XML_STATIC;HAVE_CONFIG_H;POSITRON_WEBP_LARGE_ALLOC;$(ARCHFAM);$(_ARCHFAM_);_UNICODE;UNICODE;_CRT_SECURE_NO_WARNINGS"
 				MinimalRebuild="true" RuntimeLibrary="1" UsePrecompiledHeader="0"
 				WarningLevel="3" DebugInformationFormat="3" CompileAs="1" />
 			<Tool Name="VCManagedResourceCompilerTool" />
@@ -61,8 +61,8 @@
 			<Tool Name="VCMIDLTool" />
 			<Tool Name="VCCLCompilerTool" ExecutionBucket="7" Optimization="2"
 				FavorSizeOrSpeed="2"
-				AdditionalIncludeDirectories=".;..\third_party\libjpeg-turbo;..\netsurf-all-3.11\libsvgtiny\include;..\compat"
-				PreprocessorDefinitions="NDEBUG;_WIN32_WCE=$(CEVER);UNDER_CE;$(PLATFORMDEFINES);WINCE;_WINDOWS;_USRDLL;POSITRON_IMAGE_EXPORTS;XML_STATIC;$(ARCHFAM);$(_ARCHFAM_);_UNICODE;UNICODE;_CRT_SECURE_NO_WARNINGS"
+				AdditionalIncludeDirectories=".;..\third_party\libjpeg-turbo;..\third_party\libwebp;..\netsurf-all-3.11\libsvgtiny\include;..\compat"
+				PreprocessorDefinitions="NDEBUG;_WIN32_WCE=$(CEVER);UNDER_CE;$(PLATFORMDEFINES);WINCE;_WINDOWS;_USRDLL;POSITRON_IMAGE_EXPORTS;XML_STATIC;HAVE_CONFIG_H;POSITRON_WEBP_LARGE_ALLOC;$(ARCHFAM);$(_ARCHFAM_);_UNICODE;UNICODE;_CRT_SECURE_NO_WARNINGS"
 				RuntimeLibrary="0" UsePrecompiledHeader="0" WarningLevel="3"
 				DebugInformationFormat="3" CompileAs="1" />
 			<Tool Name="VCManagedResourceCompilerTool" />
@@ -100,8 +100,8 @@
 			<Tool Name="VCWebServiceProxyGeneratorTool" />
 			<Tool Name="VCMIDLTool" />
 			<Tool Name="VCCLCompilerTool" Optimization="0"
-				AdditionalIncludeDirectories=".;..\third_party\libjpeg-turbo;..\netsurf-all-3.11\libsvgtiny\include;..\compat_win32"
-				PreprocessorDefinitions="_DEBUG;WIN32;DEBUG;_WINDOWS;_USRDLL;POSITRON_IMAGE_EXPORTS;XML_STATIC;_UNICODE;UNICODE;_CRT_SECURE_NO_WARNINGS"
+				AdditionalIncludeDirectories=".;..\third_party\libjpeg-turbo;..\third_party\libwebp;..\netsurf-all-3.11\libsvgtiny\include;..\compat_win32"
+				PreprocessorDefinitions="_DEBUG;WIN32;DEBUG;_WINDOWS;_USRDLL;POSITRON_IMAGE_EXPORTS;XML_STATIC;HAVE_CONFIG_H;POSITRON_WEBP_LARGE_ALLOC;_UNICODE;UNICODE;_CRT_SECURE_NO_WARNINGS"
 				MinimalRebuild="true" RuntimeLibrary="1" UsePrecompiledHeader="0"
 				WarningLevel="3" DebugInformationFormat="3" CompileAs="1" />
 			<Tool Name="VCManagedResourceCompilerTool" />
@@ -135,8 +135,8 @@
 			<Tool Name="VCMIDLTool" />
 			<Tool Name="VCCLCompilerTool" Optimization="2"
 				FavorSizeOrSpeed="2"
-				AdditionalIncludeDirectories=".;..\third_party\libjpeg-turbo;..\netsurf-all-3.11\libsvgtiny\include;..\compat_win32"
-				PreprocessorDefinitions="NDEBUG;WIN32;_WINDOWS;_USRDLL;POSITRON_IMAGE_EXPORTS;XML_STATIC;_UNICODE;UNICODE;_CRT_SECURE_NO_WARNINGS"
+				AdditionalIncludeDirectories=".;..\third_party\libjpeg-turbo;..\third_party\libwebp;..\netsurf-all-3.11\libsvgtiny\include;..\compat_win32"
+				PreprocessorDefinitions="NDEBUG;WIN32;_WINDOWS;_USRDLL;POSITRON_IMAGE_EXPORTS;XML_STATIC;HAVE_CONFIG_H;POSITRON_WEBP_LARGE_ALLOC;_UNICODE;UNICODE;_CRT_SECURE_NO_WARNINGS"
 				RuntimeLibrary="0" UsePrecompiledHeader="0" WarningLevel="3"
 				DebugInformationFormat="3" CompileAs="1" />
 			<Tool Name="VCManagedResourceCompilerTool" />
@@ -223,8 +223,41 @@
 		<File RelativePath=".\pimage_jpeg.h" />
 		<File RelativePath=".\pimage_arena.h" />
 		<File RelativePath=".\pimage_arena.c" />
+		<File RelativePath=".\pimage_webp.h" />
+		<File RelativePath=".\pimage_webp.c" />
 		<File RelativePath=".\positron_image.c" />
 		<File RelativePath=".\positron_image.h" />
+		<Filter Name="libwebp">
+			<File RelativePath="..\third_party\libwebp\src\dec\alpha_dec.c" />
+			<File RelativePath="..\third_party\libwebp\src\dec\buffer_dec.c" />
+			<File RelativePath="..\third_party\libwebp\src\dec\frame_dec.c" />
+			<File RelativePath="..\third_party\libwebp\src\dec\idec_dec.c" />
+			<File RelativePath="..\third_party\libwebp\src\dec\io_dec.c" />
+			<File RelativePath="..\third_party\libwebp\src\dec\quant_dec.c" />
+			<File RelativePath="..\third_party\libwebp\src\dec\tree_dec.c" />
+			<File RelativePath="..\third_party\libwebp\src\dec\vp8_dec.c" />
+			<File RelativePath="..\third_party\libwebp\src\dec\vp8l_dec.c" />
+			<File RelativePath="..\third_party\libwebp\src\dec\webp_dec.c" />
+			<File RelativePath="..\third_party\libwebp\src\dsp\alpha_processing.c" />
+			<File RelativePath="..\third_party\libwebp\src\dsp\cpu.c" />
+			<File RelativePath="..\third_party\libwebp\src\dsp\dec.c" />
+			<File RelativePath="..\third_party\libwebp\src\dsp\dec_clip_tables.c" />
+			<File RelativePath="..\third_party\libwebp\src\dsp\filters.c" />
+			<File RelativePath="..\third_party\libwebp\src\dsp\lossless.c" />
+			<File RelativePath="..\third_party\libwebp\src\dsp\rescaler.c" />
+			<File RelativePath="..\third_party\libwebp\src\dsp\upsampling.c" />
+			<File RelativePath="..\third_party\libwebp\src\dsp\yuv.c" />
+			<File RelativePath="..\third_party\libwebp\src\utils\bit_reader_utils.c" />
+			<File RelativePath="..\third_party\libwebp\src\utils\color_cache_utils.c" />
+			<File RelativePath="..\third_party\libwebp\src\utils\filters_utils.c" />
+			<File RelativePath="..\third_party\libwebp\src\utils\huffman_utils.c" />
+			<File RelativePath="..\third_party\libwebp\src\utils\palette.c" />
+			<File RelativePath="..\third_party\libwebp\src\utils\quant_levels_dec_utils.c" />
+			<File RelativePath="..\third_party\libwebp\src\utils\random_utils.c" />
+			<File RelativePath="..\third_party\libwebp\src\utils\rescaler_utils.c" />
+			<File RelativePath="..\third_party\libwebp\src\utils\thread_utils.c" />
+			<File RelativePath="..\third_party\libwebp\src\utils\utils.c" />
+		</Filter>
 	</Files>
 	<Globals />
 </VisualStudioProject>

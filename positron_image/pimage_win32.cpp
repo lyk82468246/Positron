@@ -14,6 +14,8 @@
 #include <string.h>
 
 #include "positron_image.h"
+#include "pimage_arena.h"
+#include "pimage_webp.h"
 
 typedef struct pimage_win32_bitmap {
     Gdiplus::Bitmap *bmp;
@@ -81,6 +83,22 @@ extern "C" PIMAGE_API int PImage_CreateBitmapFromMemory(const char *data,
         return PIMAGE_ERROR_ARGUMENT;
     }
     *out_bitmap = NULL;
+    if (pimage_webp_is_webp((const unsigned char *) data, (size_t) len)) {
+        unsigned char *bgra = NULL;
+        int w = 0;
+        int h = 0;
+        int rc = pimage_webp_decode_bgra((const unsigned char *) data,
+                (size_t) len, &bgra, &w, &h);
+        if (rc != PIMAGE_OK || bgra == NULL || w <= 0 || h <= 0) {
+            pimage_large_free(bgra);
+            w32_set_error(PIMAGE_BITMAP_STAGE_CREATE, E_FAIL);
+            return rc != PIMAGE_OK ? rc : PIMAGE_ERROR_PLATFORM;
+        }
+        rc = PImage_CreateBitmapFromPixels(bgra, w * h * 4, w, h, w * 4,
+                PIMAGE_PIXEL_BGRA32, out_bitmap);
+        pimage_large_free(bgra);
+        return rc;
+    }
     if (!w32_ensure_gdip()) {
         w32_set_error(PIMAGE_BITMAP_STAGE_FACTORY, E_FAIL);
         return PIMAGE_ERROR_PLATFORM;
