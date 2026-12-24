@@ -428,6 +428,34 @@ static int compat1396_webp_fetch(void *pw, const char *url,
     } else if (strcmp(url, "http://test.local/lazy2.webp") == 0) {
         src = g_compat1396_webp_vp8_blue;
         slen = (int) sizeof(g_compat1396_webp_vp8_blue);
+    } else if (strcmp(url, "http://test.local/rect8x2.bmp") == 0) {
+        /* 16x4 (4:1) 24-bit uncompressed BMP: left half red, right half blue. */
+        static const unsigned char k_bmp_hdr[54] = {
+            'B', 'M', 246, 0, 0, 0, 0, 0, 0, 0, 54, 0, 0, 0,
+            40, 0, 0, 0, 16, 0, 0, 0, 4, 0, 0, 0, 1, 0, 24, 0,
+            0, 0, 0, 0, 192, 0, 0, 0, 19, 11, 0, 0, 19, 11, 0, 0,
+            0, 0, 0, 0, 0, 0, 0, 0
+        };
+        int row, col;
+        unsigned char *p;
+        copy = (char *) malloc(246);
+        if (copy == NULL) {
+            return 1;
+        }
+        memcpy(copy, k_bmp_hdr, 54);
+        p = (unsigned char *) copy + 54;
+        for (row = 0; row < 4; row++) {
+            for (col = 0; col < 16; col++) {
+                if (col < 8) {
+                    *p++ = 0x10; *p++ = 0x10; *p++ = 0xee; /* red */
+                } else {
+                    *p++ = 0xee; *p++ = 0x10; *p++ = 0x10; /* blue */
+                }
+            }
+        }
+        *out_data = copy;
+        *out_len = 246;
+        return 0;
     } else {
         return 1;
     }
@@ -453,6 +481,7 @@ BOOL test1396_web_layout_compat(void)
     HANDLE doc8 = NULL;
     HANDLE doc9 = NULL;
     HANDLE doc10 = NULL;
+    HANDLE doc11 = NULL;
     HDC screen = NULL;
     HDC dc = NULL;
     HBITMAP bmp = NULL;
@@ -1617,6 +1646,187 @@ BOOL test1396_web_layout_compat(void)
         }
     }
 
+    /* 18. Round 10 real-site visual fidelity invariants:
+     *     - object-fit: contain (aspect preserved, letterboxed) & cover (clipped)
+     *     - background-size: contain & background: ... center/cover
+     *     - CSS SVG fill: <color> overriding presentation fill="none" on root
+     *       and child SVG elements */
+    {
+        static const char k_html11[] =
+            "<!doctype html><html><head><style>"
+            "html,body{margin:0;padding:0;background:#ffffff;}"
+            "#ofc,#ofv,#bgc,#bgv{display:block;width:40px;height:40px;"
+            "margin:10px 0 0 20px;background:#eeeeee;}"
+            "#ofc{object-fit:contain;}"
+            "#ofv{object-fit:cover;}"
+            "#bgc{background-image:url(http://test.local/rect8x2.bmp);"
+            "background-repeat:no-repeat;background-position:center;"
+            "background-size:contain;}"
+            "#bgv{background:#eeeeee url(http://test.local/rect8x2.bmp) "
+            "no-repeat center/cover;}"
+            ".sfill{fill:#cc2222;}"
+            ".cfill{fill:#2244cc;}"
+            "#svgwrap{margin:10px 0 0 20px;width:40px;height:40px;}"
+            "</style></head><body>"
+            "<img id='ofc' src='http://test.local/rect8x2.bmp'>"
+            "<img id='ofv' src='http://test.local/rect8x2.bmp'>"
+            "<div id='bgc'></div>"
+            "<div id='bgv'></div>"
+            "<div id='svgwrap'><svg id='svg1' width='40' height='40' "
+            "viewBox='0 0 40 40' fill='none' class='sfill'>"
+            "<rect x='0' y='0' width='20' height='40'/>"
+            "<rect class='cfill' x='20' y='0' width='20' height='40'/>"
+            "</svg></div>"
+            "</body></html>";
+        int found = 0, fetched = 0;
+
+        doc11 = PCore_ParseHTML(k_html11, (unsigned int) strlen(k_html11));
+        if (doc11 == NULL) {
+            strcpy(g_compat1396_error, "doc11 parse failed");
+            goto done;
+        }
+        PCore_SetDeviceViewport(480, 640, 96);
+        if (PCore_StyleDocument(doc11, NULL) != 0 ||
+                PCore_FetchImageResources(doc11, compat1396_webp_fetch,
+                        compat1396_webp_free, NULL, &found, &fetched) != 0 ||
+                found < 2 || fetched < 2 ||
+                PCore_LayoutDocument(doc11, 480, 640) != 0) {
+            _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                    "doc11 fetch/layout failed (found=%d fetched=%d)",
+                    found, fetched);
+            goto done;
+        }
+        PCore_PaintDocument(doc11, dc, 0, 0);
+
+        /* object-fit: contain (4:1 image inside 40x40 -> 40x10 centered at y+15..y+25) */
+        if (!compat1396_rect(doc11, "ofc", &x1, &y1, &w1, &h1)) {
+            strcpy(g_compat1396_error, "doc11 ofc rect missing");
+            goto done;
+        }
+        px = GetPixel(dc, x1 + 20, y1 + 4);
+        if (GetRValue(px) < 200 || GetGValue(px) < 200 || GetBValue(px) < 200) {
+            _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                    "doc11 object-fit:contain missing top letterbox: 0x%06lx",
+                    (unsigned long) px);
+            goto done;
+        }
+        px = GetPixel(dc, x1 + 10, y1 + 20);
+        if (GetRValue(px) < 180 || GetGValue(px) > 60 || GetBValue(px) > 60) {
+            _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                    "doc11 object-fit:contain left red mismatch: 0x%06lx",
+                    (unsigned long) px);
+            goto done;
+        }
+        px = GetPixel(dc, x1 + 30, y1 + 20);
+        if (GetBValue(px) < 180 || GetRValue(px) > 60 || GetGValue(px) > 60) {
+            _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                    "doc11 object-fit:contain right blue mismatch: 0x%06lx",
+                    (unsigned long) px);
+            goto done;
+        }
+
+        /* object-fit: cover (4:1 image inside 40x40 -> 160x40 clipped to 40x40) */
+        if (!compat1396_rect(doc11, "ofv", &x1, &y1, &w1, &h1)) {
+            strcpy(g_compat1396_error, "doc11 ofv rect missing");
+            goto done;
+        }
+        px = GetPixel(dc, x1 + 5, y1 + 5);
+        if (GetRValue(px) < 180 || GetGValue(px) > 60 || GetBValue(px) > 60) {
+            _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                    "doc11 object-fit:cover top-left not filled red: 0x%06lx",
+                    (unsigned long) px);
+            goto done;
+        }
+        px = GetPixel(dc, x1 + 35, y1 + 5);
+        if (GetBValue(px) < 180 || GetRValue(px) > 60 || GetGValue(px) > 60) {
+            _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                    "doc11 object-fit:cover top-right not filled blue: 0x%06lx",
+                    (unsigned long) px);
+            goto done;
+        }
+        px = GetPixel(dc, x1 - 6, y1 + 20);
+        if (GetRValue(px) < 230 || GetGValue(px) < 230 || GetBValue(px) < 230) {
+            _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                    "doc11 object-fit:cover bled left outside box: 0x%06lx",
+                    (unsigned long) px);
+            goto done;
+        }
+        px = GetPixel(dc, x1 + 46, y1 + 20);
+        if (GetRValue(px) < 230 || GetGValue(px) < 230 || GetBValue(px) < 230) {
+            _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                    "doc11 object-fit:cover bled right outside box: 0x%06lx",
+                    (unsigned long) px);
+            goto done;
+        }
+
+        /* background-size: contain */
+        if (!compat1396_rect(doc11, "bgc", &x1, &y1, &w1, &h1)) {
+            strcpy(g_compat1396_error, "doc11 bgc rect missing");
+            goto done;
+        }
+        px = GetPixel(dc, x1 + 20, y1 + 4);
+        if (GetRValue(px) < 200 || GetGValue(px) < 200 || GetBValue(px) < 200) {
+            _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                    "doc11 background-size:contain missing top letterbox: 0x%06lx",
+                    (unsigned long) px);
+            goto done;
+        }
+        px = GetPixel(dc, x1 + 10, y1 + 20);
+        if (GetRValue(px) < 180 || GetGValue(px) > 60 || GetBValue(px) > 60) {
+            _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                    "doc11 background-size:contain left red mismatch: 0x%06lx",
+                    (unsigned long) px);
+            goto done;
+        }
+        px = GetPixel(dc, x1 + 30, y1 + 20);
+        if (GetBValue(px) < 180 || GetRValue(px) > 60 || GetGValue(px) > 60) {
+            _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                    "doc11 background-size:contain right blue mismatch: 0x%06lx",
+                    (unsigned long) px);
+            goto done;
+        }
+
+        /* background: ... center/cover */
+        if (!compat1396_rect(doc11, "bgv", &x1, &y1, &w1, &h1)) {
+            strcpy(g_compat1396_error, "doc11 bgv rect missing");
+            goto done;
+        }
+        px = GetPixel(dc, x1 + 5, y1 + 5);
+        if (GetRValue(px) < 180 || GetGValue(px) > 60 || GetBValue(px) > 60) {
+            _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                    "doc11 background center/cover top-left not red: 0x%06lx",
+                    (unsigned long) px);
+            goto done;
+        }
+        px = GetPixel(dc, x1 + 46, y1 + 20);
+        if (GetRValue(px) < 230 || GetGValue(px) < 230 || GetBValue(px) < 230) {
+            _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                    "doc11 background center/cover bled outside box: 0x%06lx",
+                    (unsigned long) px);
+            goto done;
+        }
+
+        /* CSS SVG fill overriding fill='none' on root <svg> and child <rect> */
+        if (!compat1396_rect(doc11, "svgwrap", &x1, &y1, &w1, &h1)) {
+            strcpy(g_compat1396_error, "doc11 svgwrap rect missing");
+            goto done;
+        }
+        px = GetPixel(dc, x1 + 10, y1 + 20);
+        if (GetRValue(px) < 170 || GetGValue(px) > 70 || GetBValue(px) > 70) {
+            _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                    "doc11 CSS SVG root fill override failed: 0x%06lx",
+                    (unsigned long) px);
+            goto done;
+        }
+        px = GetPixel(dc, x1 + 30, y1 + 20);
+        if (GetBValue(px) < 170 || GetRValue(px) > 70) {
+            _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                    "doc11 CSS SVG child fill override failed: 0x%06lx",
+                    (unsigned long) px);
+            goto done;
+        }
+    }
+
     ok = 1;
 
 done:
@@ -1624,6 +1834,7 @@ done:
     if (bmp != NULL) { DeleteObject(bmp); }
     if (dc != NULL) { DeleteDC(dc); }
     if (screen != NULL) { ReleaseDC(NULL, screen); }
+    if (doc11 != NULL) { PCore_FreeDocument(doc11); }
     if (doc10 != NULL) { PCore_FreeDocument(doc10); }
     if (doc9 != NULL) { PCore_FreeDocument(doc9); }
     if (doc8 != NULL) { PCore_FreeDocument(doc8); }

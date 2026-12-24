@@ -3159,6 +3159,7 @@ static int pcore_value_rewrite_bg_size_slash(const char *css, unsigned int len,
     unsigned int depth = 0U;
     int quote = 0;
     int stripped = 0;
+    const char *bg_size_kw = NULL;
 
     if (!pcore_value_ci_word(css, len, i, "background", 10U)) {
         return 0;
@@ -3233,11 +3234,13 @@ static int pcore_value_rewrite_bg_size_slash(const char *css, unsigned int len,
                 if (pcore_value_ci_word(css, vend, s, "cover", 5U)) {
                     s += 5U;
                     tokens++;
+                    bg_size_kw = "right";
                     break;
                 }
                 if (pcore_value_ci_word(css, vend, s, "contain", 7U)) {
                     s += 7U;
                     tokens++;
+                    bg_size_kw = "left";
                     break;
                 }
                 if (pcore_value_ci_word(css, vend, s, "auto", 4U)) {
@@ -3251,6 +3254,10 @@ static int pcore_value_rewrite_bg_size_slash(const char *css, unsigned int len,
                             css[tend] != ',' && css[tend] != ';' &&
                             css[tend] != '}' && css[tend] != '!') {
                         tend++;
+                    }
+                    if (tend - s == 4U && memcmp(css + s, "100%", 4U) == 0 &&
+                            bg_size_kw == NULL) {
+                        bg_size_kw = "always";
                     }
                     s = tend;
                     tokens++;
@@ -3273,10 +3280,190 @@ static int pcore_value_rewrite_bg_size_slash(const char *css, unsigned int len,
     if (!stripped) {
         return 0;
     }
+    if (bg_size_kw != NULL) {
+        char extra[48];
+        int en = _snprintf(extra, sizeof(extra) - 1, ";break-after:%s",
+                bg_size_kw);
+        if (en > 0 && opos + (unsigned int) en < out_cap) {
+            memcpy(out + opos, extra, (unsigned int) en);
+            opos += (unsigned int) en;
+        }
+    }
     out[opos] = '\0';
     *out_len = opos;
     *out_close = vend - 1U;
     return 1;
+}
+
+/* Lower modern visual CSS declarations into unused non-inherited LibCSS 0.9.2
+ * properties so full selector specificity, @media, !important, and CSS cache
+ * semantics are preserved:
+ *   object-fit      -> break-before (auto/left/right/avoid/always)
+ *   background-size -> break-after  (auto/left/right/always/page/column)
+ *   fill            -> column-rule-style + column-rule-color */
+static int pcore_value_rewrite_visual_compat(const char *css, unsigned int len,
+        unsigned int i, char *out, unsigned int out_cap,
+        unsigned int *out_len, unsigned int *out_close)
+{
+    unsigned int p;
+    unsigned int vend;
+    unsigned int vtrim;
+    int important = 0;
+
+    if (pcore_value_ci_word(css, len, i, "object-fit", 10U)) {
+        const char *mapped = NULL;
+        int n;
+        p = i + 10U;
+        while (p < len && pcore_value_space(css[p])) { p++; }
+        if (p >= len || css[p] != ':') { return 0; }
+        p++;
+        while (p < len && pcore_value_space(css[p])) { p++; }
+        vend = p;
+        while (vend < len && css[vend] != ';' && css[vend] != '}') { vend++; }
+        vtrim = vend;
+        while (vtrim > p && pcore_value_space(css[vtrim - 1U])) { vtrim--; }
+        if (vtrim >= p + 10U) {
+            unsigned int imp = vtrim;
+            while (imp > p && css[imp - 1U] != '!') { imp--; }
+            if (imp > p && css[imp - 1U] == '!') {
+                unsigned int kw = imp;
+                while (kw < vtrim && pcore_value_space(css[kw])) { kw++; }
+                if (pcore_value_ci_word(css, vtrim, kw, "important", 9U)) {
+                    important = 1;
+                    vtrim = imp - 1U;
+                    while (vtrim > p && pcore_value_space(css[vtrim - 1U])) {
+                        vtrim--;
+                    }
+                }
+            }
+        }
+        if (pcore_value_ci_word(css, vtrim, p, "contain", 7U)) {
+            mapped = "left";
+        } else if (pcore_value_ci_word(css, vtrim, p, "cover", 5U)) {
+            mapped = "right";
+        } else if (pcore_value_ci_word(css, vtrim, p, "none", 4U)) {
+            mapped = "avoid";
+        } else if (pcore_value_ci_word(css, vtrim, p, "scale-down", 10U)) {
+            mapped = "always";
+        } else if (pcore_value_ci_word(css, vtrim, p, "fill", 4U)) {
+            mapped = "auto";
+        } else {
+            return 0;
+        }
+        n = _snprintf(out, out_cap - 1U, "break-before:%s%s", mapped,
+                important ? " !important" : "");
+        if (n <= 0 || (unsigned int) n >= out_cap) { return 0; }
+        out[n] = '\0';
+        *out_len = (unsigned int) n;
+        *out_close = vend - 1U;
+        return 1;
+    }
+
+    if (pcore_value_ci_word(css, len, i, "background-size", 15U)) {
+        const char *mapped = NULL;
+        pcore_sel_span toks[4];
+        int ntoks;
+        int n;
+        p = i + 15U;
+        while (p < len && pcore_value_space(css[p])) { p++; }
+        if (p >= len || css[p] != ':') { return 0; }
+        p++;
+        while (p < len && pcore_value_space(css[p])) { p++; }
+        vend = p;
+        while (vend < len && css[vend] != ';' && css[vend] != '}') { vend++; }
+        ntoks = pcore_split_decl_tokens(css + p, vend - p, toks, 4, &important);
+        if (ntoks < 1) { return 0; }
+        if (ntoks == 1) {
+            const char *t0 = css + p + toks[0].start;
+            unsigned int l0 = toks[0].len;
+            if (l0 == 7U && pcore_value_ci_word(t0, l0, 0U, "contain", 7U)) {
+                mapped = "left";
+            } else if (l0 == 5U && pcore_value_ci_word(t0, l0, 0U, "cover", 5U)) {
+                mapped = "right";
+            } else if (l0 == 4U && pcore_value_ci_word(t0, l0, 0U, "auto", 4U)) {
+                mapped = "auto";
+            } else if (l0 == 4U && memcmp(t0, "100%", 4U) == 0) {
+                mapped = "page";
+            }
+        } else if (ntoks == 2) {
+            const char *t0 = css + p + toks[0].start;
+            unsigned int l0 = toks[0].len;
+            const char *t1 = css + p + toks[1].start;
+            unsigned int l1 = toks[1].len;
+            int w100 = (l0 == 4U && memcmp(t0, "100%", 4U) == 0);
+            int h100 = (l1 == 4U && memcmp(t1, "100%", 4U) == 0);
+            int wauto = (l0 == 4U && pcore_value_ci_word(t0, l0, 0U, "auto", 4U));
+            int hauto = (l1 == 4U && pcore_value_ci_word(t1, l1, 0U, "auto", 4U));
+            if (w100 && h100) { mapped = "always"; }
+            else if (w100 && hauto) { mapped = "page"; }
+            else if (wauto && h100) { mapped = "column"; }
+            else if (wauto && hauto) { mapped = "auto"; }
+        }
+        if (mapped == NULL) { return 0; }
+        n = _snprintf(out, out_cap - 1U, "break-after:%s%s", mapped,
+                important ? " !important" : "");
+        if (n <= 0 || (unsigned int) n >= out_cap) { return 0; }
+        out[n] = '\0';
+        *out_len = (unsigned int) n;
+        *out_close = vend - 1U;
+        return 1;
+    }
+
+    if (pcore_value_ci_word(css, len, i, "fill", 4U)) {
+        int n;
+        p = i + 4U;
+        while (p < len && pcore_value_space(css[p])) { p++; }
+        if (p >= len || css[p] != ':') { return 0; }
+        vtrim = p + 1U;
+        while (vtrim < len && pcore_value_space(css[vtrim])) { vtrim++; }
+        vend = vtrim;
+        while (vend < len && css[vend] != ';' && css[vend] != '}') { vend++; }
+        {
+            unsigned int te = vend;
+            while (te > vtrim && pcore_value_space(css[te - 1U])) { te--; }
+            if (te >= vtrim + 10U) {
+                unsigned int imp = te;
+                while (imp > vtrim && css[imp - 1U] != '!') { imp--; }
+                if (imp > vtrim && css[imp - 1U] == '!') {
+                    unsigned int kw = imp;
+                    while (kw < te && pcore_value_space(css[kw])) { kw++; }
+                    if (pcore_value_ci_word(css, te, kw, "important", 9U)) {
+                        important = 1;
+                        te = imp - 1U;
+                        while (te > vtrim && pcore_value_space(css[te - 1U])) {
+                            te--;
+                        }
+                    }
+                }
+            }
+            if (te <= vtrim) { return 0; }
+            if (te - vtrim == 4U &&
+                    pcore_value_ci_word(css, te, vtrim, "none", 4U)) {
+                n = _snprintf(out, out_cap - 1U, "column-rule-style:hidden%s",
+                        important ? " !important" : "");
+                if (n <= 0 || (unsigned int) n >= out_cap) { return 0; }
+                out[n] = '\0';
+                *out_len = (unsigned int) n;
+                *out_close = vend - 1U;
+                return 1;
+            }
+            if (pcore_value_ci_word(css, te, vtrim, "url", 3U)) {
+                return 0;
+            }
+        }
+        /* Prefix-only rewrite so color functions (oklch/rgb/hsl/light-dark)
+         * after the colon still pass through the main value loop unchanged. */
+        n = _snprintf(out, out_cap - 1U,
+                "column-rule-style:solid%s;column-rule-color:",
+                important ? " !important" : "");
+        if (n <= 0 || (unsigned int) n >= out_cap) { return 0; }
+        out[n] = '\0';
+        *out_len = (unsigned int) n;
+        *out_close = p;
+        return 1;
+    }
+
+    return 0;
 }
 
 char *pcore_css_compat_values(const char *css, unsigned int len,
@@ -3453,7 +3640,17 @@ char *pcore_css_compat_values(const char *css, unsigned int len,
                      (css[scan + 1U] == 'a' || css[scan + 1U] == 'A') &&
                      (css[scan + 2U] == 'c' || css[scan + 2U] == 'C') &&
                      (css[scan + 3U] == 'k' || css[scan + 3U] == 'K') &&
-                     (css[scan + 4U] == 'g' || css[scan + 4U] == 'G')))) {
+                     (css[scan + 4U] == 'g' || css[scan + 4U] == 'G')) ||
+                    ((ch == 'o' || ch == 'O') &&
+                     (css[scan + 1U] == 'b' || css[scan + 1U] == 'B') &&
+                     (css[scan + 2U] == 'j' || css[scan + 2U] == 'J') &&
+                     (css[scan + 3U] == 'e' || css[scan + 3U] == 'E') &&
+                     (css[scan + 4U] == 'c' || css[scan + 4U] == 'C')) ||
+                    ((ch == 'f' || ch == 'F') &&
+                     (css[scan + 1U] == 'i' || css[scan + 1U] == 'I') &&
+                     (css[scan + 2U] == 'l' || css[scan + 2U] == 'L') &&
+                     (css[scan + 3U] == 'l' || css[scan + 3U] == 'L') &&
+                     (css[scan + 4U] == ':' || css[scan + 4U] == ' ')))) {
                 has_fn = 1;
                 break;
             }
@@ -3642,6 +3839,10 @@ char *pcore_css_compat_values(const char *css, unsigned int len,
                 converted = 1;
             } else if (pcore_value_at_decl_start(css, i) &&
                     pcore_value_rewrite_bg_size_slash(css, len, i, replacement,
+                            sizeof(replacement), &replacement_len, &close)) {
+                converted = 1;
+            } else if (pcore_value_at_decl_start(css, i) &&
+                    pcore_value_rewrite_visual_compat(css, len, i, replacement,
                             sizeof(replacement), &replacement_len, &close)) {
                 converted = 1;
             } else if (pcore_value_at_decl_start(css, i) &&

@@ -236,6 +236,123 @@ static void html_redraw_fit_svg_background(
 	*draw_height = fitted_height;
 }
 
+/* Apply bounded CSS background-size (encoded via unused break-after carrier):
+ *   LEFT=contain, RIGHT=cover, ALWAYS=100% 100%, PAGE=100% auto, COLUMN=auto 100% */
+static int html_redraw_apply_bg_size(const css_computed_style *style,
+		struct hlcache_handle *content, int area_w, int area_h,
+		float scale, int *draw_w, int *draw_h)
+{
+	uint8_t mode;
+	int nat_w;
+	int nat_h;
+
+	if (style == NULL || content == NULL || area_w <= 0 || area_h <= 0 ||
+			draw_w == NULL || draw_h == NULL) {
+		return 0;
+	}
+	mode = css_computed_break_after(style);
+	if (mode == CSS_BREAK_AFTER_AUTO || mode == CSS_BREAK_AFTER_INHERIT) {
+		return 0;
+	}
+	nat_w = html_redraw_scaled_dimension(content_get_width(content), scale);
+	nat_h = html_redraw_scaled_dimension(content_get_height(content), scale);
+	if (nat_w <= 0 || nat_h <= 0) {
+		return 0;
+	}
+	if (mode == CSS_BREAK_AFTER_ALWAYS) {
+		*draw_w = area_w;
+		*draw_h = area_h;
+		return 1;
+	}
+	if (mode == CSS_BREAK_AFTER_PAGE) {
+		*draw_w = area_w;
+		*draw_h = html_redraw_round_dimension(
+				(double) area_w * (double) nat_h / (double) nat_w);
+		if (*draw_h <= 0) { *draw_h = 1; }
+		return 1;
+	}
+	if (mode == CSS_BREAK_AFTER_COLUMN) {
+		*draw_h = area_h;
+		*draw_w = html_redraw_round_dimension(
+				(double) area_h * (double) nat_w / (double) nat_h);
+		if (*draw_w <= 0) { *draw_w = 1; }
+		return 1;
+	}
+	if (mode == CSS_BREAK_AFTER_LEFT || mode == CSS_BREAK_AFTER_RIGHT) {
+		double sx = (double) area_w / (double) nat_w;
+		double sy = (double) area_h / (double) nat_h;
+		double s = (mode == CSS_BREAK_AFTER_LEFT) ?
+				(sx < sy ? sx : sy) : (sx > sy ? sx : sy);
+		*draw_w = html_redraw_round_dimension((double) nat_w * s);
+		*draw_h = html_redraw_round_dimension((double) nat_h * s);
+		if (*draw_w <= 0) { *draw_w = 1; }
+		if (*draw_h <= 0) { *draw_h = 1; }
+		return 1;
+	}
+	return 0;
+}
+
+/* Apply bounded CSS object-fit on replaced images (encoded via unused
+ * break-before carrier: LEFT=contain, RIGHT=cover, AVOID=none, ALWAYS=scale-down).
+ * Returns 1 when the drawn rect can exceed the box and needs clipping. */
+static int html_redraw_apply_object_fit(const css_computed_style *style,
+		struct hlcache_handle *obj, float scale,
+		int *x, int *y, int *w, int *h)
+{
+	uint8_t mode;
+	int box_w;
+	int box_h;
+	int nat_w;
+	int nat_h;
+	int dw;
+	int dh;
+
+	if (style == NULL || obj == NULL || x == NULL || y == NULL ||
+			w == NULL || h == NULL || *w <= 0 || *h <= 0) {
+		return 0;
+	}
+	mode = css_computed_break_before(style);
+	if (mode == CSS_BREAK_BEFORE_AUTO || mode == CSS_BREAK_BEFORE_INHERIT) {
+		return 0;
+	}
+	nat_w = html_redraw_scaled_dimension(content_get_width(obj), scale);
+	nat_h = html_redraw_scaled_dimension(content_get_height(obj), scale);
+	if (nat_w <= 0 || nat_h <= 0) {
+		return 0;
+	}
+	box_w = *w;
+	box_h = *h;
+	if (mode == CSS_BREAK_BEFORE_AVOID) {
+		dw = nat_w;
+		dh = nat_h;
+	} else if (mode == CSS_BREAK_BEFORE_LEFT ||
+			mode == CSS_BREAK_BEFORE_ALWAYS) {
+		double sx = (double) box_w / (double) nat_w;
+		double sy = (double) box_h / (double) nat_h;
+		double s = (sx < sy) ? sx : sy;
+		if (mode == CSS_BREAK_BEFORE_ALWAYS && s > 1.0) {
+			s = 1.0;
+		}
+		dw = html_redraw_round_dimension((double) nat_w * s);
+		dh = html_redraw_round_dimension((double) nat_h * s);
+	} else if (mode == CSS_BREAK_BEFORE_RIGHT) {
+		double sx = (double) box_w / (double) nat_w;
+		double sy = (double) box_h / (double) nat_h;
+		double s = (sx > sy) ? sx : sy;
+		dw = html_redraw_round_dimension((double) nat_w * s);
+		dh = html_redraw_round_dimension((double) nat_h * s);
+	} else {
+		return 0;
+	}
+	if (dw <= 0) { dw = 1; }
+	if (dh <= 0) { dh = 1; }
+	*x += (box_w - dw) / 2;
+	*y += (box_h - dh) / 2;
+	*w = dw;
+	*h = dh;
+	return (dw > box_w || dh > box_h) ? 1 : 0;
+}
+
 /**
  * Redraw a short text string, complete with highlighting
  * (for selection/search)
@@ -773,38 +890,48 @@ static bool html_redraw_background(int x, int y, struct box *box, float scale,
 			break;
 		}
 
-		/* handle background-position */
-		css_computed_background_position(background->style,
-				&hpos, &hunit, &vpos, &vunit);
-		if (hunit == CSS_UNIT_PCT) {
-			x += (width -
-				content_get_width(background->background)) *
-				scale * FIXTOFLT(hpos) / 100.;
-		} else {
-			x += (int) (FIXTOFLT(css_unit_len2device_px(
-					background->style, unit_len_ctx,
-					hpos, hunit)) * scale);
-		}
+		{
+			int area_w = html_redraw_scaled_dimension(width, scale);
+			int area_h = html_redraw_scaled_dimension(height, scale);
+			int has_bg_size;
 
-		if (vunit == CSS_UNIT_PCT) {
-			y += (height -
-				content_get_height(background->background)) *
-				scale * FIXTOFLT(vpos) / 100.;
-		} else {
-			y += (int) (FIXTOFLT(css_unit_len2device_px(
-					background->style, unit_len_ctx,
-					vpos, vunit)) * scale);
-		}
+			draw_width = html_redraw_scaled_dimension(
+					content_get_width(background->background), scale);
+			draw_height = html_redraw_scaled_dimension(
+					content_get_height(background->background), scale);
+			has_bg_size = html_redraw_apply_bg_size(background->style,
+					background->background, area_w, area_h, scale,
+					&draw_width, &draw_height);
 
-		draw_width = html_redraw_scaled_dimension(
-				content_get_width(background->background), scale);
-		draw_height = html_redraw_scaled_dimension(
-				content_get_height(background->background), scale);
-		html_redraw_fit_svg_background(background->background, repeat_x,
-				repeat_y, background_origin_x, background_origin_y,
-				html_redraw_scaled_dimension(width, scale),
-				html_redraw_scaled_dimension(height, scale), scale, &x, &y,
-				&draw_width, &draw_height);
+			/* handle background-position */
+			css_computed_background_position(background->style,
+					&hpos, &hunit, &vpos, &vunit);
+			if (hunit == CSS_UNIT_PCT) {
+				x += (int) ((double) (area_w - draw_width) *
+						FIXTOFLT(hpos) / 100.);
+			} else {
+				x += (int) (FIXTOFLT(css_unit_len2device_px(
+						background->style, unit_len_ctx,
+						hpos, hunit)) * scale);
+			}
+
+			if (vunit == CSS_UNIT_PCT) {
+				y += (int) ((double) (area_h - draw_height) *
+						FIXTOFLT(vpos) / 100.);
+			} else {
+				y += (int) (FIXTOFLT(css_unit_len2device_px(
+						background->style, unit_len_ctx,
+						vpos, vunit)) * scale);
+			}
+
+			if (!has_bg_size) {
+				html_redraw_fit_svg_background(background->background,
+						repeat_x, repeat_y,
+						background_origin_x, background_origin_y,
+						area_w, area_h, scale, &x, &y,
+						&draw_width, &draw_height);
+			}
+		}
 	}
 
 	/* special case for table rows as their background needs
@@ -949,6 +1076,8 @@ static bool html_redraw_inline_background(int x, int y, struct box *box,
 	bool repeat_y = false;
 	bool plot_colour = true;
 	bool plot_content;
+	int draw_width = 0;
+	int draw_height = 0;
 	css_fixed hpos = 0, vpos = 0;
 	css_unit hunit = CSS_UNIT_PX, vunit = CSS_UNIT_PX;
 	css_color bgcol;
@@ -986,13 +1115,21 @@ static bool html_redraw_inline_background(int x, int y, struct box *box,
 			break;
 		}
 
+		/* handle background-size (encoded in break_after) before position */
+		draw_width = html_redraw_scaled_dimension(
+				content_get_width(box->background), scale);
+		draw_height = html_redraw_scaled_dimension(
+				content_get_height(box->background), scale);
+		html_redraw_apply_bg_size(box->style, box->background,
+				b.x1 - b.x0, b.y1 - b.y0, scale,
+				&draw_width, &draw_height);
+
 		/* handle background-position */
 		css_computed_background_position(box->style,
 				&hpos, &hunit, &vpos, &vunit);
 		if (hunit == CSS_UNIT_PCT) {
-			x += (b.x1 - b.x0 -
-					content_get_width(box->background) *
-					scale) * FIXTOFLT(hpos) / 100.;
+			x += (int) ((b.x1 - b.x0 - draw_width) *
+					FIXTOFLT(hpos) / 100.);
 
 			if (!repeat_x && ((hpos < 2 && !first) ||
 					(hpos > 98 && !last))){
@@ -1005,9 +1142,8 @@ static bool html_redraw_inline_background(int x, int y, struct box *box,
 		}
 
 		if (vunit == CSS_UNIT_PCT) {
-			y += (b.y1 - b.y0 -
-					content_get_height(box->background) *
-					scale) * FIXTOFLT(vpos) / 100.;
+			y += (int) ((b.y1 - b.y0 - draw_height) *
+					FIXTOFLT(vpos) / 100.);
 		} else {
 			y += (int) (FIXTOFLT(css_unit_len2device_px(
 					box->style, unit_len_ctx,
@@ -1031,20 +1167,17 @@ static bool html_redraw_inline_background(int x, int y, struct box *box,
 	}
 	/* and plot the image */
 	if (plot_content) {
-		int width = content_get_width(box->background);
-		int height = content_get_height(box->background);
-
 		if (!repeat_x) {
 			if (r.x0 < x)
 				r.x0 = x;
-			if (r.x1 > x + width * scale)
-				r.x1 = x + width * scale;
+			if (r.x1 > x + draw_width)
+				r.x1 = x + draw_width;
 		}
 		if (!repeat_y) {
 			if (r.y0 < y)
 				r.y0 = y;
-			if (r.y1 > y + height * scale)
-				r.y1 = y + height * scale;
+			if (r.y1 > y + draw_height)
+				r.y1 = y + draw_height;
 		}
 		/* valid clipping rectangles only */
 		if ((r.x0 < r.x1) && (r.y0 < r.y1)) {
@@ -1057,8 +1190,8 @@ static bool html_redraw_inline_background(int x, int y, struct box *box,
 
 			bg_data.x = x;
 			bg_data.y = y;
-			bg_data.width = ceilf(width * scale);
-			bg_data.height = ceilf(height * scale);
+			bg_data.width = draw_width;
+			bg_data.height = draw_height;
 			bg_data.background_colour = *background_colour;
 			bg_data.scale = scale;
 			bg_data.repeat_x = repeat_x;
@@ -1960,6 +2093,8 @@ bool html_redraw_box(const html_content *html, struct box *box,
 
 	if (box->object && width != 0 && height != 0) {
 		struct content_redraw_data obj_data;
+		int fit_clip = 0;
+		struct rect obj_clip = r;
 
 		x_scrolled = x - scrollbar_get_offset(box->scroll_x) * scale;
 		y_scrolled = y - scrollbar_get_offset(box->scroll_y) * scale;
@@ -1976,9 +2111,29 @@ bool html_redraw_box(const html_content *html, struct box *box,
 		if (content_get_type(box->object) == CONTENT_HTML) {
 			obj_data.x /= scale;
 			obj_data.y /= scale;
+		} else if (box->style != NULL) {
+			int box_x = obj_data.x;
+			int box_y = obj_data.y;
+			int box_w = obj_data.width;
+			int box_h = obj_data.height;
+			if (html_redraw_apply_object_fit(box->style,
+					box->object, scale,
+					&obj_data.x, &obj_data.y,
+					&obj_data.width, &obj_data.height)) {
+				if (obj_clip.x0 < box_x) obj_clip.x0 = box_x;
+				if (obj_clip.y0 < box_y) obj_clip.y0 = box_y;
+				if (obj_clip.x1 > box_x + box_w) obj_clip.x1 = box_x + box_w;
+				if (obj_clip.y1 > box_y + box_h) obj_clip.y1 = box_y + box_h;
+				if (obj_clip.x0 < obj_clip.x1 && obj_clip.y0 < obj_clip.y1) {
+					if (ctx->plot->clip(ctx, &obj_clip) == NSERROR_OK) {
+						fit_clip = 1;
+					}
+				}
+			}
 		}
 
-		if (!content_redraw(box->object, &obj_data, &r, ctx)) {
+		if (!content_redraw(box->object, &obj_data,
+				fit_clip ? &obj_clip : &r, ctx)) {
 			/* Show image fail */
 			/* Unicode (U+FFFC) 'OBJECT REPLACEMENT CHARACTER' */
 			const char *obj = "\xef\xbf\xbc";
@@ -2008,8 +2163,13 @@ bool html_redraw_box(const html_content *html, struct box *box,
 			if (ctx->plot->text(ctx,
 					    plot_fstyle_broken_object,
 					    obj_x, y + padding_top + (int)(height * 0.75),
-					    obj, sizeof(obj) - 1) != NSERROR_OK)
+					    obj, sizeof(obj) - 1) != NSERROR_OK) {
+				if (fit_clip) { (void) ctx->plot->clip(ctx, &r); }
 				return false;
+			}
+		}
+		if (fit_clip) {
+			(void) ctx->plot->clip(ctx, &r);
 		}
 	} else if (tag_type == DOM_HTML_ELEMENT_TYPE_CANVAS &&
 		   box->node != NULL &&

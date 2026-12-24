@@ -1825,8 +1825,55 @@ typedef struct pcore_svg_buf {
     unsigned int cap;
     unsigned int nodes;
     char current_color[8];
+    int root_fill_override;
+    char root_fill_str[16];
     double root_opacity;
 } pcore_svg_buf;
+
+static int pcore_svg_resolve_css_fill(const css_computed_style *st,
+        const char *fallback_color, char *out, unsigned int out_cap)
+{
+    uint8_t crs;
+    css_color fcol = 0xff000000UL;
+    uint8_t crc;
+
+    if (st == NULL || out == NULL || out_cap < 8U) {
+        return 0;
+    }
+    crs = css_computed_column_rule_style(st);
+    if (crs == CSS_COLUMN_RULE_STYLE_HIDDEN) {
+        strcpy(out, "none");
+        return 1;
+    }
+    if (crs == CSS_COLUMN_RULE_STYLE_SOLID) {
+        crc = css_computed_column_rule_color(st, &fcol);
+        if (crc == CSS_COLUMN_RULE_COLOR_COLOR) {
+            _snprintf(out, out_cap - 1U, "#%02x%02x%02x",
+                    (unsigned int) ((fcol >> 16) & 0xffU),
+                    (unsigned int) ((fcol >> 8) & 0xffU),
+                    (unsigned int) (fcol & 0xffU));
+            out[out_cap - 1U] = '\0';
+            return 1;
+        }
+        if (crc == CSS_COLUMN_RULE_COLOR_CURRENT_COLOR) {
+            css_color ccol = 0xff000000UL;
+            if (css_computed_color(st, &ccol) == CSS_COLOR_COLOR) {
+                _snprintf(out, out_cap - 1U, "#%02x%02x%02x",
+                        (unsigned int) ((ccol >> 16) & 0xffU),
+                        (unsigned int) ((ccol >> 8) & 0xffU),
+                        (unsigned int) (ccol & 0xffU));
+                out[out_cap - 1U] = '\0';
+                return 1;
+            }
+            if (fallback_color != NULL && fallback_color[0] != '\0') {
+                strncpy(out, fallback_color, out_cap - 1U);
+                out[out_cap - 1U] = '\0';
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
 
 static int pcore_svg_buf_append(pcore_svg_buf *b, const char *s,
         unsigned int n)
@@ -1952,7 +1999,11 @@ static int pcore_svg_serialize_node(pcore_svg_buf *b, dom_node *node,
     dom_ulong ai;
     int has_xmlns = 0;
     int has_fill = 0;
+    int node_fill_override = 0;
+    char node_fill_str[16];
     dom_node *child = NULL;
+
+    node_fill_str[0] = '\0';
 
     if (depth >= PCORE_INLINE_SVG_MAX_DEPTH ||
             b->nodes >= PCORE_INLINE_SVG_MAX_NODES) {
@@ -2012,6 +2063,20 @@ static int pcore_svg_serialize_node(pcore_svg_buf *b, dom_node *node,
             !pcore_svg_buf_append_cstr(b, tag_copy)) {
         return 0;
     }
+    if (is_root) {
+        if (b->root_fill_override) {
+            node_fill_override = 1;
+            strncpy(node_fill_str, b->root_fill_str,
+                    sizeof(node_fill_str) - 1U);
+            node_fill_str[sizeof(node_fill_str) - 1U] = '\0';
+        }
+    } else {
+        css_computed_style *cst = pcore_node_computed_style(node);
+        if (cst != NULL && pcore_svg_resolve_css_fill(cst, b->current_color,
+                node_fill_str, (unsigned int) sizeof(node_fill_str))) {
+            node_fill_override = 1;
+        }
+    }
 
     if (dom_node_get_attributes(node, &attrs) == DOM_NO_ERR &&
             attrs != NULL) {
@@ -2043,6 +2108,12 @@ static int pcore_svg_serialize_node(pcore_svg_buf *b, dom_node *node,
                             has_xmlns = 1;
                         } else if (pcore_svg_str_ci_eq(ad, al, "fill")) {
                             has_fill = 1;
+                            if (node_fill_override) {
+                                dom_string_unref(aname);
+                                dom_string_unref(aval);
+                                dom_node_unref(attr);
+                                continue;
+                            }
                         }
                         canon_attr = pcore_svg_canonical_name(ad, al, 0);
                         if (!pcore_svg_buf_append(b, " ", 1U) ||
@@ -2097,7 +2168,13 @@ static int pcore_svg_serialize_node(pcore_svg_buf *b, dom_node *node,
             return 0;
         }
     }
-    if (is_root && !has_fill) {
+    if (node_fill_override) {
+        if (!pcore_svg_buf_append_cstr(b, " fill=\"") ||
+                !pcore_svg_buf_append_cstr(b, node_fill_str) ||
+                !pcore_svg_buf_append(b, "\"", 1U)) {
+            return 0;
+        }
+    } else if (is_root && !has_fill) {
         if (!pcore_svg_buf_append_cstr(b, " fill=\"") ||
                 !pcore_svg_buf_append_cstr(b, b->current_color) ||
                 !pcore_svg_buf_append(b, "\"", 1U)) {
@@ -2190,6 +2267,12 @@ static struct box *pcore_make_inline_svg_box(dom_node *node,
             (unsigned int) ((col >> 8) & 0xffU),
             (unsigned int) (col & 0xffU));
     sb.current_color[sizeof(sb.current_color) - 1] = '\0';
+    sb.root_fill_override = 0;
+    sb.root_fill_str[0] = '\0';
+    if (pcore_svg_resolve_css_fill(style, sb.current_color,
+            sb.root_fill_str, (unsigned int) sizeof(sb.root_fill_str))) {
+        sb.root_fill_override = 1;
+    }
 
     if (!pcore_svg_serialize_node(&sb, node, 0U, 1) || sb.len < 12U) {
         free(sb.data);
