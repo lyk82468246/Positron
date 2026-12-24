@@ -53,6 +53,7 @@ struct svgtiny_parse_state {
 	svgtiny_colour stroke;
 	int stroke_width;
 	float stroke_opacity;
+	float opacity;
 	svgtiny_linecap stroke_linecap;
 
 	/* inherited text attributes retained for the platform font backend */

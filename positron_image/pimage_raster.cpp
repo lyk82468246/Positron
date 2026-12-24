@@ -535,7 +535,8 @@ static NSVGshape *pimage_convert_shape(const struct svgtiny_shape *source)
             NSVG_PAINT_NONE : NSVG_PAINT_COLOR;
 	shape->stroke.color = pimage_nsvg_stroke_color(source->stroke,
 			source->stroke_opacity);
-	shape->opacity = 1.0f;
+	shape->opacity = (source->opacity >= 0.0f && source->opacity <= 1.0f) ?
+			source->opacity : 1.0f;
 	shape->strokeWidth = (float) source->stroke_width;
 	shape->strokeLineJoin = NSVG_JOIN_MITER;
 	shape->strokeLineCap = (source->stroke_linecap == svgtiny_LINECAP_ROUND) ?

@@ -214,7 +214,7 @@ Browser 的默认页面 JS 预算维持 `1.5 MiB`，应用级/上限已借 `0x42
 
 #### Performance. 全栈性能改进纵切
 
-**状态：Waves 1–3、Phase 4–6、方案 A、Core 跨文档 CSS 缓存（`TEST 1393`）、HTTP/Script/Image/Browser `0x42000000+` 大内存区池（含 HTTP 4 MiB 完整正文、Browser 192 项/6 MiB 子资源、Core 解码后释 Raw 图及 2048 CSS 变量/64 KiB 内联 SVG/URL 2048 对齐）、JS 6 MiB/384 KiB 放宽、EXE `WM_HIBERNATE` 低内存回收与 JS 稳定性加固均已完成。** 下一步继续实站渲染（有限 CSS Grid）并由用户做最新 Release 实机浏览体验验收，随后推进 P3 工程基建；详见 [性能改进路线图](../docs/PERFORMANCE_PLAN.md) 与 [性能堵点审计](../docs/history/PERFORMANCE_BOTTLENECK_AUDIT.md)。
+**状态：Waves 1–3、Phase 4–6、方案 A、Core 跨文档 CSS 缓存（`TEST 1393`）、四大 `0x42000000+` 大区池（HTTP 4 MiB / Browser 192 项 6 MiB / Core 2048 变量与 64 KiB SVG / URL 2048）、JS 6 MiB/384 KiB、`WM_HIBERNATE`、JS 加固与有界 CSS Grid / 独立 `row-gap`+`column-gap` / SVG `<mask>`+`opacity` 已落（Grid 批待设备门）。** 下一步继续实站渲染（SVG CSS `fill`/`border-radius`/`position:sticky`）、设备门与 Release 验收，随后进 P3；见 [性能路线图](../docs/PERFORMANCE_PLAN.md) 与 [堵点审计](../docs/history/PERFORMANCE_BOTTLENECK_AUDIT.md)。
 
 #### Engineering. WM/CE 工程基建与 VS2008 Win32 双目标敏捷迭代
 

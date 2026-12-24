@@ -395,6 +395,7 @@ BOOL test1396_web_layout_compat(void)
     HANDLE doc6 = NULL;
     HANDLE doc7 = NULL;
     HANDLE doc8 = NULL;
+    HANDLE doc9 = NULL;
     HDC screen = NULL;
     HDC dc = NULL;
     HBITMAP bmp = NULL;
@@ -1320,6 +1321,130 @@ BOOL test1396_web_layout_compat(void)
         PBrowser_NavigationResourceDestroy(tx);
     }
 
+    /* 16) Round 8: Bounded CSS Grid (fr/minmax/repeat/auto-fill/grid-column/
+     * grid-row/gap), background <pos>/<size> shorthand, and SVG <mask> strip
+     * + alpha-mask opacity approximation. */
+    {
+        static const char k_html9[] =
+            "<!doctype html><html><head><style>"
+            "html,body{margin:0;padding:0;background:#ffffff;}"
+            "#hero{display:grid;grid-template-columns:3fr minmax(6.25rem,1fr);"
+            "column-gap:16px;row-gap:10px;width:440px;}"
+            "#blurb{grid-column:1 / 2;height:80px;background:#006699;}"
+            "#actions{grid-column:1 / 3;height:30px;background:#ffcc00;}"
+            "#gopher{grid-column:2 / 3;grid-row:1 / 2;height:60px;background:#00ccff;}"
+            "#cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));"
+            "gap:12px 10px;width:320px;margin-top:10px;}"
+            "#c1,#c2,#c3,#c4{height:20px;background:#336699;}"
+            "#af{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));"
+            "column-gap:10px;width:380px;margin-top:10px;}"
+            "#a1,#a2,#a3{height:20px;background:#228844;}"
+            "#bgslash{width:32px;height:32px;background:no-repeat center/2rem #00aa44;}"
+            "</style></head><body>"
+            "<div id='hero'>"
+            "  <div id='blurb'></div>"
+            "  <div id='actions'></div>"
+            "  <div id='gopher'></div>"
+            "</div>"
+            "<div id='cards'><div id='c1'></div><div id='c2'></div>"
+            "  <div id='c3'></div><div id='c4'></div></div>"
+            "<div id='af'><div id='a1'></div><div id='a2'></div><div id='a3'></div></div>"
+            "<div id='bgslash'></div>"
+            "<div id='maskwrap' style='position:absolute;left:0;top:300px;width:40px;height:40px;'>"
+            "  <svg width='40' height='40' viewBox='0 0 40 40' xmlns='http://www.w3.org/2000/svg'>"
+            "    <mask id='m1' style='mask-type:luminance'><rect x='0' y='0' width='40' height='40' fill='#ffffff'/></mask>"
+            "    <rect x='0' y='0' width='40' height='40' fill='#cc2222'/>"
+            "  </svg>"
+            "</div>"
+            "<div id='amaskwrap' style='position:absolute;left:50px;top:300px;width:40px;height:40px;'>"
+            "  <svg width='40' height='40' viewBox='0 0 40 40' xmlns='http://www.w3.org/2000/svg'>"
+            "    <mask id='m2' style='mask-type:alpha'><rect x='0' y='0' width='40' height='40' fill='url(#g2)'/></mask>"
+            "    <g mask='url(#m2)'><rect x='0' y='0' width='40' height='40' fill='#000000'/></g>"
+            "    <defs><radialGradient id='g2'><stop stop-color='#fff' stop-opacity='0.1'/><stop offset='1' stop-color='#fff' stop-opacity='0'/></radialGradient></defs>"
+            "  </svg>"
+            "</div>"
+            "</body></html>";
+        int bx, by, bw, bh, gx, gy, gw, gh, ax, ay, aw, ah;
+        int c1x, c1y, c1w, c1h, c2x, c2y, c2w, c2h, c4x, c4y, c4w, c4h;
+        int a1x, a1y, a1w, a1h, a3x, a3y, a3w, a3h;
+
+        doc9 = PCore_ParseHTML(k_html9, (unsigned int) strlen(k_html9));
+        if (doc9 == NULL) {
+            strcpy(g_compat1396_error, "doc9 parse failed");
+            goto done;
+        }
+        PCore_SetDeviceViewport(480, 640, 96);
+        if (PCore_StyleDocument(doc9, NULL) != 0 ||
+                PCore_LayoutDocument(doc9, 480, 640) != 0) {
+            strcpy(g_compat1396_error, "doc9 style/layout failed");
+            goto done;
+        }
+        /* Hero grid: blurb in col 0 (3fr -> 318px), gopher in col 1 row 0
+         * (minmax(100px,1fr) -> 106px, same y as blurb), actions spans 1/3 (440px, below row 0 + 10px row-gap). */
+        if (!compat1396_rect(doc9, "blurb", &bx, &by, &bw, &bh) ||
+                !compat1396_rect(doc9, "gopher", &gx, &gy, &gw, &gh) ||
+                !compat1396_rect(doc9, "actions", &ax, &ay, &aw, &ah)) {
+            strcpy(g_compat1396_error, "doc9 hero grid rects missing");
+            goto done;
+        }
+        if (bw < 300 || bw > 330 || gw < 100 || gw > 116 ||
+                gx < bx + bw + 12 || gy != by ||
+                aw < 430 || ay < by + bh + 8) {
+            _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                    "doc9 hero grid mismatch blurb=(%d,%d %dx%d) gopher=(%d,%d %dx%d) act=(%d,%d %dx%d)",
+                    bx, by, bw, bh, gx, gy, gw, gh, ax, ay, aw, ah);
+            goto done;
+        }
+        /* repeat(3, minmax(0, 1fr)) + gap: 12px 10px on 320px -> 3x100px cols, c4 wraps to row 1 (y + 32px). */
+        if (!compat1396_rect(doc9, "c1", &c1x, &c1y, &c1w, &c1h) ||
+                !compat1396_rect(doc9, "c2", &c2x, &c2y, &c2w, &c2h) ||
+                !compat1396_rect(doc9, "c4", &c4x, &c4y, &c4w, &c4h) ||
+                c1w < 95 || c1w > 105 || c2y != c1y || c2x < c1x + c1w + 8 ||
+                c4x != c1x || c4y < c1y + c1h + 10) {
+            _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                    "doc9 repeat(3) mismatch c1=(%d,%d %dx%d) c2=(%d,%d) c4=(%d,%d)",
+                    c1x, c1y, c1w, c1h, c2x, c2y, c4x, c4y);
+            goto done;
+        }
+        /* repeat(auto-fill, minmax(120px, 1fr)) on 380px with 10px gap -> 3 cols (3*120+20=380). */
+        if (!compat1396_rect(doc9, "a1", &a1x, &a1y, &a1w, &a1h) ||
+                !compat1396_rect(doc9, "a3", &a3x, &a3y, &a3w, &a3h) ||
+                a3y != a1y || a3x < a1x + 240) {
+            _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                    "doc9 auto-fill mismatch a1=(%d,%d %dx%d) a3=(%d,%d)",
+                    a1x, a1y, a1w, a1h, a3x, a3y);
+            goto done;
+        }
+        PCore_PaintDocument(doc9, dc, 0, 0);
+        /* background: no-repeat center/2rem #00aa44 parsed cleanly. */
+        if (!compat1396_rect(doc9, "bgslash", &x1, &y1, &w1, &h1)) {
+            strcpy(g_compat1396_error, "doc9 bgslash rect missing");
+            goto done;
+        }
+        px = GetPixel(dc, x1 + 10, y1 + 10);
+        if (GetGValue(px) < 140 || GetRValue(px) > 40) {
+            _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                    "doc9 bgslash pixel mismatch: 0x%06lx", (unsigned long) px);
+            goto done;
+        }
+        /* Luminance <mask> white rect stripped -> red #cc2222 rect visible at (20, 320). */
+        px = GetPixel(dc, 20, 320);
+        if (GetRValue(px) < 170 || GetGValue(px) > 70) {
+            _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                    "doc9 SVG <mask> strip failed (covered by white mask): 0x%06lx",
+                    (unsigned long) px);
+            goto done;
+        }
+        /* Alpha <mask> with stop-opacity=0.1 -> black rect blended to light gray (~230) over white. */
+        px = GetPixel(dc, 70, 320);
+        if (GetRValue(px) < 180) {
+            _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                    "doc9 SVG alpha-mask opacity failed (solid black): 0x%06lx",
+                    (unsigned long) px);
+            goto done;
+        }
+    }
+
     ok = 1;
 
 done:
@@ -1327,6 +1452,7 @@ done:
     if (bmp != NULL) { DeleteObject(bmp); }
     if (dc != NULL) { DeleteDC(dc); }
     if (screen != NULL) { ReleaseDC(NULL, screen); }
+    if (doc9 != NULL) { PCore_FreeDocument(doc9); }
     if (doc8 != NULL) { PCore_FreeDocument(doc8); }
     if (doc7 != NULL) { PCore_FreeDocument(doc7); }
     if (doc6 != NULL) { PCore_FreeDocument(doc6); }

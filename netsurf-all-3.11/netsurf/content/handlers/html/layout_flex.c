@@ -209,15 +209,28 @@ static struct flex_ctx *layout_flex_ctx__create(
 	{
 		css_fixed gap_len = 0;
 		css_unit gap_unit = CSS_UNIT_PX;
+		int col_gpx = 0;
+		int row_gpx = 0;
 		if (css_computed_column_gap(flex->style, &gap_len, &gap_unit) ==
 				CSS_COLUMN_GAP_SET && gap_unit != CSS_UNIT_PCT) {
-			int gpx = FIXTOINT(css_unit_len2device_px(
+			col_gpx = FIXTOINT(css_unit_len2device_px(
 					flex->style, ctx->unit_len_ctx,
 					gap_len, gap_unit));
-			if (gpx > 0) {
-				ctx->main_gap = gpx;
-				ctx->cross_gap = gpx;
-			}
+			if (col_gpx < 0) { col_gpx = 0; }
+		}
+		if (css_computed_column_width(flex->style, &gap_len, &gap_unit) ==
+				CSS_COLUMN_WIDTH_SET && gap_unit != CSS_UNIT_PCT) {
+			row_gpx = FIXTOINT(css_unit_len2device_px(
+					flex->style, ctx->unit_len_ctx,
+					gap_len, gap_unit));
+			if (row_gpx < 0) { row_gpx = 0; }
+		}
+		if (ctx->horizontal) {
+			ctx->main_gap = col_gpx;
+			ctx->cross_gap = row_gpx;
+		} else {
+			ctx->main_gap = row_gpx > 0 ? row_gpx : col_gpx;
+			ctx->cross_gap = col_gpx;
 		}
 	}
 
@@ -1302,6 +1315,930 @@ static void layout_flex__place_lines(struct flex_ctx *ctx)
 	}
 }
 
+/* ------------------------------------------------------------------ */
+/* Bounded CSS Grid layout (display: grid / inline-grid)              */
+/* Decodes track templates and placement lowered via pcore_css_values */
+/* into unused non-inherited LibCSS properties (counter-reset,        */
+/* counter-increment, column-count, column-width + column-gap).       */
+/* ------------------------------------------------------------------ */
+
+#define PGRID_MAX_COLS   16
+#define PGRID_MAX_ROWS   128
+#define PGRID_MAX_ITEMS  256
+
+enum pgrid_atom_kind {
+	PGRID_ATOM_NONE = 0,
+	PGRID_ATOM_PX,
+	PGRID_ATOM_REM,
+	PGRID_ATOM_EM,
+	PGRID_ATOM_PCT,
+	PGRID_ATOM_VW,
+	PGRID_ATOM_FR,
+	PGRID_ATOM_AUTO
+};
+
+struct pgrid_track_def {
+	enum pgrid_atom_kind min_kind;
+	int min_val; /* scaled x100 */
+	enum pgrid_atom_kind max_kind;
+	int max_val; /* scaled x100 */
+	int width;
+};
+
+struct pgrid_item_rec {
+	struct box *box;
+	int col;
+	int col_span;
+	int row;
+	int row_span;
+	int exp_col_start;
+	int exp_col_end;
+	int exp_col_is_span;
+	int exp_row_start;
+	int exp_row_end;
+	int exp_row_is_span;
+	int placed;
+	int natural_height;
+	int border_box_height;
+	int min_h;
+	int max_h;
+	int decl_h;
+};
+
+static int pgrid_decode_line8(int enc)
+{
+	if (enc <= 0) {
+		return 0;
+	}
+	if (enc <= 127) {
+		return enc;
+	}
+	return 127 - enc; /* negative line index: 128 -> -1, 129 -> -2 */
+}
+
+static int pgrid_resolve_line(int line, int num_tracks)
+{
+	if (line > 0) {
+		return line - 1;
+	}
+	if (line < 0) {
+		int idx = num_tracks + 1 + line;
+		return idx < 0 ? 0 : idx;
+	}
+	return 0;
+}
+
+static int pgrid_parse_atom_tag(const char *s, size_t n, int *out_is_min,
+		enum pgrid_atom_kind *out_kind)
+{
+	const char *u;
+	size_t ulen;
+
+	if (n < 6 || memcmp(s, "__pg_", 5) != 0) {
+		return 0;
+	}
+	u = s + 5;
+	ulen = n - 5;
+	*out_is_min = 0;
+	if (ulen >= 2 && u[0] == 'm') {
+		*out_is_min = 1;
+		u++;
+		ulen--;
+	}
+	if (ulen == 2 && memcmp(u, "fr", 2) == 0) {
+		*out_kind = PGRID_ATOM_FR;
+		return 1;
+	}
+	if (ulen == 2 && memcmp(u, "px", 2) == 0) {
+		*out_kind = PGRID_ATOM_PX;
+		return 1;
+	}
+	if (ulen == 3 && memcmp(u, "rem", 3) == 0) {
+		*out_kind = PGRID_ATOM_REM;
+		return 1;
+	}
+	if (ulen == 2 && memcmp(u, "em", 2) == 0) {
+		*out_kind = PGRID_ATOM_EM;
+		return 1;
+	}
+	if (ulen == 3 && memcmp(u, "pct", 3) == 0) {
+		*out_kind = PGRID_ATOM_PCT;
+		return 1;
+	}
+	if (ulen == 2 && memcmp(u, "vw", 2) == 0) {
+		*out_kind = PGRID_ATOM_VW;
+		return 1;
+	}
+	if (ulen == 4 && memcmp(u, "auto", 4) == 0) {
+		*out_kind = PGRID_ATOM_AUTO;
+		return 1;
+	}
+	return 0;
+}
+
+static int pgrid_atom_to_px(enum pgrid_atom_kind kind, int val_x100,
+		int avail_w, const struct box *grid,
+		const css_unit_ctx *unit_ctx)
+{
+	css_fixed len;
+	int px;
+
+	if (val_x100 <= 0) {
+		return 0;
+	}
+	switch (kind) {
+	case PGRID_ATOM_PX:
+		len = FDIV(INTTOFIX(val_x100), INTTOFIX(100));
+		px = FIXTOINT(css_unit_len2device_px(grid->style, unit_ctx,
+				len, CSS_UNIT_PX));
+		return px > 0 ? px : 0;
+	case PGRID_ATOM_REM:
+		len = FDIV(INTTOFIX(val_x100), INTTOFIX(100));
+		px = FIXTOINT(css_unit_len2device_px(grid->style, unit_ctx,
+				len, CSS_UNIT_REM));
+		return px > 0 ? px : 0;
+	case PGRID_ATOM_EM:
+		len = FDIV(INTTOFIX(val_x100), INTTOFIX(100));
+		px = FIXTOINT(css_unit_len2device_px(grid->style, unit_ctx,
+				len, CSS_UNIT_EM));
+		return px > 0 ? px : 0;
+	case PGRID_ATOM_VW:
+		len = FDIV(INTTOFIX(val_x100), INTTOFIX(100));
+		px = FIXTOINT(css_unit_len2device_px(grid->style, unit_ctx,
+				len, CSS_UNIT_VW));
+		return px > 0 ? px : 0;
+	case PGRID_ATOM_PCT:
+		if (avail_w <= 0) {
+			return 0;
+		}
+		return (int) (((long) avail_w * (long) val_x100) / 10000L);
+	default:
+		return 0;
+	}
+}
+
+static int pgrid_decode_tracks(const struct box *grid, int avail_w,
+		int col_gap, int in_flow_count, const css_unit_ctx *unit_ctx,
+		struct pgrid_track_def *tracks)
+{
+	const css_computed_counter *arr = NULL;
+	uint8_t cr_type;
+	int count = 0;
+	int auto_mode = 0; /* 1=auto-fill, 2=auto-fit */
+	int i;
+
+	if (grid->style != NULL) {
+		cr_type = css_computed_counter_reset(grid->style, &arr);
+		if (cr_type == CSS_COUNTER_RESET_NAMED && arr != NULL) {
+			enum pgrid_atom_kind pending_min_kind = PGRID_ATOM_NONE;
+			int pending_min_val = 0;
+			for (i = 0; arr[i].name != NULL && count < PGRID_MAX_COLS; i++) {
+				const char *nm = lwc_string_data(arr[i].name);
+				size_t nlen = lwc_string_length(arr[i].name);
+				int is_min = 0;
+				enum pgrid_atom_kind kind = PGRID_ATOM_NONE;
+				int raw_v = FIXTOINT(arr[i].value);
+
+				if (nlen == 10 && memcmp(nm, "__pg_afill", 10) == 0) {
+					auto_mode = 1;
+					continue;
+				}
+				if (nlen == 9 && memcmp(nm, "__pg_afit", 9) == 0) {
+					auto_mode = 2;
+					continue;
+				}
+				if (!pgrid_parse_atom_tag(nm, nlen, &is_min, &kind)) {
+					continue;
+				}
+				if (is_min) {
+					pending_min_kind = kind;
+					pending_min_val = raw_v;
+				} else {
+					tracks[count].min_kind = pending_min_kind;
+					tracks[count].min_val = pending_min_val;
+					tracks[count].max_kind = kind;
+					tracks[count].max_val = raw_v;
+					tracks[count].width = 0;
+					pending_min_kind = PGRID_ATOM_NONE;
+					pending_min_val = 0;
+					count++;
+				}
+			}
+		}
+	}
+
+	if (auto_mode != 0 && count == 1) {
+		struct pgrid_track_def tmpl = tracks[0];
+		int min_px = 0;
+		int reps = 1;
+
+		if (tmpl.min_kind != PGRID_ATOM_NONE &&
+				tmpl.min_kind != PGRID_ATOM_AUTO &&
+				tmpl.min_kind != PGRID_ATOM_FR) {
+			min_px = pgrid_atom_to_px(tmpl.min_kind, tmpl.min_val,
+					avail_w, grid, unit_ctx);
+		} else if (tmpl.max_kind != PGRID_ATOM_AUTO &&
+				tmpl.max_kind != PGRID_ATOM_FR) {
+			min_px = pgrid_atom_to_px(tmpl.max_kind, tmpl.max_val,
+					avail_w, grid, unit_ctx);
+		}
+		if (min_px > 0 && avail_w > 0) {
+			reps = (avail_w + col_gap) / (min_px + col_gap);
+			if (reps < 1) { reps = 1; }
+			if (reps > PGRID_MAX_COLS) { reps = PGRID_MAX_COLS; }
+			if (auto_mode == 2 && in_flow_count > 0 && reps > in_flow_count) {
+				reps = in_flow_count;
+			}
+		}
+		for (i = 1; i < reps; i++) {
+			tracks[i] = tmpl;
+		}
+		count = reps;
+	}
+
+	if (count == 0) {
+		tracks[0].min_kind = PGRID_ATOM_NONE;
+		tracks[0].min_val = 0;
+		tracks[0].max_kind = PGRID_ATOM_FR;
+		tracks[0].max_val = 100;
+		tracks[0].width = avail_w > 0 ? avail_w : 0;
+		count = 1;
+	}
+	return count;
+}
+
+static void pgrid_read_item_placement(const struct box *b,
+		struct pgrid_item_rec *rec)
+{
+	const css_computed_counter *arr = NULL;
+	int32_t col_cnt = 0;
+	int i;
+
+	rec->exp_col_start = 0;
+	rec->exp_col_end = 0;
+	rec->exp_col_is_span = 0;
+	rec->exp_row_start = 0;
+	rec->exp_row_end = 0;
+	rec->exp_row_is_span = 0;
+
+	if (b->style == NULL) {
+		return;
+	}
+	if (css_computed_counter_increment(b->style, &arr) ==
+			CSS_COUNTER_INCREMENT_NAMED && arr != NULL) {
+		for (i = 0; arr[i].name != NULL; i++) {
+			const char *nm = lwc_string_data(arr[i].name);
+			size_t nlen = lwc_string_length(arr[i].name);
+			int raw_v = FIXTOINT(arr[i].value);
+			if (nlen == 7 && memcmp(nm, "__pgc_s", 7) == 0) {
+				rec->exp_col_start = pgrid_decode_line8(raw_v);
+			} else if (nlen == 7 && memcmp(nm, "__pgc_e", 7) == 0) {
+				rec->exp_col_end = pgrid_decode_line8(raw_v);
+				rec->exp_col_is_span = 0;
+			} else if (nlen == 8 && memcmp(nm, "__pgc_sp", 8) == 0) {
+				rec->exp_col_end = raw_v > 0 ? raw_v : 1;
+				rec->exp_col_is_span = 1;
+			}
+		}
+	}
+	if (css_computed_column_count(b->style, &col_cnt) ==
+			CSS_COLUMN_COUNT_SET &&
+			col_cnt >= 0x040000L && col_cnt <= 0x07ffffL) {
+		int s_enc = (int) ((col_cnt >> 10) & 0xffL);
+		int e_enc = (int) ((col_cnt >> 2) & 0xffL);
+		int is_sp = (int) (col_cnt & 1L);
+		rec->exp_row_start = pgrid_decode_line8(s_enc);
+		rec->exp_row_end = is_sp ? (e_enc > 0 ? e_enc : 1) :
+				pgrid_decode_line8(e_enc);
+		rec->exp_row_is_span = is_sp;
+	}
+}
+
+static bool pgrid_layout_child(struct box *b, int available_width,
+		html_content *content)
+{
+	switch (b->type) {
+	case BOX_BLOCK:
+		return layout_block_context(b, -1, content);
+	case BOX_TABLE:
+		b->float_container = b->parent;
+		if (!layout_table(b, available_width, content)) {
+			b->float_container = NULL;
+			return false;
+		}
+		b->float_container = NULL;
+		return true;
+	case BOX_FLEX:
+	case BOX_INLINE_FLEX:
+		b->float_container = b->parent;
+		if (!layout_flex(b, available_width, content)) {
+			b->float_container = NULL;
+			return false;
+		}
+		b->float_container = NULL;
+		return true;
+	default:
+		return true;
+	}
+}
+
+static bool layout_grid(struct box *grid, int available_width,
+		html_content *content)
+{
+	const css_unit_ctx *unit_ctx = &content->unit_len_ctx;
+	int max_height = -1;
+	int min_height = 0;
+	int col_gap = 0;
+	int row_gap = 0;
+	int inner_w;
+	int num_cols;
+	int num_rows = 0;
+	int total_children = 0;
+	int in_flow_count = 0;
+	struct pgrid_track_def tracks[PGRID_MAX_COLS];
+	int col_x[PGRID_MAX_COLS];
+	int row_h[PGRID_MAX_ROWS];
+	int row_y[PGRID_MAX_ROWS];
+	unsigned short occupied[PGRID_MAX_ROWS];
+	struct pgrid_item_rec *items = NULL;
+	struct box *child;
+	int i, r, c;
+	int total_h;
+	enum css_align_items_e align_items = CSS_ALIGN_ITEMS_STRETCH;
+
+	layout_find_dimensions(unit_ctx, available_width, -1,
+			grid, grid->style, NULL, &grid->height,
+			NULL, NULL, &max_height, &min_height,
+			grid->margin, grid->padding, grid->border);
+
+	inner_w = grid->width;
+	if (inner_w == AUTO || inner_w == UNKNOWN_WIDTH) {
+		inner_w = available_width;
+	}
+	if (inner_w < 0) {
+		inner_w = 0;
+	}
+
+	if (grid->style != NULL) {
+		css_fixed gl = 0;
+		css_unit gu = CSS_UNIT_PX;
+		if (css_computed_column_gap(grid->style, &gl, &gu) ==
+				CSS_COLUMN_GAP_SET) {
+			col_gap = FIXTOINT(css_unit_len2device_px(grid->style,
+					unit_ctx, gl, gu));
+			if (col_gap < 0) { col_gap = 0; }
+		}
+		if (css_computed_column_width(grid->style, &gl, &gu) ==
+				CSS_COLUMN_WIDTH_SET) {
+			row_gap = FIXTOINT(css_unit_len2device_px(grid->style,
+					unit_ctx, gl, gu));
+			if (row_gap < 0) { row_gap = 0; }
+		}
+		align_items = css_computed_align_items(grid->style);
+	}
+
+	for (child = grid->children; child != NULL; child = child->next) {
+		total_children++;
+		if (!lh__box_is_absolute(child)) {
+			in_flow_count++;
+		}
+	}
+	if (in_flow_count == 0) {
+		if (grid->height == AUTO) {
+			grid->height = 0;
+		}
+		if (max_height >= 0 && grid->height > max_height) {
+			grid->height = max_height;
+		}
+		if (min_height > 0 && grid->height < min_height) {
+			grid->height = min_height;
+		}
+		return true;
+	}
+	if (in_flow_count > PGRID_MAX_ITEMS) {
+		in_flow_count = PGRID_MAX_ITEMS;
+	}
+
+	memset(tracks, 0, sizeof(tracks));
+	num_cols = pgrid_decode_tracks(grid, inner_w, col_gap, in_flow_count,
+			unit_ctx, tracks);
+
+	items = (struct pgrid_item_rec *) calloc((size_t) in_flow_count,
+			sizeof(*items));
+	if (items == NULL) {
+		return false;
+	}
+
+	i = 0;
+	for (child = grid->children; child != NULL && i < in_flow_count;
+			child = child->next) {
+		if (lh__box_is_absolute(child)) {
+			continue;
+		}
+		items[i].box = child;
+		pgrid_read_item_placement(child, &items[i]);
+		i++;
+	}
+
+	/* Place items on the bounded occupancy grid. */
+	memset(occupied, 0, sizeof(occupied));
+	/* Pass 1: items with explicit column or explicit row placement. */
+	for (i = 0; i < in_flow_count; i++) {
+		int cs = items[i].exp_col_start;
+		int ce = items[i].exp_col_end;
+		int rs = items[i].exp_row_start;
+		int re = items[i].exp_row_end;
+		int col_idx = 0;
+		int col_sp = 1;
+		int row_idx = -1;
+		int row_sp = 1;
+
+		if (cs == 0 && rs == 0) {
+			continue;
+		}
+		if (cs != 0) {
+			col_idx = pgrid_resolve_line(cs, num_cols);
+			if (items[i].exp_col_is_span) {
+				col_sp = ce > 0 ? ce : 1;
+			} else if (ce != 0) {
+				int end_idx = pgrid_resolve_line(ce, num_cols);
+				col_sp = end_idx - col_idx;
+				if (col_sp < 1) { col_sp = 1; }
+			}
+			if (col_idx >= num_cols) { col_idx = num_cols - 1; }
+			if (col_idx + col_sp > num_cols) {
+				col_sp = num_cols - col_idx;
+			}
+		} else if (items[i].exp_col_is_span && ce > 0) {
+			col_sp = ce <= num_cols ? ce : num_cols;
+		}
+		if (rs != 0) {
+			row_idx = rs > 0 ? (rs - 1) : 0;
+			if (items[i].exp_row_is_span) {
+				row_sp = re > 0 ? re : 1;
+			} else if (re != 0 && re > rs) {
+				row_sp = re - rs;
+			}
+			if (row_idx >= PGRID_MAX_ROWS) { row_idx = PGRID_MAX_ROWS - 1; }
+			if (row_idx + row_sp > PGRID_MAX_ROWS) {
+				row_sp = PGRID_MAX_ROWS - row_idx;
+			}
+		} else if (items[i].exp_row_is_span && re > 0) {
+			row_sp = re <= PGRID_MAX_ROWS ? re : PGRID_MAX_ROWS;
+		}
+
+		if (row_idx < 0) {
+			/* Explicit column only: find first row with free span. */
+			unsigned short mask = 0;
+			for (c = col_idx; c < col_idx + col_sp; c++) {
+				mask |= (unsigned short) (1U << c);
+			}
+			row_idx = PGRID_MAX_ROWS - 1;
+			for (r = 0; r + row_sp <= PGRID_MAX_ROWS; r++) {
+				int free_ok = 1;
+				int rr;
+				for (rr = r; rr < r + row_sp; rr++) {
+					if ((occupied[rr] & mask) != 0) {
+						free_ok = 0;
+						break;
+					}
+				}
+				if (free_ok) {
+					row_idx = r;
+					break;
+				}
+			}
+		}
+		items[i].col = col_idx;
+		items[i].col_span = col_sp;
+		items[i].row = row_idx;
+		items[i].row_span = row_sp;
+		items[i].placed = 1;
+		for (r = row_idx; r < row_idx + row_sp && r < PGRID_MAX_ROWS; r++) {
+			for (c = col_idx; c < col_idx + col_sp && c < PGRID_MAX_COLS; c++) {
+				occupied[r] |= (unsigned short) (1U << c);
+			}
+		}
+		if (row_idx + row_sp > num_rows) {
+			num_rows = row_idx + row_sp;
+		}
+	}
+	/* Pass 2: auto-placed items scan row-major for first free span. */
+	for (i = 0; i < in_flow_count; i++) {
+		int col_sp = 1;
+		int row_sp = 1;
+		int found = 0;
+		if (items[i].placed) {
+			continue;
+		}
+		if (items[i].exp_col_is_span && items[i].exp_col_end > 0) {
+			col_sp = items[i].exp_col_end;
+			if (col_sp > num_cols) { col_sp = num_cols; }
+		}
+		if (items[i].exp_row_is_span && items[i].exp_row_end > 0) {
+			row_sp = items[i].exp_row_end;
+			if (row_sp > PGRID_MAX_ROWS) { row_sp = PGRID_MAX_ROWS; }
+		}
+		for (r = 0; r + row_sp <= PGRID_MAX_ROWS && !found; r++) {
+			for (c = 0; c + col_sp <= num_cols && !found; c++) {
+				unsigned short mask = 0;
+				int k, rr;
+				int free_ok = 1;
+				for (k = c; k < c + col_sp; k++) {
+					mask |= (unsigned short) (1U << k);
+				}
+				for (rr = r; rr < r + row_sp; rr++) {
+					if ((occupied[rr] & mask) != 0) {
+						free_ok = 0;
+						break;
+					}
+				}
+				if (free_ok) {
+					items[i].col = c;
+					items[i].col_span = col_sp;
+					items[i].row = r;
+					items[i].row_span = row_sp;
+					items[i].placed = 1;
+					for (rr = r; rr < r + row_sp; rr++) {
+						occupied[rr] |= mask;
+					}
+					if (r + row_sp > num_rows) {
+						num_rows = r + row_sp;
+					}
+					found = 1;
+				}
+			}
+		}
+		if (!found) {
+			items[i].col = 0;
+			items[i].col_span = 1;
+			items[i].row = num_rows < PGRID_MAX_ROWS ?
+					num_rows : PGRID_MAX_ROWS - 1;
+			items[i].row_span = 1;
+			items[i].placed = 1;
+			if (items[i].row + 1 > num_rows) {
+				num_rows = items[i].row + 1;
+			}
+		}
+	}
+
+	/* Resolve column track widths (CSS Grid section 11.5 bounded subset). */
+	{
+		int total_gaps = (num_cols > 1) ? (num_cols - 1) * col_gap : 0;
+		int track_avail = inner_w - total_gaps;
+		int used_w = 0;
+		long total_fr = 0;
+		int auto_cols = 0;
+		int min_floor[PGRID_MAX_COLS];
+		int max_cap[PGRID_MAX_COLS];
+
+		if (track_avail < 0) { track_avail = 0; }
+		for (c = 0; c < num_cols; c++) {
+			min_floor[c] = 0;
+			max_cap[c] = -1;
+			tracks[c].width = 0;
+
+			if (tracks[c].min_kind != PGRID_ATOM_NONE) {
+				if (tracks[c].min_kind == PGRID_ATOM_AUTO) {
+					int imin = 0;
+					for (i = 0; i < in_flow_count; i++) {
+						if (items[i].col == c && items[i].col_span == 1 &&
+								items[i].box->min_width > imin) {
+							imin = items[i].box->min_width;
+						}
+					}
+					min_floor[c] = imin;
+				} else if (tracks[c].min_kind != PGRID_ATOM_FR) {
+					min_floor[c] = pgrid_atom_to_px(tracks[c].min_kind,
+							tracks[c].min_val, inner_w, grid,
+							unit_ctx);
+				}
+			}
+
+			if (tracks[c].max_kind == PGRID_ATOM_FR) {
+				tracks[c].width = min_floor[c];
+				total_fr += tracks[c].max_val > 0 ?
+						tracks[c].max_val : 100;
+			} else if (tracks[c].max_kind == PGRID_ATOM_AUTO) {
+				int imax = min_floor[c];
+				for (i = 0; i < in_flow_count; i++) {
+					if (items[i].col == c && items[i].col_span == 1 &&
+							items[i].box->max_width > imax) {
+						imax = items[i].box->max_width;
+					}
+				}
+				tracks[c].width = imax;
+				auto_cols++;
+			} else {
+				int wpx = pgrid_atom_to_px(tracks[c].max_kind,
+						tracks[c].max_val, inner_w, grid,
+						unit_ctx);
+				max_cap[c] = wpx;
+				if (wpx < min_floor[c]) { wpx = min_floor[c]; }
+				tracks[c].width = wpx;
+			}
+			used_w += tracks[c].width;
+		}
+
+		/* Distribute flexible (fr) tracks respecting minmax() floors. */
+		if (total_fr > 0 && track_avail > 0) {
+			int fixed_w = 0;
+			long rem_fr = total_fr;
+			int frozen[PGRID_MAX_COLS];
+			int pass;
+
+			for (c = 0; c < num_cols; c++) {
+				if (tracks[c].max_kind == PGRID_ATOM_FR) {
+					frozen[c] = 0;
+				} else {
+					frozen[c] = 1;
+					fixed_w += tracks[c].width;
+				}
+			}
+			for (pass = 0; pass < num_cols; pass++) {
+				int rem_space = track_avail - fixed_w;
+				int any_froze = 0;
+				if (rem_space < 0) { rem_space = 0; }
+				for (c = 0; c < num_cols; c++) {
+					if (!frozen[c]) {
+						long fv = tracks[c].max_val > 0 ?
+								tracks[c].max_val : 100;
+						int share = rem_fr > 0 ?
+								(int) (((long) rem_space * fv) / rem_fr) : 0;
+						if (share < min_floor[c]) {
+							tracks[c].width = min_floor[c];
+							fixed_w += min_floor[c];
+							rem_fr -= fv;
+							frozen[c] = 1;
+							any_froze = 1;
+						}
+					}
+				}
+				if (!any_froze) {
+					int rem_px = rem_space;
+					for (c = 0; c < num_cols; c++) {
+						if (!frozen[c]) {
+							long fv = tracks[c].max_val > 0 ?
+									tracks[c].max_val : 100;
+							int share = rem_fr > 0 ?
+									(int) (((long) rem_space * fv) / rem_fr) : 0;
+							tracks[c].width = share;
+							rem_px -= share;
+						}
+					}
+					/* Give rounding remainder pixels to last fr track. */
+					if (rem_px > 0) {
+						for (c = num_cols - 1; c >= 0; c--) {
+							if (!frozen[c]) {
+								tracks[c].width += rem_px;
+								break;
+							}
+						}
+					}
+					break;
+				}
+			}
+		} else if (auto_cols > 0 && used_w > track_avail && track_avail > 0) {
+			/* Clamp oversized auto columns proportionally to container. */
+			for (c = 0; c < num_cols; c++) {
+				if (tracks[c].max_kind == PGRID_ATOM_AUTO) {
+					int scaled = (int) (((long) tracks[c].width *
+							(long) track_avail) / (long) used_w);
+					if (scaled < min_floor[c]) { scaled = min_floor[c]; }
+					tracks[c].width = scaled;
+				}
+			}
+		}
+
+		/* Compute column X offsets relative to grid content left edge. */
+		{
+			int cx = 0;
+			for (c = 0; c < num_cols; c++) {
+				col_x[c] = cx;
+				cx += tracks[c].width + col_gap;
+			}
+		}
+	}
+
+	/* Lay out each in-flow item within its spanned column track width. */
+	memset(row_h, 0, sizeof(row_h));
+	for (i = 0; i < in_flow_count; i++) {
+		struct box *b = items[i].box;
+		int span_w = 0;
+		int max_w = -1;
+		int min_w = 0;
+		int max_h = -1;
+		int min_h = 0;
+		int content_w;
+		int outer_x;
+
+		for (c = items[i].col; c < items[i].col + items[i].col_span; c++) {
+			span_w += tracks[c].width;
+		}
+		if (items[i].col_span > 1) {
+			span_w += (items[i].col_span - 1) * col_gap;
+		}
+
+		b->width = UNKNOWN_WIDTH;
+		b->height = AUTO;
+		layout_find_dimensions(unit_ctx, span_w, -1, b, b->style,
+				&b->width, &b->height, &max_w, &min_w,
+				&max_h, &min_h,
+				b->margin, b->padding, b->border);
+		items[i].decl_h = b->height;
+		items[i].min_h = min_h;
+		items[i].max_h = max_h;
+
+		outer_x = lh__non_auto_margin(b, LEFT) +
+				lh__non_auto_margin(b, RIGHT) +
+				b->border[LEFT].width + b->border[RIGHT].width +
+				b->padding[LEFT] + b->padding[RIGHT];
+		content_w = span_w - outer_x;
+		if (content_w < 0) { content_w = 0; }
+
+		if (b->width == AUTO || b->width == UNKNOWN_WIDTH) {
+			b->width = content_w;
+		}
+		if (max_w >= 0 && b->width > max_w) {
+			b->width = max_w;
+		}
+		if (min_w > 0 && b->width < min_w) {
+			b->width = min_w;
+		}
+
+		if (b->object != NULL && b->height == AUTO) {
+			int iw = content_get_width(b->object);
+			int ih = content_get_height(b->object);
+			if (iw > 0 && ih > 0) {
+				b->height = (int) (((long) b->width * (long) ih) /
+						(long) iw);
+			}
+		} else if (!pgrid_layout_child(b, b->width, content)) {
+			free(items);
+			return false;
+		}
+
+		if (b->height == AUTO) {
+			b->height = 0;
+		}
+		if (max_h >= 0 && b->height > max_h) {
+			b->height = max_h;
+		}
+		if (min_h > 0 && b->height < min_h) {
+			b->height = min_h;
+		}
+		items[i].natural_height = b->height;
+		items[i].border_box_height = b->height +
+				b->padding[TOP] + b->padding[BOTTOM] +
+				b->border[TOP].width + b->border[BOTTOM].width +
+				lh__non_auto_margin(b, TOP) +
+				lh__non_auto_margin(b, BOTTOM);
+
+		if (items[i].row_span == 1 &&
+				items[i].border_box_height > row_h[items[i].row]) {
+			row_h[items[i].row] = items[i].border_box_height;
+		}
+	}
+
+	/* Ensure multi-row spanning items fit inside their spanned rows. */
+	for (i = 0; i < in_flow_count; i++) {
+		if (items[i].row_span > 1) {
+			int span_h = (items[i].row_span - 1) * row_gap;
+			int last_r = items[i].row + items[i].row_span - 1;
+			for (r = items[i].row; r <= last_r && r < num_rows; r++) {
+				span_h += row_h[r];
+			}
+			if (items[i].border_box_height > span_h && last_r < num_rows) {
+				row_h[last_r] += items[i].border_box_height - span_h;
+			}
+		}
+	}
+
+	/* Compute row Y offsets relative to grid content top edge. */
+	total_h = 0;
+	for (r = 0; r < num_rows; r++) {
+		row_y[r] = total_h;
+		total_h += row_h[r];
+		if (r + 1 < num_rows) {
+			total_h += row_gap;
+		}
+	}
+
+	/* Position every in-flow item (supporting stretch/center/end & margin:auto). */
+	for (i = 0; i < in_flow_count; i++) {
+		struct box *b = items[i].box;
+		int span_w = 0;
+		int span_h = 0;
+		int extra_x = 0;
+		int extra_y = 0;
+		int ml = lh__non_auto_margin(b, LEFT);
+		int mr = lh__non_auto_margin(b, RIGHT);
+		int mt = lh__non_auto_margin(b, TOP);
+		int mb = lh__non_auto_margin(b, BOTTOM);
+		int outer_w = b->width + b->padding[LEFT] + b->padding[RIGHT] +
+				b->border[LEFT].width + b->border[RIGHT].width +
+				ml + mr;
+		enum css_align_self_e aself = b->style != NULL ?
+				css_computed_align_self(b->style) :
+				CSS_ALIGN_SELF_AUTO;
+
+		for (c = items[i].col; c < items[i].col + items[i].col_span; c++) {
+			span_w += tracks[c].width;
+		}
+		if (items[i].col_span > 1) {
+			span_w += (items[i].col_span - 1) * col_gap;
+		}
+		for (r = items[i].row; r < items[i].row + items[i].row_span &&
+				r < num_rows; r++) {
+			span_h += row_h[r];
+		}
+		if (items[i].row_span > 1) {
+			span_h += (items[i].row_span - 1) * row_gap;
+		}
+
+		if (span_w > outer_w) {
+			if (b->margin[LEFT] == AUTO && b->margin[RIGHT] == AUTO) {
+				extra_x = (span_w - outer_w) / 2;
+			} else if (b->margin[LEFT] == AUTO) {
+				extra_x = span_w - outer_w;
+			}
+		}
+
+		if (aself == CSS_ALIGN_SELF_AUTO) {
+			switch (align_items) {
+			case CSS_ALIGN_ITEMS_FLEX_START:
+				aself = CSS_ALIGN_SELF_FLEX_START; break;
+			case CSS_ALIGN_ITEMS_FLEX_END:
+				aself = CSS_ALIGN_SELF_FLEX_END; break;
+			case CSS_ALIGN_ITEMS_CENTER:
+				aself = CSS_ALIGN_SELF_CENTER; break;
+			default:
+				aself = CSS_ALIGN_SELF_STRETCH; break;
+			}
+		}
+
+		if (aself == CSS_ALIGN_SELF_STRETCH &&
+				items[i].decl_h == AUTO && b->object == NULL &&
+				b->margin[TOP] != AUTO && b->margin[BOTTOM] != AUTO) {
+			int target_h = span_h - b->padding[TOP] - b->padding[BOTTOM] -
+					b->border[TOP].width - b->border[BOTTOM].width -
+					mt - mb;
+			if (items[i].max_h >= 0 && target_h > items[i].max_h) {
+				target_h = items[i].max_h;
+			}
+			if (items[i].min_h > 0 && target_h < items[i].min_h) {
+				target_h = items[i].min_h;
+			}
+			if (target_h > b->height) {
+				b->height = target_h;
+				/* Re-layout nested flex/grid so align-items:flex-end
+				 * (e.g. go.dev .Hero-gopher) aligns to stretched height. */
+				if (b->type == BOX_FLEX || b->type == BOX_INLINE_FLEX) {
+					(void) pgrid_layout_child(b, b->width, content);
+					if (b->height < target_h) {
+						b->height = target_h;
+					}
+				}
+			}
+		} else {
+			int item_outer_h = b->height + b->padding[TOP] +
+					b->padding[BOTTOM] + b->border[TOP].width +
+					b->border[BOTTOM].width + mt + mb;
+			int free_y = span_h - item_outer_h;
+			if (free_y > 0) {
+				if (b->margin[TOP] == AUTO && b->margin[BOTTOM] == AUTO) {
+					extra_y = free_y / 2;
+				} else if (b->margin[TOP] == AUTO ||
+						aself == CSS_ALIGN_SELF_FLEX_END) {
+					extra_y = free_y;
+				} else if (aself == CSS_ALIGN_SELF_CENTER) {
+					extra_y = free_y / 2;
+				}
+			}
+		}
+
+		b->x = grid->padding[LEFT] + col_x[items[i].col] + ml +
+				extra_x + b->border[LEFT].width;
+		b->y = grid->padding[TOP] + row_y[items[i].row] + mt +
+				extra_y + b->border[TOP].width;
+	}
+
+	if (grid->height == AUTO) {
+		grid->height = total_h;
+	}
+	if (grid->height != AUTO) {
+		if (max_height >= 0 && grid->height > max_height) {
+			grid->height = max_height;
+		}
+		if (min_height > 0 && grid->height < min_height) {
+			grid->height = min_height;
+		}
+	}
+
+	free(items);
+	return true;
+}
+
 /**
  * Layout a flex container.
  *
@@ -1317,6 +2254,15 @@ bool layout_flex(struct box *flex, int available_width,
 	bool success;
 	int max_height, min_height;
 	success = false;
+
+	if (flex != NULL && flex->style != NULL) {
+		enum css_display_e disp = css_computed_display(flex->style,
+				false);
+		if (disp == CSS_DISPLAY_GRID ||
+				disp == CSS_DISPLAY_INLINE_GRID) {
+			return layout_grid(flex, available_width, content);
+		}
+	}
 
 	ctx = layout_flex_ctx__create(content, flex);
 	if (ctx == NULL) {

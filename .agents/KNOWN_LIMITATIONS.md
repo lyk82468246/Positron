@@ -63,7 +63,7 @@ ZIP 仅有界 STORE/DEFLATE；PXI 首装与 HTTP 完整正文 gzip 已接线。
   `anywhere`、`word-break:break-all` 和完整 Unicode 断行/grapheme/shaping 尚未实现。
   常见 combining/VS、emoji modifier/ZWJ 和 RI 对保留，复杂文字 run 保守地保持完整；
   极窄视口允许过宽的单个完整 cluster 溢出以保证进展，不承诺任意文本都无横向溢出。
-- CSS Grid、独立 `row-gap`、`position:sticky`、`border-radius`、通用 `transform`/`filter`、伪元素 `attr()`/`counter()`、复杂 table/baseline 与通用 `mask` 未覆盖；float/clear、表现属性、Flex `justify-content`/`align-content`/`gap`/列 §9.4/匿名文本项 §4、`::before`/`::after`（字符串/清浮动）、`opacity:0`、`BOX_FLEX`/`BOX_TABLE` 外边距隔离、LTR 逻辑属性、`-webkit-line-clamp`、离屏 `transform`/`clip-path`/`clip:rect(0)`/大 `blur()` 隐藏、`mask-image` 回退、内联 `<svg>` 与 TEST39/1396 已支持。
+- `grid-template-areas`/subgrid/显式 `grid-template-rows`、`position:sticky`、`border-radius`、通用 `transform`/`filter`、伪元素 `attr()`/`counter()`、复杂 table/baseline 与通用 CSS `mask` 未覆盖；float/clear、表现属性、Flex `justify-content`/`align-content`/独立 `row-gap`+`column-gap`/列 §9.4/匿名文本项 §4、有界 CSS Grid（16 列×128 行×256 项，`grid-template-columns` 含 `fr`/`minmax()`/`repeat(N|auto-fill|auto-fit)`/`calc()`、`grid-column`/`grid-row` 负线与 `span`、`align-items`/`align-self`）、`::before`/`::after`（字符串/清浮动）、`opacity:0`、`BOX_FLEX`/`BOX_TABLE` 外边距隔离、LTR 逻辑属性、`-webkit-line-clamp`、离屏 `transform`/`clip-path`/`clip:rect(0)`/大 `blur()` 隐藏、`mask-image` 与 `background: <pos>/<size>` 回退、内联 `<svg>`（含 CSS `opacity` 穿透）与 TEST39/1396 已支持。
 - 媒体条件（含小数 `px`/`rem`/`em`/反向范围、逗号列表与 MQ4 容错）、UTF-8 BOM、文档+块级/内联 `var()`（2048 项/256 KiB）、`@layer`/正向 `@supports` 解包、`@property` 剥离、`:is()/:where()` 展平、Color 4 `rgb/hsl`/`#rgba`/`#rrggbbaa`/`color-mix()`、`calc/min/max/clamp` 与 `light-dark()` 已支持；动态变量继承、CSS Nesting、`@container` 仍缺失，矩阵见 [`docs/TESTING.md`](../docs/TESTING.md)。
 - `:scope` 是同一 selector 子集中的有界 context 扩展：element query 的 receiver 作为 scope，带直接、无参数 `:scope` 的 selector 可以把 owner 放在结果首位，并支持 `:scope > ...`/`:scope ...` 的子代与后代关系；无 scope 的 element query 仍排除 owner，document query 以 `document.documentElement` 为 scope，`matches()`/`closest()` 以 receiver 为 scope。嵌套参数、伪元素和完整 Selectors 语法仍 fail closed。
 - `:default` 是同一 selector 子集中的有界 form-state 扩展：checkbox/radio 只读取
@@ -83,34 +83,7 @@ ZIP 仅有界 STORE/DEFLATE；PXI 首装与 HTTP 完整正文 gzip 已接线。
   允许默认动作后同步 Core/native selection；listener 使 retained layout 失效时仍可用。
   展开 popup、触摸、SIP/IME、OEM 自动重复、跨设备焦点及视觉/DPI 未覆盖；不等于完整
   select 键盘行为。
-- 同一 Browser DOM bridge 还提供可选的 `<option>` `value`、`label`、`text` 属性：
-  `value`/`label` 在对应 attribute 存在时返回其 UTF-8 值，否则回退到 option 文本；
-  `text` 读写 option 的纯文本，属性或文本 mutation 会被后续读取和所属 select 的
-  live value 观察到，空 attribute 不等于缺失。该扩展复用通用 attribute/text callback，
-  不增加 Core ABI 或 native slot；非 option、无效 id、缺失 callback 或失败 mutation
-  均安全拒绝，也不实现 native SELECT popup、layout/paint、键盘/触摸或完整 HTML option
-  算法。
-- 同一 Browser DOM bridge 还提供可选的 `select.options`、`selectedOptions`、`length`
-  和 `option.index`：集合按可寻址 id 的 DOM 顺序生成独立 HTMLCollection snapshot，
-  `selectedOptions` 在读取时筛选 live selected 状态，`option.index` 包括 optgroup 内的
-  option。每次 getter 都生成新集合，snapshot 数组的本地修改不会写回 DOM；遍历最多 256
-  个节点并返回 64 个 option，缺少稳定 id 的元素不能被当前 wrapper 寻址。该扩展不实现
-  完整 live collection、`length` setter、append/remove、option.form 的完整 owner 算法（当前
-  只沿有界可寻址父链投影到所属 select）、
-  native SELECT popup、键盘/触摸、SIP/IME、layout/paint 或不同 DPI 视觉。
-- `select.type` 与 `optgroup.label` 现在有一个有界的 Browser metadata projection：`type`
-  只由 live `multiple` attribute 决定并返回 `select-one`/`select-multiple`，不能通过 setter
-  写入；`optgroup.label` 反映自身 attribute，缺失时为空字符串，`option.label` 的文本
-  fallback 保持不变。该桥复用通用 attribute callback，不增加 ABI 或 native slot；它不
-  实现 native SELECT popup、完整 option/group 算法、layout/paint 或平台输入行为。
-- `fieldset.type`、`fieldset.form` 与 `fieldset.elements` 现在也有一个有界 Browser/Core
-  projection：`type` 固定为只读 `fieldset`，`form` 使用 Core FORM_OWNER 的祖先/显式
-  `form="id"` 规则，`elements` 从 fieldset 子树按 DOM 顺序生成独立 HTMLCollection
-  snapshot，包含带稳定 id 的 listed input/select/textarea/button/object/output（含嵌套 fieldset）。
-  每次最多遍历 256 个节点、返回 64 项；`form.elements` 同样包含有 id 的
-  fieldset/object/output。`img.form` 复用同一 owner 关系，但 img 不进入任一集合。该桥不
-  覆盖其他 listed elements、无 id 节点、完整 live collection 或 append/remove，也不改变
-  fieldset/object/output 在 successful-control 中的排除。
+- Browser DOM bridge 的 `<select>`/`<option>`/`<optgroup>`/`<fieldset>` 扩展均复用通用 attribute/text callback（不增 Core ABI 或 native slot）：`<option>` 提供 `value`/`label`/`text`/`index`，`<select>` 提供只读 `type`（`select-one`/`select-multiple`）与有界 snapshot 集合 `options`/`selectedOptions`/`length`（遍历 ≤256 节点、返 ≤64 项，仅寻址带稳定 id 节点，不提供 live collection、`length` setter 或 append/remove），`<optgroup>` 提供 `label`，`<fieldset>` 提供只读 `type="fieldset"`、`form`（沿 Core `FORM_OWNER`）及 ≤256/64 snapshot `elements`（含 listed 控件、`form.elements` 含 `fieldset`/`object`/`output`、`img` 仅归属不入集合）。上述扩展在非法/缺 id/缺失 callback 时安全拒绝，不覆盖 native SELECT popup、键盘/触摸、SIP/IME 或 layout/paint。
 - `:read-only`/`:read-write` 是同一 selector 子集中的有界编辑状态：文本输入类型与
   `textarea` 读取 readonly/effective-disabled，存在 Core `isContentEditable` callback
   时读取显式或祖先继承的 editing host；不支持编辑的 input 类型和普通元素按
@@ -137,7 +110,7 @@ ZIP 仅有界 STORE/DEFLATE；PXI 首装与 HTTP 完整正文 gzip 已接线。
 ## 图像与 SVG
 
 - 位图能力受 WM Imaging 与固定 libjpeg-turbo 版本限制，不宣称支持所有损坏或渐进编码边界。
-- SVG 是 libsvgtiny 与 NanoSVG 的有限组合，不支持完整 SVG DOM、filter、mask、animation、script、external resource、paint server 和任意文本排版。
+- SVG 是 libsvgtiny 与 NanoSVG 的有限组合，不支持完整 SVG DOM、filter、完整像素级 mask/clipPath、animation、script、external resource、paint server 和任意文本排版（当前仅提供 `<mask>`/`<clipPath>` 定义剥离、alpha 渐变遮罩透明度近似与 `opacity` 属性穿透）。
 - 径向渐变焦点、spread method、复杂继承和部分 alpha 边界仍不完整。
 - WinWorld navbar 所需的 `rgba()` stroke、`stroke-opacity` 和三种 linecap 已由 Image/TEST1319 覆盖；这不代表完整 SVG/CSS cascade 或应用截图通过。
 - Core image cache 超限或解码失败时仅保留显式 `alt` 文本；缺失 `alt` 或 `alt=""` 保持静默，不输出原始 `src` URL。

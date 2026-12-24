@@ -432,6 +432,7 @@ css_error css__cascade_counter_increment_reset(uint32_t opv, css_style *style,
 		case COUNTER_INCREMENT_NAMED:
 		{
 			uint32_t v = getValue(opv);
+			value = CSS_COUNTER_INCREMENT_NAMED;
 
 			while (v != COUNTER_INCREMENT_NONE) {
 				css_computed_counter *temp;

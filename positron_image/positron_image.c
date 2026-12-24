@@ -4,6 +4,7 @@
 
 #include <windows.h>
 #include <stddef.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -991,6 +992,264 @@ PIMAGE_API unsigned long PImage_GetAbiVersion(void)
     return PIMAGE_ABI_VERSION;
 }
 
+/* Strip non-visual <mask> and <clipPath> definitions that NanoSVG would
+ * otherwise render as literal opaque shapes (SVG 1.1 section 14.3-14.4).
+ * When an alpha <mask id="X"> references a low-opacity gradient, approximate
+ * it by injecting opacity="0.xx" on elements carrying mask="url(#X)". */
+typedef struct pimage_svg_mask_info {
+    char id[64];
+    double max_alpha;
+} pimage_svg_mask_info;
+
+static double pimage_svg_gradient_max_stop_opacity(const char *data,
+        size_t len, const char *grad_id, size_t grad_id_len)
+{
+    size_t i = 0;
+    char needle[80];
+    size_t nlen;
+    double best = 1.0;
+    int saw_stop_opacity = 0;
+
+    if (grad_id == NULL || grad_id_len == 0 || grad_id_len >= 64) {
+        return 1.0;
+    }
+    _snprintf(needle, sizeof(needle) - 1, "id=\"%.*s\"",
+            (int) grad_id_len, grad_id);
+    needle[sizeof(needle) - 1] = '\0';
+    nlen = strlen(needle);
+    while (i + nlen < len) {
+        if (memcmp(data + i, needle, nlen) == 0) {
+            size_t end_tag = i;
+            size_t scan;
+            size_t limit;
+            while (end_tag < len && data[end_tag] != '>') { end_tag++; }
+            limit = end_tag + 4096;
+            if (limit > len) { limit = len; }
+            for (scan = end_tag; scan + 14 < limit; scan++) {
+                if (data[scan] == '<' && data[scan + 1] == '/' &&
+                        scan + 10 < limit &&
+                        (pimage_svg_word_equal(data + scan + 2, 14,
+                                "radialGradient") ||
+                         pimage_svg_word_equal(data + scan + 2, 14,
+                                "linearGradient"))) {
+                    break;
+                }
+                if (pimage_svg_word_equal(data + scan, 12, "stop-opacity") &&
+                        data[scan + 12] == '=') {
+                    size_t vp = scan + 13;
+                    if (vp < limit && (data[vp] == '"' || data[vp] == '\'')) {
+                        double v = atof(data + vp + 1);
+                        if (v < 0.0) { v = 0.0; }
+                        if (v > 1.0) { v = 1.0; }
+                        if (!saw_stop_opacity || v > best) {
+                            best = v;
+                            saw_stop_opacity = 1;
+                        }
+                    }
+                }
+            }
+            if (saw_stop_opacity) {
+                return best;
+            }
+        }
+        i++;
+    }
+    return 1.0;
+}
+
+static int pimage_svg_strip_masks(const char *data, size_t len,
+        char **out_data)
+{
+    pimage_svg_mask_info masks[8];
+    int mask_count = 0;
+    int has_mask_or_clip = 0;
+    size_t i;
+    size_t capacity;
+    size_t out_len = 0;
+    char *out;
+
+    if (out_data == NULL) {
+        return -1;
+    }
+    *out_data = NULL;
+    if (data == NULL || len == 0 || len >= PIMAGE_SVG_NORMALIZED_MAX - 1) {
+        return 0;
+    }
+    for (i = 0; i + 5 < len; i++) {
+        if (data[i] == '<' &&
+                (pimage_svg_word_equal(data + i + 1, 4, "mask") ||
+                 (i + 9 < len && pimage_svg_word_equal(data + i + 1, 8,
+                        "clipPath")))) {
+            has_mask_or_clip = 1;
+            break;
+        }
+    }
+    if (!has_mask_or_clip) {
+        return 0;
+    }
+
+    /* First pass: collect <mask id="..."> max alpha for alpha masks. */
+    i = 0;
+    while (i < len && mask_count < 8) {
+        size_t end;
+        const char *name;
+        size_t name_len;
+        int closing;
+        if (data[i] != '<') { i++; continue; }
+        end = pimage_svg_tag_end(data, len, i);
+        if (end <= i) { break; }
+        if (pimage_svg_tag_name(data, i, end, &name, &name_len, &closing) &&
+                !closing && pimage_svg_word_equal(name, name_len, "mask")) {
+            size_t block_end = pimage_svg_element_end(data, len, i, end);
+            const char *idp = NULL;
+            size_t idl = 0;
+            int is_alpha = 0;
+            size_t k;
+            for (k = i; k + 4 < end; k++) {
+                if (data[k] == 'i' && data[k + 1] == 'd' && data[k + 2] == '=' &&
+                        (k == i || pimage_svg_is_space(data[k - 1]))) {
+                    char q = data[k + 3];
+                    if (q == '"' || q == '\'') {
+                        size_t vs = k + 4;
+                        size_t ve = vs;
+                        while (ve < end && data[ve] != q) { ve++; }
+                        idp = data + vs;
+                        idl = ve - vs;
+                    }
+                }
+                if (k + 15 < end && pimage_svg_word_equal(data + k, 15,
+                        "mask-type:alpha")) {
+                    is_alpha = 1;
+                }
+            }
+            if (idp != NULL && idl > 0 && idl < sizeof(masks[0].id)) {
+                double alpha = 1.0;
+                if (is_alpha && block_end > end) {
+                    size_t s;
+                    for (s = end; s + 6 < block_end; s++) {
+                        if (pimage_svg_word_equal(data + s, 5, "url(#")) {
+                            size_t gs = s + 5;
+                            size_t ge = gs;
+                            while (ge < block_end && data[ge] != ')' &&
+                                    data[ge] != '"' && data[ge] != '\'') {
+                                ge++;
+                            }
+                            alpha = pimage_svg_gradient_max_stop_opacity(data,
+                                    len, data + gs, ge - gs);
+                            break;
+                        }
+                    }
+                }
+                memcpy(masks[mask_count].id, idp, idl);
+                masks[mask_count].id[idl] = '\0';
+                masks[mask_count].max_alpha = alpha;
+                mask_count++;
+            }
+            if (block_end > i && block_end <= len) {
+                i = block_end;
+                continue;
+            }
+        }
+        i = end;
+    }
+
+    capacity = len + 512;
+    if (capacity > PIMAGE_SVG_NORMALIZED_MAX) {
+        capacity = PIMAGE_SVG_NORMALIZED_MAX;
+    }
+    out = (char *) malloc(capacity);
+    if (out == NULL) {
+        return -1;
+    }
+    i = 0;
+    while (i < len) {
+        size_t end;
+        const char *name;
+        size_t name_len;
+        int closing;
+        if (data[i] != '<') {
+            if (!pimage_svg_append(out, capacity, &out_len, data + i, 1)) {
+                free(out);
+                return -1;
+            }
+            i++;
+            continue;
+        }
+        end = pimage_svg_tag_end(data, len, i);
+        if (end <= i) {
+            break;
+        }
+        if (pimage_svg_tag_name(data, i, end, &name, &name_len, &closing) &&
+                !closing && (pimage_svg_word_equal(name, name_len, "mask") ||
+                pimage_svg_word_equal(name, name_len, "clipPath"))) {
+            size_t block_end = pimage_svg_element_end(data, len, i, end);
+            if (block_end > i && block_end <= len) {
+                i = block_end;
+                continue;
+            }
+        }
+        /* Check if opening tag references mask="url(#X)" with low alpha. */
+        if (!closing && mask_count > 0 && end > i + 10) {
+            size_t k;
+            double inject_alpha = 1.0;
+            int has_opacity = 0;
+            for (k = i; k + 8 < end; k++) {
+                if (pimage_svg_word_equal(data + k, 8, "opacity=") &&
+                        (k == i || pimage_svg_is_space(data[k - 1]))) {
+                    has_opacity = 1;
+                }
+                if (k + 11 < end && pimage_svg_word_equal(data + k, 11,
+                        "mask=\"url(#")) {
+                    size_t ms = k + 11;
+                    size_t me = ms;
+                    int mi;
+                    while (me < end && data[me] != ')' && data[me] != '"') {
+                        me++;
+                    }
+                    for (mi = 0; mi < mask_count; mi++) {
+                        if (strlen(masks[mi].id) == me - ms &&
+                                memcmp(masks[mi].id, data + ms, me - ms) == 0) {
+                            if (masks[mi].max_alpha < 0.99) {
+                                inject_alpha = masks[mi].max_alpha;
+                            }
+                            break;
+                        }
+                    }
+                }
+            }
+            if (!has_opacity && inject_alpha < 0.99) {
+                size_t ins = end - 1;
+                char opbuf[32];
+                if (ins > i && data[ins - 1] == '/') {
+                    ins--;
+                }
+                _snprintf(opbuf, sizeof(opbuf) - 1, " opacity=\"%.2f\"",
+                        inject_alpha);
+                opbuf[sizeof(opbuf) - 1] = '\0';
+                if (!pimage_svg_append(out, capacity, &out_len, data + i,
+                        ins - i) ||
+                        !pimage_svg_append(out, capacity, &out_len, opbuf,
+                        strlen(opbuf)) ||
+                        !pimage_svg_append(out, capacity, &out_len, data + ins,
+                        end - ins)) {
+                    free(out);
+                    return -1;
+                }
+                i = end;
+                continue;
+            }
+        }
+        if (!pimage_svg_append(out, capacity, &out_len, data + i, end - i)) {
+            free(out);
+            return -1;
+        }
+        i = end;
+    }
+    out[out_len] = '\0';
+    *out_data = out;
+    return 1;
+}
+
 PIMAGE_API int PImage_CreateSvgFromMemory(const char *data, int len,
         int viewport_w, int viewport_h, PIMAGE_SVG *out_svg)
 {
@@ -1054,6 +1313,21 @@ PIMAGE_API int PImage_CreateSvgFromMemory(const char *data, int len,
     parse_data = (normalized_data != NULL) ? normalized_data : data;
     parse_len = (normalized_data != NULL) ? strlen(normalized_data) :
             (size_t) len;
+    {
+        char *unmasked_data = NULL;
+        int mask_rc = pimage_svg_strip_masks(parse_data, parse_len,
+                &unmasked_data);
+        if (mask_rc < 0) {
+            free(normalized_data);
+            return PIMAGE_ERROR_MEMORY;
+        }
+        if (unmasked_data != NULL) {
+            free(normalized_data);
+            normalized_data = unmasked_data;
+            parse_data = normalized_data;
+            parse_len = strlen(normalized_data);
+        }
+    }
     started = GetTickCount();
     phase_started = started;
     svg = (pimage_svg *) calloc(1, sizeof(*svg));

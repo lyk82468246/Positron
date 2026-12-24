@@ -2596,6 +2596,689 @@ static int pcore_value_rewrite_clip_path(const char *css, unsigned int len,
     return 1;
 }
 
+static int pcore_grid_append_str(char *out, unsigned int out_cap,
+        unsigned int *pos, const char *s)
+{
+    unsigned int n = (unsigned int) strlen(s);
+    if (*pos + n >= out_cap) {
+        return 0;
+    }
+    memcpy(out + *pos, s, n);
+    *pos += n;
+    out[*pos] = '\0';
+    return 1;
+}
+
+/* Parse a single grid track size atom (optional calc(), length, %, fr, auto,
+ * min-content, max-content). Emits `<prefix>_<unit> <int_val_x100>` into out. */
+static int pcore_grid_emit_atom(const char *css, unsigned int end,
+        unsigned int *p_io, const char *prefix,
+        char *out, unsigned int out_cap, unsigned int *opos)
+{
+    unsigned int p = *p_io;
+    unsigned int open;
+    unsigned int close;
+    char calc_buf[64];
+    unsigned int calc_len = 0;
+    const char *src = css;
+    unsigned int s_pos;
+    unsigned int s_end;
+    double val = 0.0;
+    long scaled;
+    char tok[64];
+    const char *unit_tag = NULL;
+
+    pcore_value_skip(css, end, &p);
+    if (p >= end) {
+        return 0;
+    }
+    /* Skip optional [line-name] brackets before track sizes. */
+    while (p < end && css[p] == '[') {
+        p++;
+        while (p < end && css[p] != ']') { p++; }
+        if (p < end && css[p] == ']') { p++; }
+        pcore_value_skip(css, end, &p);
+    }
+    if (p >= end) {
+        return 0;
+    }
+    if (pcore_value_ci_word(css, end, p, "auto", 4U)) {
+        *p_io = p + 4U;
+        _snprintf(tok, sizeof(tok) - 1, " %sauto 1", prefix);
+        tok[sizeof(tok) - 1] = '\0';
+        return pcore_grid_append_str(out, out_cap, opos, tok);
+    }
+    if (pcore_value_ci_word(css, end, p, "min-content", 11U)) {
+        *p_io = p + 11U;
+        _snprintf(tok, sizeof(tok) - 1, " %sauto 1", prefix);
+        tok[sizeof(tok) - 1] = '\0';
+        return pcore_grid_append_str(out, out_cap, opos, tok);
+    }
+    if (pcore_value_ci_word(css, end, p, "max-content", 11U)) {
+        *p_io = p + 11U;
+        _snprintf(tok, sizeof(tok) - 1, " %sauto 1", prefix);
+        tok[sizeof(tok) - 1] = '\0';
+        return pcore_grid_append_str(out, out_cap, opos, tok);
+    }
+    if (pcore_value_function(css, end, p, "calc", 4U, &open) &&
+            pcore_value_function_close(css, end, open, &close)) {
+        if (!pcore_value_calc(css, open + 1U, close, calc_buf,
+                sizeof(calc_buf), &calc_len) || calc_len == 0U) {
+            return 0;
+        }
+        src = calc_buf;
+        s_pos = 0U;
+        s_end = calc_len;
+        *p_io = close + 1U;
+    } else {
+        s_pos = p;
+        s_end = end;
+    }
+    if (!pcore_value_number(src, s_end, &s_pos, &val)) {
+        return 0;
+    }
+    if (val < 0.0) {
+        val = 0.0;
+    }
+    if (val > 20000.0) {
+        val = 20000.0;
+    }
+    scaled = (long) (val * 100.0 + 0.5);
+    if (s_pos + 2U <= s_end &&
+            pcore_value_lower(src[s_pos]) == 'f' &&
+            pcore_value_lower(src[s_pos + 1U]) == 'r' &&
+            (s_pos + 2U == s_end || !pcore_value_name_char(src[s_pos + 2U]))) {
+        unit_tag = "fr";
+        s_pos += 2U;
+    } else if (s_pos + 3U <= s_end &&
+            pcore_value_lower(src[s_pos]) == 'r' &&
+            pcore_value_lower(src[s_pos + 1U]) == 'e' &&
+            pcore_value_lower(src[s_pos + 2U]) == 'm' &&
+            (s_pos + 3U == s_end || !pcore_value_name_char(src[s_pos + 3U]))) {
+        unit_tag = "rem";
+        s_pos += 3U;
+    } else if (s_pos + 2U <= s_end &&
+            pcore_value_lower(src[s_pos]) == 'p' &&
+            pcore_value_lower(src[s_pos + 1U]) == 'x' &&
+            (s_pos + 2U == s_end || !pcore_value_name_char(src[s_pos + 2U]))) {
+        unit_tag = "px";
+        s_pos += 2U;
+    } else if (s_pos + 2U <= s_end &&
+            pcore_value_lower(src[s_pos]) == 'e' &&
+            pcore_value_lower(src[s_pos + 1U]) == 'm' &&
+            (s_pos + 2U == s_end || !pcore_value_name_char(src[s_pos + 2U]))) {
+        unit_tag = "em";
+        s_pos += 2U;
+    } else if (s_pos + 2U <= s_end &&
+            pcore_value_lower(src[s_pos]) == 'v' &&
+            pcore_value_lower(src[s_pos + 1U]) == 'w' &&
+            (s_pos + 2U == s_end || !pcore_value_name_char(src[s_pos + 2U]))) {
+        unit_tag = "vw";
+        s_pos += 2U;
+    } else if (s_pos < s_end && src[s_pos] == '%') {
+        unit_tag = "pct";
+        s_pos += 1U;
+    } else if (scaled == 0L && (s_pos == s_end ||
+            !pcore_value_name_char(src[s_pos]))) {
+        unit_tag = "px";
+    } else {
+        return 0;
+    }
+    if (src == css) {
+        *p_io = s_pos;
+    }
+    _snprintf(tok, sizeof(tok) - 1, " %s%s %ld", prefix, unit_tag, scaled);
+    tok[sizeof(tok) - 1] = '\0';
+    return pcore_grid_append_str(out, out_cap, opos, tok);
+}
+
+/* Parse a single grid track item: minmax(min, max) or bare track atom. */
+static int pcore_grid_emit_track(const char *css, unsigned int end,
+        unsigned int *p_io, char *out, unsigned int out_cap,
+        unsigned int *opos)
+{
+    unsigned int p = *p_io;
+    unsigned int open;
+    unsigned int close;
+
+    pcore_value_skip(css, end, &p);
+    while (p < end && css[p] == '[') {
+        p++;
+        while (p < end && css[p] != ']') { p++; }
+        if (p < end && css[p] == ']') { p++; }
+        pcore_value_skip(css, end, &p);
+    }
+    if (p >= end) {
+        return 0;
+    }
+    if (pcore_value_function(css, end, p, "minmax", 6U, &open) &&
+            pcore_value_function_close(css, end, open, &close)) {
+        unsigned int comma = open + 1U;
+        unsigned int depth = 0U;
+        unsigned int q;
+
+        while (comma < close) {
+            if (css[comma] == '(') { depth++; }
+            else if (css[comma] == ')' && depth > 0U) { depth--; }
+            else if (css[comma] == ',' && depth == 0U) { break; }
+            comma++;
+        }
+        if (comma >= close) {
+            return 0;
+        }
+        q = open + 1U;
+        if (!pcore_grid_emit_atom(css, comma, &q, "__pg_m", out, out_cap,
+                opos)) {
+            return 0;
+        }
+        q = comma + 1U;
+        if (!pcore_grid_emit_atom(css, close, &q, "__pg_", out, out_cap,
+                opos)) {
+            return 0;
+        }
+        *p_io = close + 1U;
+        return 1;
+    }
+    if (!pcore_grid_emit_atom(css, end, &p, "__pg_", out, out_cap, opos)) {
+        return 0;
+    }
+    *p_io = p;
+    return 1;
+}
+
+static int pcore_grid_parse_signed_int(const char *css, unsigned int end,
+        unsigned int *p_io, int *out_val)
+{
+    unsigned int p = *p_io;
+    int sign = 1;
+    int v = 0;
+    int digits = 0;
+
+    pcore_value_skip(css, end, &p);
+    if (p < end && (css[p] == '-' || css[p] == '+')) {
+        if (css[p] == '-') { sign = -1; }
+        p++;
+    }
+    while (p < end && css[p] >= '0' && css[p] <= '9') {
+        if (v < 1000) {
+            v = v * 10 + (css[p] - '0');
+        }
+        digits++;
+        p++;
+    }
+    if (digits == 0) {
+        return 0;
+    }
+    if (p < end && pcore_value_name_char(css[p])) {
+        return 0;
+    }
+    *out_val = sign * v;
+    *p_io = p;
+    return 1;
+}
+
+static int pcore_grid_encode_line8(int line)
+{
+    if (line == 0) {
+        return 0;
+    }
+    if (line > 0) {
+        return line <= 127 ? line : 127;
+    }
+    return (-line <= 127) ? (127 - line) : 254;
+}
+
+/* Parse grid-column / grid-row placement syntax:
+ *   auto | <N> | span <N> | <start> / <end> | <start> / span <N> */
+static int pcore_grid_parse_placement(const char *css, unsigned int start,
+        unsigned int end, int *out_is_auto, int *out_start, int *out_end,
+        int *out_is_span)
+{
+    unsigned int p = start;
+    unsigned int slash = end;
+    unsigned int q;
+
+    *out_is_auto = 0;
+    *out_start = 0;
+    *out_end = 0;
+    *out_is_span = 0;
+
+    pcore_value_skip(css, end, &p);
+    if (p >= end) {
+        return 0;
+    }
+    if (pcore_value_ci_word(css, end, p, "auto", 4U)) {
+        unsigned int rest = p + 4U;
+        pcore_value_skip(css, end, &rest);
+        if (rest == end) {
+            *out_is_auto = 1;
+            return 1;
+        }
+    }
+    for (q = p; q < end; q++) {
+        if (css[q] == '/') {
+            slash = q;
+            break;
+        }
+    }
+    if (pcore_value_ci_word(css, slash, p, "span", 4U)) {
+        int n = 0;
+        p += 4U;
+        if (!pcore_grid_parse_signed_int(css, slash, &p, &n) || n <= 0) {
+            return 0;
+        }
+        *out_start = 0;
+        *out_end = n;
+        *out_is_span = 1;
+        return 1;
+    }
+    if (!pcore_grid_parse_signed_int(css, slash, &p, out_start) ||
+            *out_start == 0) {
+        return 0;
+    }
+    if (slash < end) {
+        p = slash + 1U;
+        pcore_value_skip(css, end, &p);
+        if (pcore_value_ci_word(css, end, p, "auto", 4U)) {
+            *out_end = 1;
+            *out_is_span = 1;
+            return 1;
+        }
+        if (pcore_value_ci_word(css, end, p, "span", 4U)) {
+            int n = 0;
+            p += 4U;
+            if (!pcore_grid_parse_signed_int(css, end, &p, &n) || n <= 0) {
+                return 0;
+            }
+            *out_end = n;
+            *out_is_span = 1;
+            return 1;
+        }
+        if (!pcore_grid_parse_signed_int(css, end, &p, out_end) ||
+                *out_end == 0) {
+            return 0;
+        }
+        *out_is_span = 0;
+        return 1;
+    }
+    *out_end = 1;
+    *out_is_span = 1;
+    return 1;
+}
+
+/* Lower CSS Grid declarations into unused non-inherited LibCSS properties so
+ * full selector specificity, @media, !important, and TEST 1393 CSS cache work
+ * unchanged:
+ *   grid-template-columns -> counter-reset: __pg_* ...
+ *   grid-column           -> counter-increment: __pgc_* ...
+ *   grid-row              -> column-count: <packed 0x040000|...>
+ *   row-gap               -> column-width: <len> */
+static int pcore_value_rewrite_grid(const char *css, unsigned int len,
+        unsigned int i, char *out, unsigned int out_cap,
+        unsigned int *out_len, unsigned int *out_close)
+{
+    unsigned int p;
+    unsigned int vend;
+    unsigned int vtrim;
+    unsigned int decl_end;
+    int important = 0;
+    unsigned int opos = 0U;
+
+    if (pcore_value_ci_word(css, len, i, "grid-template-columns", 21U)) {
+        unsigned int tracks = 0U;
+        p = i + 21U;
+        while (p < len && pcore_value_space(css[p])) { p++; }
+        if (p >= len || css[p] != ':') { return 0; }
+        p++;
+        while (p < len && pcore_value_space(css[p])) { p++; }
+        vend = p;
+        while (vend < len && css[vend] != ';' && css[vend] != '}') { vend++; }
+        decl_end = vend;
+        vtrim = vend;
+        while (vtrim > p && pcore_value_space(css[vtrim - 1U])) { vtrim--; }
+        if (vtrim >= p + 10U) {
+            unsigned int imp = vtrim;
+            while (imp > p && css[imp - 1U] != '!') { imp--; }
+            if (imp > p && css[imp - 1U] == '!') {
+                unsigned int kw = imp;
+                while (kw < vtrim && pcore_value_space(css[kw])) { kw++; }
+                if (pcore_value_ci_word(css, vtrim, kw, "important", 9U)) {
+                    important = 1;
+                    vtrim = imp - 1U;
+                    while (vtrim > p && pcore_value_space(css[vtrim - 1U])) {
+                        vtrim--;
+                    }
+                }
+            }
+        }
+        if (vtrim <= p) { return 0; }
+        if (pcore_value_ci_word(css, vtrim, p, "none", 4U)) {
+            if (!pcore_grid_append_str(out, out_cap, &opos,
+                    "counter-reset:none")) {
+                return 0;
+            }
+            if (important && !pcore_grid_append_str(out, out_cap, &opos,
+                    " !important")) {
+                return 0;
+            }
+            *out_len = opos;
+            *out_close = decl_end - 1U;
+            return 1;
+        }
+        if (!pcore_grid_append_str(out, out_cap, &opos, "counter-reset:")) {
+            return 0;
+        }
+        while (p < vtrim && tracks < 16U) {
+            unsigned int open;
+            unsigned int close;
+            pcore_value_skip(css, vtrim, &p);
+            while (p < vtrim && css[p] == '[') {
+                p++;
+                while (p < vtrim && css[p] != ']') { p++; }
+                if (p < vtrim && css[p] == ']') { p++; }
+                pcore_value_skip(css, vtrim, &p);
+            }
+            if (p >= vtrim) { break; }
+            if (pcore_value_function(css, vtrim, p, "repeat", 6U, &open) &&
+                    pcore_value_function_close(css, vtrim, open, &close)) {
+                unsigned int comma = open + 1U;
+                unsigned int depth = 0U;
+                unsigned int q = open + 1U;
+                int rep_count = 0;
+                int auto_mode = 0;
+
+                while (comma < close) {
+                    if (css[comma] == '(') { depth++; }
+                    else if (css[comma] == ')' && depth > 0U) { depth--; }
+                    else if (css[comma] == ',' && depth == 0U) { break; }
+                    comma++;
+                }
+                if (comma >= close) { return 0; }
+                pcore_value_skip(css, comma, &q);
+                if (pcore_value_ci_word(css, comma, q, "auto-fill", 9U)) {
+                    auto_mode = 1;
+                } else if (pcore_value_ci_word(css, comma, q, "auto-fit", 8U)) {
+                    auto_mode = 2;
+                } else if (!pcore_grid_parse_signed_int(css, comma, &q,
+                        &rep_count) || rep_count < 1 || rep_count > 16) {
+                    return 0;
+                }
+                if (auto_mode != 0) {
+                    unsigned int tq = comma + 1U;
+                    if (!pcore_grid_append_str(out, out_cap, &opos,
+                            auto_mode == 1 ? " __pg_afill 1" : " __pg_afit 1")) {
+                        return 0;
+                    }
+                    if (!pcore_grid_emit_track(css, close, &tq, out, out_cap,
+                            &opos)) {
+                        return 0;
+                    }
+                    tracks++;
+                } else {
+                    int r;
+                    for (r = 0; r < rep_count && tracks < 16U; r++) {
+                        unsigned int tq = comma + 1U;
+                        int inner_any = 0;
+                        while (tq < close && tracks < 16U) {
+                            unsigned int prev_tq = tq;
+                            pcore_value_skip(css, close, &tq);
+                            if (tq >= close) { break; }
+                            if (!pcore_grid_emit_track(css, close, &tq, out,
+                                    out_cap, &opos)) {
+                                return 0;
+                            }
+                            if (tq == prev_tq) { return 0; }
+                            inner_any = 1;
+                            tracks++;
+                        }
+                        if (!inner_any) { return 0; }
+                    }
+                }
+                p = close + 1U;
+            } else {
+                unsigned int prev_p = p;
+                if (!pcore_grid_emit_track(css, vtrim, &p, out, out_cap,
+                        &opos)) {
+                    return 0;
+                }
+                if (p == prev_p) { return 0; }
+                tracks++;
+            }
+        }
+        if (tracks == 0U) { return 0; }
+        if (important && !pcore_grid_append_str(out, out_cap, &opos,
+                " !important")) {
+            return 0;
+        }
+        *out_len = opos;
+        *out_close = decl_end - 1U;
+        return 1;
+    }
+
+    if (pcore_value_ci_word(css, len, i, "grid-column", 11U) ||
+            pcore_value_ci_word(css, len, i, "grid-row", 8U)) {
+        int is_col = pcore_value_ci_word(css, len, i, "grid-column", 11U);
+        int is_auto = 0;
+        int st = 0;
+        int en = 0;
+        int is_span = 0;
+        char buf[96];
+
+        p = i + (is_col ? 11U : 8U);
+        while (p < len && pcore_value_space(css[p])) { p++; }
+        if (p >= len || css[p] != ':') { return 0; }
+        p++;
+        while (p < len && pcore_value_space(css[p])) { p++; }
+        vend = p;
+        while (vend < len && css[vend] != ';' && css[vend] != '}') { vend++; }
+        decl_end = vend;
+        vtrim = vend;
+        while (vtrim > p && pcore_value_space(css[vtrim - 1U])) { vtrim--; }
+        if (vtrim >= p + 10U) {
+            unsigned int imp = vtrim;
+            while (imp > p && css[imp - 1U] != '!') { imp--; }
+            if (imp > p && css[imp - 1U] == '!') {
+                unsigned int kw = imp;
+                while (kw < vtrim && pcore_value_space(css[kw])) { kw++; }
+                if (pcore_value_ci_word(css, vtrim, kw, "important", 9U)) {
+                    important = 1;
+                    vtrim = imp - 1U;
+                    while (vtrim > p && pcore_value_space(css[vtrim - 1U])) {
+                        vtrim--;
+                    }
+                }
+            }
+        }
+        if (!pcore_grid_parse_placement(css, p, vtrim, &is_auto, &st, &en,
+                &is_span)) {
+            return 0;
+        }
+        if (is_col) {
+            if (is_auto) {
+                _snprintf(buf, sizeof(buf) - 1, "counter-increment:none%s",
+                        important ? " !important" : "");
+            } else {
+                int s_enc = pcore_grid_encode_line8(st);
+                int e_enc = is_span ? en : pcore_grid_encode_line8(en);
+                _snprintf(buf, sizeof(buf) - 1,
+                        "counter-increment:__pgc_s %d %s %d%s",
+                        s_enc, is_span ? "__pgc_sp" : "__pgc_e", e_enc,
+                        important ? " !important" : "");
+            }
+        } else {
+            if (is_auto) {
+                _snprintf(buf, sizeof(buf) - 1, "column-count:auto%s",
+                        important ? " !important" : "");
+            } else {
+                unsigned long s_enc = (unsigned long) pcore_grid_encode_line8(st);
+                unsigned long e_enc = (unsigned long) (is_span ?
+                        (en <= 127 ? en : 127) : pcore_grid_encode_line8(en));
+                unsigned long packed = 0x040000UL |
+                        ((s_enc & 0xffUL) << 10) |
+                        ((e_enc & 0xffUL) << 2) |
+                        (is_span ? 1UL : 0UL);
+                _snprintf(buf, sizeof(buf) - 1, "column-count:%lu%s",
+                        packed, important ? " !important" : "");
+            }
+        }
+        buf[sizeof(buf) - 1] = '\0';
+        if (!pcore_grid_append_str(out, out_cap, &opos, buf)) {
+            return 0;
+        }
+        *out_len = opos;
+        *out_close = decl_end - 1U;
+        return 1;
+    }
+
+    if (pcore_value_ci_word(css, len, i, "row-gap", 7U)) {
+        static const char cw[] = "column-width:";
+        p = i + 7U;
+        while (p < len && pcore_value_space(css[p])) { p++; }
+        if (p < len && css[p] == ':') {
+            if (sizeof(cw) > out_cap) { return 0; }
+            memcpy(out, cw, sizeof(cw));
+            *out_len = (unsigned int) (sizeof(cw) - 1U);
+            *out_close = p;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* Strip unsupported /<background-size> inside `background:` shorthand
+ * (e.g. `background: no-repeat center/2rem url(...)`) so libcss 3.11 parses
+ * the remaining background-color / image / repeat / position cleanly. */
+static int pcore_value_rewrite_bg_size_slash(const char *css, unsigned int len,
+        unsigned int i, char *out, unsigned int out_cap,
+        unsigned int *out_len, unsigned int *out_close)
+{
+    unsigned int p;
+    unsigned int vend;
+    unsigned int k;
+    unsigned int opos = 0U;
+    unsigned int depth = 0U;
+    int quote = 0;
+    int stripped = 0;
+
+    if (!pcore_value_ci_word(css, len, i, "background", 10U)) {
+        return 0;
+    }
+    p = i + 10U;
+    while (p < len && pcore_value_space(css[p])) { p++; }
+    if (p >= len || css[p] != ':') {
+        return 0;
+    }
+    vend = p + 1U;
+    while (vend < len) {
+        char c = css[vend];
+        if (quote != 0) {
+            if (c == '\\' && vend + 1U < len) { vend += 2U; continue; }
+            if (c == quote) { quote = 0; }
+            vend++;
+            continue;
+        }
+        if (c == '\'' || c == '"') { quote = c; vend++; continue; }
+        if (c == '(') { depth++; vend++; continue; }
+        if (c == ')' && depth > 0U) { depth--; vend++; continue; }
+        if (depth == 0U && (c == ';' || c == '}')) { break; }
+        vend++;
+    }
+    if (vend - i >= out_cap) {
+        return 0;
+    }
+    depth = 0U;
+    quote = 0;
+    for (k = i; k < vend; ) {
+        char c = css[k];
+        if (quote != 0) {
+            if (c == '\\' && k + 1U < vend) {
+                if (opos + 2U >= out_cap) { return 0; }
+                out[opos++] = css[k++];
+                out[opos++] = css[k++];
+                continue;
+            }
+            if (c == quote) { quote = 0; }
+            if (opos + 1U >= out_cap) { return 0; }
+            out[opos++] = css[k++];
+            continue;
+        }
+        if (c == '\'' || c == '"') {
+            quote = c;
+            if (opos + 1U >= out_cap) { return 0; }
+            out[opos++] = css[k++];
+            continue;
+        }
+        if (c == '(') {
+            depth++;
+            if (opos + 1U >= out_cap) { return 0; }
+            out[opos++] = css[k++];
+            continue;
+        }
+        if (c == ')' && depth > 0U) {
+            depth--;
+            if (opos + 1U >= out_cap) { return 0; }
+            out[opos++] = css[k++];
+            continue;
+        }
+        if (depth == 0U && c == '/' && k > p + 1U &&
+                !(k + 1U < vend && css[k + 1U] == '*')) {
+            unsigned int s = k + 1U;
+            int tokens = 0;
+            while (tokens < 2) {
+                unsigned int tstart;
+                unsigned int tend;
+                while (s < vend && pcore_value_space(css[s])) { s++; }
+                if (s >= vend) { break; }
+                tstart = s;
+                if (pcore_value_ci_word(css, vend, s, "cover", 5U)) {
+                    s += 5U;
+                    tokens++;
+                    break;
+                }
+                if (pcore_value_ci_word(css, vend, s, "contain", 7U)) {
+                    s += 7U;
+                    tokens++;
+                    break;
+                }
+                if (pcore_value_ci_word(css, vend, s, "auto", 4U)) {
+                    s += 4U;
+                    tokens++;
+                    continue;
+                }
+                if ((css[s] >= '0' && css[s] <= '9') || css[s] == '.') {
+                    tend = s;
+                    while (tend < vend && !pcore_value_space(css[tend]) &&
+                            css[tend] != ',' && css[tend] != ';' &&
+                            css[tend] != '}' && css[tend] != '!') {
+                        tend++;
+                    }
+                    s = tend;
+                    tokens++;
+                    continue;
+                }
+                (void) tstart;
+                break;
+            }
+            if (tokens > 0) {
+                if (opos + 1U >= out_cap) { return 0; }
+                out[opos++] = ' ';
+                k = s;
+                stripped = 1;
+                continue;
+            }
+        }
+        if (opos + 1U >= out_cap) { return 0; }
+        out[opos++] = css[k++];
+    }
+    if (!stripped) {
+        return 0;
+    }
+    out[opos] = '\0';
+    *out_len = opos;
+    *out_close = vend - 1U;
+    return 1;
+}
+
 char *pcore_css_compat_values(const char *css, unsigned int len,
         unsigned int *out_len)
 {
@@ -2760,7 +3443,17 @@ char *pcore_css_compat_values(const char *css, unsigned int len,
                      (css[scan + 2U] == 'l' || css[scan + 2U] == 'L') &&
                      (css[scan + 3U] == 't' || css[scan + 3U] == 'T') &&
                      (css[scan + 4U] == 'e' || css[scan + 4U] == 'E') &&
-                     (css[scan + 5U] == 'r' || css[scan + 5U] == 'R')))) {
+                     (css[scan + 5U] == 'r' || css[scan + 5U] == 'R')) ||
+                    ((ch == 'g' || ch == 'G') &&
+                     (css[scan + 1U] == 'r' || css[scan + 1U] == 'R') &&
+                     (css[scan + 2U] == 'i' || css[scan + 2U] == 'I') &&
+                     (css[scan + 3U] == 'd' || css[scan + 3U] == 'D') &&
+                     css[scan + 4U] == '-') ||
+                    ((ch == 'b' || ch == 'B') &&
+                     (css[scan + 1U] == 'a' || css[scan + 1U] == 'A') &&
+                     (css[scan + 2U] == 'c' || css[scan + 2U] == 'C') &&
+                     (css[scan + 3U] == 'k' || css[scan + 3U] == 'K') &&
+                     (css[scan + 4U] == 'g' || css[scan + 4U] == 'G')))) {
                 has_fn = 1;
                 break;
             }
@@ -2863,7 +3556,7 @@ char *pcore_css_compat_values(const char *css, unsigned int len,
         {
             unsigned int open;
             unsigned int close;
-            char replacement[512];
+            char replacement[1024];
             unsigned int replacement_len;
             int converted = 0;
 
@@ -2944,36 +3637,58 @@ char *pcore_css_compat_values(const char *css, unsigned int len,
                             sizeof(replacement), &replacement_len, &close)) {
                 converted = 1;
             } else if (pcore_value_at_decl_start(css, i) &&
+                    pcore_value_rewrite_grid(css, len, i, replacement,
+                            sizeof(replacement), &replacement_len, &close)) {
+                converted = 1;
+            } else if (pcore_value_at_decl_start(css, i) &&
+                    pcore_value_rewrite_bg_size_slash(css, len, i, replacement,
+                            sizeof(replacement), &replacement_len, &close)) {
+                converted = 1;
+            } else if (pcore_value_at_decl_start(css, i) &&
                     pcore_value_ci_word(css, len, i, "gap", 3U)) {
-                /* Map standalone CSS Box Alignment gap: <len> to column-gap:
-                 * so libcss 3.11 parses it and layout_flex applies flex gaps. */
+                /* Map standalone CSS Box Alignment gap: <row> [<col>] into
+                 * column-width:<row>;column-gap:<col> so both row-gap (Grid)
+                 * and column-gap (Flex/Grid) survive libcss 3.11 cascade. */
                 unsigned int p = i + 3U;
                 while (p < len && pcore_value_space(css[p])) { p++; }
                 if (p < len && css[p] == ':') {
-                    static const char cg[] = "column-gap:";
                     unsigned int vstart = p + 1U;
                     unsigned int vend;
                     unsigned int first_end;
                     unsigned int second_start;
-                    unsigned int second_end;
-                    int has_paren = 0;
+                    unsigned int depth = 0U;
+                    char v1[128];
+                    char v2[128];
+                    unsigned int v1_len = 0U;
+                    unsigned int v2_len = 0U;
 
                     while (vstart < len && pcore_value_space(css[vstart])) {
                         vstart++;
                     }
                     vend = vstart;
-                    while (vend < len && css[vend] != ';' && css[vend] != '}' &&
-                            css[vend] != '!') {
-                        if (css[vend] == '(') { has_paren = 1; }
+                    while (vend < len) {
+                        if (css[vend] == '(') { depth++; }
+                        else if (css[vend] == ')' && depth > 0U) { depth--; }
+                        else if (depth == 0U && (css[vend] == ';' ||
+                                css[vend] == '}' || css[vend] == '!')) {
+                            break;
+                        }
                         vend++;
                     }
                     while (vend > vstart && pcore_value_space(css[vend - 1U])) {
                         vend--;
                     }
-                    if (!has_paren && vend > vstart) {
+                    if (vend > vstart) {
+                        depth = 0U;
                         first_end = vstart;
-                        while (first_end < vend &&
-                                !pcore_value_space(css[first_end])) {
+                        while (first_end < vend) {
+                            if (css[first_end] == '(') { depth++; }
+                            else if (css[first_end] == ')' && depth > 0U) {
+                                depth--;
+                            } else if (depth == 0U &&
+                                    pcore_value_space(css[first_end])) {
+                                break;
+                            }
                             first_end++;
                         }
                         second_start = first_end;
@@ -2981,30 +3696,51 @@ char *pcore_css_compat_values(const char *css, unsigned int len,
                                 pcore_value_space(css[second_start])) {
                             second_start++;
                         }
-                        second_end = vend;
-                        if (second_start < second_end) {
-                            unsigned int slen = second_end - second_start;
-                            if (sizeof(cg) - 1U + slen < sizeof(replacement)) {
-                                memcpy(replacement, cg, sizeof(cg) - 1U);
-                                memcpy(replacement + sizeof(cg) - 1U,
-                                        css + second_start, slen);
-                                replacement_len = (unsigned int)
-                                        (sizeof(cg) - 1U + slen);
-                                replacement[replacement_len] = '\0';
+                        /* Evaluate calc() inside gap tokens when present. */
+                        if (pcore_value_function(css, first_end, vstart,
+                                "calc", 4U, &open) &&
+                                pcore_value_function_close(css, first_end,
+                                        open, &close)) {
+                            if (!pcore_value_calc(css, open + 1U, close,
+                                    v1, sizeof(v1), &v1_len)) {
+                                v1_len = 0U;
+                            }
+                        }
+                        if (v1_len == 0U && first_end - vstart < sizeof(v1)) {
+                            v1_len = first_end - vstart;
+                            memcpy(v1, css + vstart, v1_len);
+                            v1[v1_len] = '\0';
+                        }
+                        if (second_start < vend) {
+                            if (pcore_value_function(css, vend, second_start,
+                                    "calc", 4U, &open) &&
+                                    pcore_value_function_close(css, vend,
+                                            open, &close)) {
+                                if (!pcore_value_calc(css, open + 1U, close,
+                                        v2, sizeof(v2), &v2_len)) {
+                                    v2_len = 0U;
+                                }
+                            }
+                            if (v2_len == 0U && vend - second_start < sizeof(v2)) {
+                                v2_len = vend - second_start;
+                                memcpy(v2, css + second_start, v2_len);
+                                v2[v2_len] = '\0';
+                            }
+                        } else if (v1_len > 0U) {
+                            memcpy(v2, v1, v1_len + 1U);
+                            v2_len = v1_len;
+                        }
+                        if (v1_len > 0U && v2_len > 0U) {
+                            int n = _snprintf(replacement,
+                                    sizeof(replacement) - 1U,
+                                    "column-width:%s;column-gap:%s", v1, v2);
+                            if (n > 0 && (unsigned int) n < sizeof(replacement)) {
+                                replacement[n] = '\0';
+                                replacement_len = (unsigned int) n;
                                 close = vend - 1U;
                                 converted = 1;
                             }
-                        } else {
-                            memcpy(replacement, cg, sizeof(cg));
-                            replacement_len = (unsigned int) (sizeof(cg) - 1U);
-                            close = p;
-                            converted = 1;
                         }
-                    } else {
-                        memcpy(replacement, cg, sizeof(cg));
-                        replacement_len = (unsigned int) (sizeof(cg) - 1U);
-                        close = p;
-                        converted = 1;
                     }
                 }
             } else if (pcore_value_ci_word(css, len, i, "mask-image", 10U)) {

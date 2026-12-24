@@ -767,6 +767,7 @@ svgtiny_code svgtiny_parse(struct svgtiny_diagram *diagram,
 	state.stroke = svgtiny_TRANSPARENT;
 	state.stroke_width = 1;
 	state.stroke_opacity = 1.0f;
+	state.opacity = 1.0f;
 	state.stroke_linecap = svgtiny_LINECAP_BUTT;
 	state.font_size = 16.0f;
 	state.font_family = svgtiny_FONT_SANS_SERIF;
@@ -1951,6 +1952,15 @@ void svgtiny_parse_paint_attributes(dom_element *node,
 		dom_string_unref(attr);
 	}
 
+	exc = dom_element_get_attribute(node, state->interned_opacity, &attr);
+	if (exc == DOM_NO_ERR && attr != NULL) {
+		float elem_opacity = 1.0f;
+		svgtiny_parse_opacity_value(dom_string_data(attr),
+				dom_string_byte_length(attr), &elem_opacity);
+		state->opacity *= elem_opacity;
+		dom_string_unref(attr);
+	}
+
 	exc = dom_element_get_attribute(node, state->interned_stroke_linecap,
 			&attr);
 	if (exc == DOM_NO_ERR && attr != NULL) {
@@ -2015,6 +2025,14 @@ void svgtiny_parse_paint_attributes(dom_element *node,
 		if (value_start != NULL) {
 			svgtiny_parse_opacity_value(value_start, value_len,
 					&state->stroke_opacity);
+		}
+		value_start = svgtiny_find_style_value(style, strlen(style),
+				"opacity", &value_len);
+		if (value_start != NULL) {
+			float elem_opacity = 1.0f;
+			svgtiny_parse_opacity_value(value_start, value_len,
+					&elem_opacity);
+			state->opacity *= elem_opacity;
 		}
 		value_start = svgtiny_find_style_value(style, strlen(style),
 				"stroke-linecap", &value_len);
@@ -2742,6 +2760,7 @@ struct svgtiny_shape *svgtiny_add_shape(struct svgtiny_parse_state *state)
 	if (0 < state->stroke_width && shape->stroke_width == 0)
 		shape->stroke_width = 1;
 	shape->stroke_opacity = state->stroke_opacity;
+	shape->opacity = state->opacity;
 	shape->stroke_linecap = state->stroke_linecap;
 
 	return shape;

@@ -1825,6 +1825,7 @@ typedef struct pcore_svg_buf {
     unsigned int cap;
     unsigned int nodes;
     char current_color[8];
+    double root_opacity;
 } pcore_svg_buf;
 
 static int pcore_svg_buf_append(pcore_svg_buf *b, const char *s,
@@ -2103,6 +2104,15 @@ static int pcore_svg_serialize_node(pcore_svg_buf *b, dom_node *node,
             return 0;
         }
     }
+    if (is_root && b->root_opacity < 0.995) {
+        char opbuf[32];
+        _snprintf(opbuf, sizeof(opbuf) - 1, " opacity=\"%.2f\"",
+                b->root_opacity);
+        opbuf[sizeof(opbuf) - 1] = '\0';
+        if (!pcore_svg_buf_append_cstr(b, opbuf)) {
+            return 0;
+        }
+    }
     if (!pcore_svg_buf_append(b, ">", 1U)) {
         return 0;
     }
@@ -2153,6 +2163,27 @@ static struct box *pcore_make_inline_svg_box(dom_node *node,
     sb.cap = PCORE_INLINE_SVG_MAX_BYTES;
     sb.nodes = 0;
     sb.data[0] = '\0';
+    sb.root_opacity = 1.0;
+    {
+        css_fixed op = F_1;
+        dom_node *parent = NULL;
+        if (css_computed_opacity(style, &op) == CSS_OPACITY_SET) {
+            double v = (double) op / (double) F_1;
+            if (v < 0.0) { v = 0.0; }
+            if (v < 1.0) { sb.root_opacity *= v; }
+        }
+        if (dom_node_get_parent_node(node, &parent) == DOM_NO_ERR &&
+                parent != NULL) {
+            css_computed_style *pstyle = pcore_node_computed_style(parent);
+            if (pstyle != NULL &&
+                    css_computed_opacity(pstyle, &op) == CSS_OPACITY_SET) {
+                double v = (double) op / (double) F_1;
+                if (v < 0.0) { v = 0.0; }
+                if (v < 1.0) { sb.root_opacity *= v; }
+            }
+            dom_node_unref(parent);
+        }
+    }
     (void) css_computed_color(style, &col);
     _snprintf(sb.current_color, sizeof(sb.current_color) - 1, "#%02x%02x%02x",
             (unsigned int) ((col >> 16) & 0xffU),
@@ -2607,7 +2638,8 @@ static struct box *pcore_make_float_wrapper(dom_node *child,
         }
     } else if (d == CSS_DISPLAY_TABLE || d == CSS_DISPLAY_INLINE_TABLE) {
         cbox = pcore_construct_table(child, cs, ctx, stats);
-    } else if (d == CSS_DISPLAY_FLEX || d == CSS_DISPLAY_INLINE_FLEX) {
+    } else if (d == CSS_DISPLAY_FLEX || d == CSS_DISPLAY_INLINE_FLEX ||
+            d == CSS_DISPLAY_GRID || d == CSS_DISPLAY_INLINE_GRID) {
         cbox = pcore_construct_flex(child, cs, 0, ctx, stats);
     } else {
         cbox = pcore_construct_block(child, cs, 0, ctx, stats);
@@ -2728,7 +2760,9 @@ static void pcore_construct_inline(dom_node *node, css_computed_style *style,
                             pcore_box_add_child(cont, svgb);
                         }
                     } else if (d == CSS_DISPLAY_INLINE_FLEX ||
-                            d == CSS_DISPLAY_FLEX) {
+                            d == CSS_DISPLAY_FLEX ||
+                            d == CSS_DISPLAY_INLINE_GRID ||
+                            d == CSS_DISPLAY_GRID) {
                         struct box *fx = pcore_construct_flex(child, cs, 1,
                                 ctx, stats);
                         if (fx != NULL) {
@@ -2742,10 +2776,8 @@ static void pcore_construct_inline(dom_node *node, css_computed_style *style,
                             pcore_box_add_child(cont, ib);
                         }
                     } else if (d == CSS_DISPLAY_INLINE_BLOCK ||
-                            d == CSS_DISPLAY_INLINE_GRID ||
                             d == CSS_DISPLAY_BLOCK ||
-                            d == CSS_DISPLAY_LIST_ITEM ||
-                            d == CSS_DISPLAY_GRID) {
+                            d == CSS_DISPLAY_LIST_ITEM) {
                         /* atomic inline / block-inside-inline: preserve box
                          * dimensions, background and children (e.g. <a><div>). */
                         struct box *ib = pcore_construct_block(child, cs, 0,
@@ -3011,7 +3043,8 @@ static struct box *pcore_construct_block(dom_node *node,
                                     NULL, ctx);
                             pcore_box_add_child(box, inline_cont);
                         }
-                        if (d == CSS_DISPLAY_INLINE_FLEX) {
+                        if (d == CSS_DISPLAY_INLINE_FLEX ||
+                                d == CSS_DISPLAY_INLINE_GRID) {
                             struct box *fx = pcore_construct_flex(child, cs, 1,
                                     ctx, stats);
                             if (fx != NULL) {
@@ -3023,8 +3056,7 @@ static struct box *pcore_construct_block(dom_node *node,
                             if (ib != NULL) {
                                 pcore_box_add_child(inline_cont, ib);
                             }
-                        } else if (d == CSS_DISPLAY_INLINE_BLOCK ||
-                                d == CSS_DISPLAY_INLINE_GRID) {
+                        } else if (d == CSS_DISPLAY_INLINE_BLOCK) {
                             struct box *ib = pcore_construct_block(child, cs,
                                     0, ctx, stats);
                             if (ib != NULL) {
@@ -3055,7 +3087,9 @@ static struct box *pcore_construct_block(dom_node *node,
                         struct box *cbox;
                         inline_cont = NULL;
                         if (css_computed_display(cs, false) ==
-                                CSS_DISPLAY_FLEX) {
+                                CSS_DISPLAY_FLEX ||
+                                css_computed_display(cs, false) ==
+                                CSS_DISPLAY_GRID) {
                             cbox = pcore_construct_flex(child, cs, 0, ctx,
                                     stats);
                         } else if (css_computed_display(cs, false) ==
@@ -3208,8 +3242,13 @@ static struct box *pcore_construct_flex(dom_node *node,
                             item->type = BOX_BLOCK;
                         }
                     } else if (d == CSS_DISPLAY_FLEX ||
-                            d == CSS_DISPLAY_INLINE_FLEX) {
+                            d == CSS_DISPLAY_INLINE_FLEX ||
+                            d == CSS_DISPLAY_GRID ||
+                            d == CSS_DISPLAY_INLINE_GRID) {
                         item = pcore_construct_flex(child, cs, 0, ctx, stats);
+                    } else if (d == CSS_DISPLAY_TABLE ||
+                            d == CSS_DISPLAY_INLINE_TABLE) {
+                        item = pcore_construct_table(child, cs, ctx, stats);
                     } else {
                         item = pcore_construct_block(child, cs, 0, ctx, stats);
                     }
@@ -3335,7 +3374,8 @@ static struct box *pcore_construct_table_content(dom_node *node,
     if (pcore_disp_table_cell(style)) {
         return pcore_construct_cell(node, style, ctx, stats);
     }
-    if (display == CSS_DISPLAY_FLEX || display == CSS_DISPLAY_INLINE_FLEX) {
+    if (display == CSS_DISPLAY_FLEX || display == CSS_DISPLAY_INLINE_FLEX ||
+            display == CSS_DISPLAY_GRID || display == CSS_DISPLAY_INLINE_GRID) {
         return pcore_construct_flex(node, style, 0, ctx, stats);
     }
     return pcore_construct_block(node, style, 0, ctx, stats);
