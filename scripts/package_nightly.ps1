@@ -327,17 +327,30 @@ foreach ($targetPlatform in $targetPlatforms) {
         }
     }
     $optionalAccel = @()
+    $includedAccelNames = @()
+    $missingAccelNames = @()
     if ($targetPlatform -eq "Armv4i") {
         foreach ($accelName in @("positron_accel_armv5te.dll", "positron_accel_armv6.dll", "positron_accel_armv7.dll")) {
             $relAccel = ("positron_accel\bin\{0}\{1}" -f $resolvedConfig, $accelName)
             if (Test-Path -LiteralPath (Join-Path $repoRoot $relAccel) -PathType Leaf) {
                 $optionalAccel += @{ Relative = $relAccel; Archive = $accelName }
+                $includedAccelNames += $accelName
+            } else {
+                $missingAccelNames += $accelName
             }
         }
+        if ($missingAccelNames.Count -gt 0) {
+            Write-Warning ("Armv4i ({0}) nightly ZIP is missing optional accel DLL(s): {1}. Run scripts\build_accel_cegcc.bat {0} and scripts\build.bat {0} first to include all ARM ISA plugins." -f
+                    $resolvedConfig, ($missingAccelNames -join ", "))
+        }
     } elseif ($targetPlatform -eq "Win32") {
-        $relAccel = ("positron_accel\bin\Win32\{0}\positron_accel_x86.dll" -f $resolvedConfig)
+        $accelName = "positron_accel_x86.dll"
+        $relAccel = ("positron_accel\bin\Win32\{0}\{1}" -f $resolvedConfig, $accelName)
         if (Test-Path -LiteralPath (Join-Path $repoRoot $relAccel) -PathType Leaf) {
-            $optionalAccel += @{ Relative = $relAccel; Archive = "positron_accel_x86.dll" }
+            $optionalAccel += @{ Relative = $relAccel; Archive = $accelName }
+            $includedAccelNames += $accelName
+        } else {
+            Write-Warning ("Win32 ({0}) nightly ZIP is missing optional accel DLL: {1}." -f $resolvedConfig, $accelName)
         }
     }
     $platformPlans += [pscustomobject]@{
@@ -346,6 +359,7 @@ foreach ($targetPlatform in $targetPlatforms) {
         ArchiveName = (Get-PlatformArchiveName $targetPlatform)
         DisplayName = (Get-PlatformDisplayName $targetPlatform)
         ArtifactSpecs = ($specs + $optionalAccel)
+        AccelPlugins = $includedAccelNames
     }
 }
 
@@ -415,6 +429,10 @@ try {
         [IO.File]::WriteAllText($iniPath, (($iniLines -join "`r`n") + "`r`n"),
                 (New-Object Text.UTF8Encoding($false)))
 
+        $accelListText = "none"
+        if ($plan.AccelPlugins.Count -gt 0) {
+            $accelListText = ($plan.AccelPlugins -join ", ")
+        }
         $pkgNotesLines = @(
             "",
             "---",
@@ -425,6 +443,7 @@ try {
             ("- Source commit: " + $commit),
             ("- Generated (UTC): " + $generatedUtc),
             ("- Archive: " + $plan.ArchiveName + " (ZIP store / no compression)"),
+            ("- Optional CPU accel plugins: " + $accelListText),
             ("- Available test ceiling: TEST_MAX_NUMBER " + $testMax),
             ("- Default test_host.ini selection: " + $selectedTests)
         )
@@ -487,6 +506,7 @@ try {
             Sha256 = $zipHash
             EntryCount = $entryCount
             SelectedTests = $selectedTests
+            AccelPlugins = $accelListText
         }
     }
 
@@ -513,6 +533,7 @@ try {
             ("- Target: " + $built.DisplayName),
             ("- Configuration: " + $built.Configuration),
             ("- Format: ZIP store / no compression (" + $built.EntryCount + " entries)"),
+            ("- Optional CPU accel plugins: " + $built.AccelPlugins),
             ("- SHA256: " + $built.Sha256),
             ("- Default test_host.ini selection: " + $built.SelectedTests)
         )

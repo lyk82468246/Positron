@@ -216,6 +216,24 @@
         "OwnerKey" = "8:_UNDEFINED"
         "MsmSig" = "8:_UNDEFINED"
         }
+        "Entry"
+        {
+        "MsmKey" = "8:_POSITRON_ACCEL_ARMV5TE_DLL"
+        "OwnerKey" = "8:_UNDEFINED"
+        "MsmSig" = "8:_UNDEFINED"
+        }
+        "Entry"
+        {
+        "MsmKey" = "8:_POSITRON_ACCEL_ARMV6_DLL"
+        "OwnerKey" = "8:_UNDEFINED"
+        "MsmSig" = "8:_UNDEFINED"
+        }
+        "Entry"
+        {
+        "MsmKey" = "8:_POSITRON_ACCEL_ARMV7_DLL"
+        "OwnerKey" = "8:_UNDEFINED"
+        "MsmSig" = "8:_UNDEFINED"
+        }
     }
     "Configurations"
     {
@@ -380,6 +398,42 @@
             "TargetName" = "8:PositronEmoji.ttf"
             "Tag" = "8:"
             "Folder" = "8:_FONTSFOLDER_POSITRON"
+            "Condition" = "8:"
+            "Vital" = "11:TRUE"
+            "ReadOnly" = "11:FALSE"
+            "Hidden" = "11:FALSE"
+            "System" = "11:FALSE"
+            "Permanent" = "11:FALSE"
+            "SharedLegacy" = "11:FALSE"
+            "Register" = "3:0"
+            "Exclude" = "11:FALSE"
+            "IsolateTo" = "8:"
+            "IsDependency" = "11:FALSE"
+            }
+            "{BA458234-9B71-4F46-8107-E91156377184}:_POSITRON_ACCEL_ARMV6_DLL"
+            {
+            "SourcePath" = "8:..\\positron_accel\\bin\\Release\\positron_accel_armv6.dll"
+            "TargetName" = "8:positron_accel_armv6.dll"
+            "Tag" = "8:"
+            "Folder" = "8:_B699A17CEB3C49F4954EB8EB97D4BE77"
+            "Condition" = "8:"
+            "Vital" = "11:TRUE"
+            "ReadOnly" = "11:FALSE"
+            "Hidden" = "11:FALSE"
+            "System" = "11:FALSE"
+            "Permanent" = "11:FALSE"
+            "SharedLegacy" = "11:FALSE"
+            "Register" = "3:0"
+            "Exclude" = "11:FALSE"
+            "IsolateTo" = "8:"
+            "IsDependency" = "11:FALSE"
+            }
+            "{BA458234-9B71-4F46-8107-E91156377184}:_POSITRON_ACCEL_ARMV7_DLL"
+            {
+            "SourcePath" = "8:..\\positron_accel\\bin\\Release\\positron_accel_armv7.dll"
+            "TargetName" = "8:positron_accel_armv7.dll"
+            "Tag" = "8:"
+            "Folder" = "8:_B699A17CEB3C49F4954EB8EB97D4BE77"
             "Condition" = "8:"
             "Vital" = "11:TRUE"
             "ReadOnly" = "11:FALSE"
@@ -744,6 +798,32 @@
             "OutputConfiguration" = "8:"
             "OutputGroupCanonicalName" = "8:Built"
             "OutputProjectGuid" = "8:{F2C4A1B3-6D7E-4F80-91A2-B3C4D5E6F708}"
+            "ShowKeyOutput" = "11:TRUE"
+                "ExcludeFilters"
+                {
+                }
+            }
+            "{605BE39E-5046-48BD-AEC0-63C3A46626D5}:_POSITRON_ACCEL_ARMV5TE_DLL"
+            {
+            "SourcePath" = "8:..\\positron_accel\\bin\\Release\\positron_accel_armv5te.dll"
+            "TargetName" = "8:positron_accel_armv5te.dll"
+            "Tag" = "8:"
+            "Folder" = "8:_B699A17CEB3C49F4954EB8EB97D4BE77"
+            "Condition" = "8:"
+            "Vital" = "11:TRUE"
+            "ReadOnly" = "11:FALSE"
+            "Hidden" = "11:FALSE"
+            "System" = "11:FALSE"
+            "Permanent" = "11:FALSE"
+            "SharedLegacy" = "11:FALSE"
+            "Register" = "3:0"
+            "Exclude" = "11:FALSE"
+            "IsDependency" = "11:FALSE"
+            "IsolateTo" = "8:"
+            "ProjectOutputGroupRegister" = "3:0"
+            "OutputConfiguration" = "8:"
+            "OutputGroupCanonicalName" = "8:Built"
+            "OutputProjectGuid" = "8:{7E9A1B2C-3D4E-4F50-A617-8B9C0D1E2F55}"
             "ShowKeyOutput" = "11:TRUE"
                 "ExcludeFilters"
                 {

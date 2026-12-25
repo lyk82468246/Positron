@@ -2,7 +2,7 @@
 
 这条发布通道生成主线面向 Windows Mobile 6、同时兼容 WM5 / CE 5.0（ARMV4I）的标准 Smart Device CAB。它与现有的 nightly ZIP 独立：使用滚动 `nightly-cab` tag/release，不修改 `nightly`，也不上传 ZIP。
 
-产品 CAB 包含十个公共 DLL，包含 DB、Archive 和 Runtime，排除 Media。完整 stage 与 nightly ZIP 包含十一个公共 DLL。
+产品 CAB 包含十个公共 DLL（含 DB、Archive 和 Runtime，排除 Media）以及三个可选 ARM 多 ISA 加速插件（`positron_accel_{armv5te,armv6,armv7}.dll`，安装于应用目录，按 CPU SEH 实测自动启用、ARMv4I 零泄漏回退）。完整 stage 与 nightly ZIP 包含十一个公共 DLL 与加速插件。
 
 ## 构建入口
 
@@ -16,7 +16,7 @@
 
 解决方案的 Release 配置包含 CAB 的 `Build.0`，Debug 不生成 CAB。项目依赖按实际链接输入维护，基础静态库先于公共 DLL，公共 DLL 先于应用/测试宿主，应用/测试宿主完成后才构建 CAB；因此普通 `scripts\build.bat Release build` 会包含 CAB，且不会在输入 DLL/EXE 完成前抢跑。现有 nightly ZIP 脚本不调用该 Release CAB 构建，ZIP 行为保持不变。
 
-使用脚本时，默认模式临时注入版本和日期，然后调用 VS2008 的 `devenv.com /Build ...` 做包含 `positron_cab` 的 Release 全解决方案增量构建；源码构建失败时只重试普通 `Release build`，不会执行 `rebuild`。若使用 `-SkipSourceBuild`，脚本才调用 `devenv.com /Build ... /Project positron_cab\positron_cab.vddproj` 单独构建 CAB。VS2008 负责生成 INF 和 CAB，脚本不直接调用底层 `cabwiz.exe`。也可以在 VS2008 中打开解决方案，选择 `Release|Windows Mobile 6 Professional SDK (ARMV4I)` 执行 Build Solution。
+使用脚本时，默认模式先运行 `scripts\build_accel_cegcc.bat Release` 构建 ARMv6/ARMv7 加速插件，临时注入版本和日期，然后调用 VS2008 的 `devenv.com /Build ...` 做包含 `positron_cab`（及 `positron_accel_armv5te`）的 Release 全解决方案增量构建；源码构建失败时只重试普通 `Release build`，不会执行 `rebuild`。若使用 `-SkipSourceBuild`，脚本才调用 `devenv.com /Build ... /Project positron_cab\positron_cab.vddproj` 单独构建 CAB。VS2008 负责生成 INF 和 CAB，脚本不直接调用底层 `cabwiz.exe`。也可以在 VS2008 中打开解决方案，选择 `Release|Windows Mobile 6 Professional SDK (ARMV4I)` 执行 Build Solution。
 
 `.vddproj` 是 VS2008 的旧式部署项目，必须保持 ASCII + CRLF；脚本和项目文件已经按此格式维护。命令行构建如果长时间没有退出，应先检查 `vs2008-build.log` 和 VS 进程状态，不要把一个卡住的 `devenv.com` 当作已完成的 Release 构建。
 
@@ -32,8 +32,8 @@ scripts\package_nightly_cab.bat -SkipSourceBuild -SkipUpload
 
 1. 核对版本库中的唯一命名许可证、字体和 Release 源码输出是否完整，防止把缺失输入交给部署项目后才得到模糊的 CabWiz 错误；
 2. 临时把 `__POSITRON_CAB_VERSION__` 替换为 `YYYY.MM.DD.NN`，把 `__POSITRON_CAB_BUILD_DATE__` 替换为 `YYYY-MM-DD`，再通过 VS2008 `devenv.com` 增量构建全解决方案或单独的 `positron_cab` 项目；
-3. 恢复未写入版本值的 `.vddproj`，读取 VS2008 生成的 INF/CAB，并核对 `VersionMin=5.00`、安装目录、10 个 DLL、3 个字体、许可证、快捷方式、HKLM 注册表和值类型；
-4. 检查 CAB 的 `MSCF` 标识和禁止文件，解包读取 `_setup.xml`，核对19个载荷文件及EXE/十个DLL的目标目录与Release输出SHA-256，再生成清单；解包证据保留在输出目录的唯一payload子目录。
+3. 恢复未写入版本值的 `.vddproj`，读取 VS2008 生成的 INF/CAB，并核对 `VersionMin=5.00`、安装目录、10 个公共 DLL、3 个 ARM 加速插件、3 个字体、许可证、快捷方式、HKLM 注册表和值类型；
+4. 检查 CAB 的 `MSCF` 标识和禁止文件，解包读取 `_setup.xml`，核对 22 个载荷文件及 EXE、10 个公共 DLL、3 个 ARM 加速插件的目标目录与 Release 输出 SHA-256，再生成清单；解包证据保留在输出目录的唯一 payload 子目录。
 
 输出默认位于 `tmp\nightly-cab\`：
 
@@ -73,7 +73,7 @@ scripts\package_nightly_cab.bat
 
 | 设备路径 | 内容 |
 |---|---|
-| `\Program Files\Positron` | `positron.exe` |
+| `\Program Files\Positron` | `positron.exe`、`positron_accel_armv5te.dll`、`positron_accel_armv6.dll`、`positron_accel_armv7.dll` |
 | `\Program Files\Positron\licenses` | `LICENSE`、`THIRD_PARTY.md`、三个 Noto 字体许可证 |
 | `\Windows` | `positron_tls.dll`、`positron_json.dll`、`positron_db.dll`、`positron_archive.dll`、`positron_runtime.dll`、`positron_http.dll`、`positron_core.dll`、`positron_image.dll`、`positron_script.dll`、`positron_browser.dll` |
 | `\Windows\fonts` | `PositronSymbolsBasic.ttf`、`PositronSymbols.ttf`、`PositronEmoji.ttf` |

@@ -36,6 +36,15 @@ if /I "%CFG%"=="Debug" if /I "%ACTION%"=="Rebuild" (
     powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%ROOT%\positron_app\write_build_time.ps1" -OutputDirectory "%ROOT%\positron_app\bin\%CFG%"
     if errorlevel 1 exit /b 1
 )
+if /I "%CFG%"=="Release" if /I not "%ACTION%"=="Clean" (
+    if not exist "%ROOT%\positron_accel\bin\Release\positron_accel_armv6.dll" (
+        call "%ROOT%\scripts\build_accel_cegcc.bat" Release
+        if errorlevel 1 exit /b 1
+    ) else if not exist "%ROOT%\positron_accel\bin\Release\positron_accel_armv7.dll" (
+        call "%ROOT%\scripts\build_accel_cegcc.bat" Release
+        if errorlevel 1 exit /b 1
+    )
+)
 
 if exist "%LOG%" del /Q "%LOG%"
 echo VS2008: "%DEVENV%"

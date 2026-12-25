@@ -15,6 +15,7 @@ Set-StrictMode -Version 2.0
 $root = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $solution = Join-Path $root "Positron.sln"
 $buildScript = Join-Path $root "scripts\build.bat"
+$cegccBuildScript = Join-Path $root "scripts\build_accel_cegcc.bat"
 $cabProject = Join-Path $root "positron_cab"
 $cabProjectFile = Join-Path $cabProject "positron_cab.vddproj"
 $cabRelease = Join-Path $cabProject "Release"
@@ -68,7 +69,9 @@ function Assert-InfFile([string]$infPath, [string]$version, [string]$buildDate) 
         "positron_tls\.dll", "positron_json\.dll", "positron_db\.dll", "positron_http\.dll",
         "positron_archive\.dll", "positron_runtime\.dll",
         "positron_core\.dll", "positron_image\.dll", "positron_script\.dll",
-        "positron_browser\.dll", "PositronSymbolsBasic\.ttf",
+        "positron_browser\.dll", "positron_accel_armv5te\.dll",
+        "positron_accel_armv6\.dll", "positron_accel_armv7\.dll",
+        "PositronSymbolsBasic\.ttf",
         "PositronSymbols\.ttf", "PositronEmoji\.ttf", "LICENSE",
         "THIRD_PARTY\.md", "OFL-NotoSymbols\.txt", "OFL-NotoSymbols2\.txt",
         "OFL-NotoEmoji\.txt"
@@ -119,8 +122,13 @@ function Assert-CabPayload([string]$cab, [string]$evidenceRoot) {
             $files[$name] = @($folder.GetAttribute('type'), (Join-Path $directory $source))
         }
     }
-    if ($files.Count -ne 19) { Fail "Expected exactly 19 CAB payload files" }
-    $expected = @{'positron.exe' = @('%InstallDir%', 'positron_app\bin\Release\positron.exe')}
+    if ($files.Count -ne 22) { Fail "Expected exactly 22 CAB payload files (got $($files.Count))" }
+    $expected = @{
+        'positron.exe' = @('%InstallDir%', 'positron_app\bin\Release\positron.exe')
+        'positron_accel_armv5te.dll' = @('%InstallDir%', 'positron_accel\bin\Release\positron_accel_armv5te.dll')
+        'positron_accel_armv6.dll' = @('%InstallDir%', 'positron_accel\bin\Release\positron_accel_armv6.dll')
+        'positron_accel_armv7.dll' = @('%InstallDir%', 'positron_accel\bin\Release\positron_accel_armv7.dll')
+    }
     foreach ($component in @('archive','runtime','browser','core','db','http','image','json','script','tls')) {
         $name = 'positron_' + $component
         $expected[$name + '.dll'] = @('%CE2%', ($name + '\bin\Release\' + $name + '.dll'))
@@ -134,7 +142,7 @@ function Assert-CabPayload([string]$cab, [string]$evidenceRoot) {
             Fail "CAB payload does not match Release output: $name"
         }
     }
-    Write-Host "CAB payload verified: EXE and 10 DLLs match Release outputs."
+    Write-Host "CAB payload verified: EXE, 10 public DLLs, and 3 ARM accel DLLs match Release outputs."
 }
 
 function Get-Sha256Hex([string]$path) {
@@ -183,7 +191,10 @@ function Assert-CabInputs {
         (Join-Path $root "positron_core\bin\Release\positron_core.dll"),
         (Join-Path $root "positron_image\bin\Release\positron_image.dll"),
         (Join-Path $root "positron_script\bin\Release\positron_script.dll"),
-        (Join-Path $root "positron_browser\bin\Release\positron_browser.dll")
+        (Join-Path $root "positron_browser\bin\Release\positron_browser.dll"),
+        (Join-Path $root "positron_accel\bin\Release\positron_accel_armv5te.dll"),
+        (Join-Path $root "positron_accel\bin\Release\positron_accel_armv6.dll"),
+        (Join-Path $root "positron_accel\bin\Release\positron_accel_armv7.dll")
     )
     foreach ($path in $required) {
         if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
@@ -276,6 +287,11 @@ $today = Get-Date
 $buildDate = $today.ToString("yyyy-MM-dd", [Globalization.CultureInfo]::InvariantCulture)
 $version = "{0}.{1}.{2}.{3:D2}" -f $today.ToString("yyyy"), $today.ToString("MM"), $today.ToString("dd"), $BuildNumber
 if (-not $SkipSourceBuild) {
+    Write-Host "先构建 CeGCC ARMv6 / ARMv7 加速插件（Release）..."
+    & cmd /c "`"$cegccBuildScript`" Release"
+    if ($LASTEXITCODE -ne 0) {
+        Fail "CeGCC 加速插件构建失败（scripts\build_accel_cegcc.bat Release），退出码：$LASTEXITCODE"
+    }
     Invoke-VsSolutionBuild $version $buildDate
 }
 Assert-CabInputs
@@ -361,10 +377,11 @@ $releaseNotes = @(
     '',
     '### 平台兼容性与交互摘要',
     '- 单一 ARMV4I 二进制（`/subsystem:windowsce,5.00`）：WM6 主线零性能/功能退化，动态加载 `aygshell.dll`/`wininet.dll`/`toolhelp.dll` 与高版本 `coredll` 序号，纯 CE 5.0 自动回退标准顶部 `CommandBar`，无 `commdlg.dll` 的 ROM 或 Smartphone 自动使用内置文件选择器。',
+    '- 多 ISA 可选加速插件（同包内置）：随包安装 `positron_accel_armv5te.dll`、`positron_accel_armv6.dll`、`positron_accel_armv7.dll` 至应用目录，启动时由 Win32 SEH 实测探针自动匹配当前设备最高可用指令集（ARMv7-A + VFPv3-D16 / ARMv6 严格对齐整数 SIMD / ARMv5TE；ARMv4I 零泄漏回退内置基线），加速 TLS、图片预乘/混合与 ZIP 校验；支持 `--accel=<auto|none|armv7|armv6|armv5te>` 覆盖，状态见 `positron://about#system`。',
     '- 硬件 Back 键（非编辑文字时）：用于在方向键「焦点模式 / 四向滚动模式」间切换（不触发历史后退），快速连按 3 次退出程序；编辑文字时保留删字/取消行为。',
     '',
     '### 安装布局',
-    '- 应用：`\Program Files\Positron\positron.exe`（许可证位于 `\Program Files\Positron\licenses`）',
+    '- 应用与加速插件：`\Program Files\Positron\positron.exe`、`positron_accel_{armv5te,armv6,armv7}.dll`（许可证位于 `\Program Files\Positron\licenses`）',
     '- 公共 DLL（10 个）：`\Windows\positron_*.dll`',
     '- 回退字体（3 个）：`\Windows\fonts\Positron*.ttf`',
     '- 快捷方式与关联：`\Windows\Start Menu\Programs\Positron.lnk` 及 `.pxi` 文件关联',
