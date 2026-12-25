@@ -53,6 +53,8 @@ struct pcore_css_doc_vars *pcore_css_doc_vars_create(void);
 void pcore_css_doc_vars_destroy(struct pcore_css_doc_vars *dv);
 void pcore_css_doc_vars_collect(struct pcore_css_doc_vars *dv,
         const char *css, unsigned int len, const char *source_url);
+void pcore_css_doc_vars_collect_inline(struct pcore_css_doc_vars *dv,
+        const char *style, unsigned int len);
 unsigned int pcore_css_doc_vars_count(const struct pcore_css_doc_vars *dv);
 int pcore_css_doc_vars_has_other_source(const struct pcore_css_doc_vars *dv,
         const char *url);

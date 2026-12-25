@@ -89,6 +89,11 @@ static void _dom_element_destroy_classes(struct dom_element *ele)
  *
  * Destroys any existing cached classes.
  */
+static int _dom_is_class_ws(char c)
+{
+	return (c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f');
+}
+
 static dom_exception _dom_element_create_classes(struct dom_element *ele,
 		const char *value)
 {
@@ -99,14 +104,14 @@ static dom_exception _dom_element_create_classes(struct dom_element *ele,
 	/* Any existing cached classes are replaced; destroy them */
 	_dom_element_destroy_classes(ele);
 
-	/* Count number of classes */
+	/* Count number of classes (HTML5 ASCII whitespace) */
 	for (pos = value; *pos != '\0'; ) {
-		if (*pos != ' ') {
-			while (*pos != ' ' && *pos != '\0')
+		if (!_dom_is_class_ws(*pos)) {
+			while (!_dom_is_class_ws(*pos) && *pos != '\0')
 				pos++;
 			n_classes++;
 		} else {
-			while (*pos == ' ')
+			while (_dom_is_class_ws(*pos))
 				pos++;
 		}
 	}
@@ -119,9 +124,9 @@ static dom_exception _dom_element_create_classes(struct dom_element *ele,
 
 		for (pos = value, n_classes = 0;
 				*pos != '\0'; ) {
-			if (*pos != ' ') {
+			if (!_dom_is_class_ws(*pos)) {
 				const char *s = pos;
-				while (*pos != ' ' && *pos != '\0')
+				while (!_dom_is_class_ws(*pos) && *pos != '\0')
 					pos++;
 				if (lwc_intern_string(s, pos - s,
 						&classes[n_classes]) !=
@@ -129,7 +134,7 @@ static dom_exception _dom_element_create_classes(struct dom_element *ele,
 					goto error;
 				n_classes++;
 			} else {
-				while (*pos == ' ')
+				while (_dom_is_class_ws(*pos))
 					pos++;
 			}
 		}

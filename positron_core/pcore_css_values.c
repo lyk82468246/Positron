@@ -3145,6 +3145,298 @@ static int pcore_value_rewrite_grid(const char *css, unsigned int len,
     return 0;
 }
 
+static int pcore_block_has_line_clamp(const char *css, unsigned int len,
+        unsigned int pos)
+{
+    unsigned int start = pos;
+    unsigned int end = pos;
+    unsigned int steps = 0U;
+    unsigned int k;
+
+    while (start > 0U && steps < 2048U) {
+        if (css[start - 1U] == '{' || css[start - 1U] == '}') {
+            break;
+        }
+        start--;
+        steps++;
+    }
+    steps = 0U;
+    while (end < len && steps < 2048U) {
+        if (css[end] == '}' || css[end] == '{') {
+            break;
+        }
+        end++;
+        steps++;
+    }
+    for (k = start; k + 10U <= end; k++) {
+        if (pcore_value_ci_word(css, end, k, "line-clamp", 10U) ||
+                (k + 18U <= end &&
+                 pcore_value_ci_word(css, end, k, "-webkit-line-clamp", 18U))) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* Lower legacy 2009 WebKit/Moz Flexbox (display:-webkit-box/-moz-box/box,
+ * -webkit-box-flex/orient/align/pack) and -webkit-prefixed flex/box-sizing
+ * properties to standard CSS Flexbox understood by libcss 3.11. Preserves
+ * display:block when the same rule uses -webkit-line-clamp. */
+static int pcore_value_rewrite_legacy_flex(const char *css, unsigned int len,
+        unsigned int pos, char *rep, unsigned int rep_cap,
+        unsigned int *rep_len, unsigned int *out_close)
+{
+    static const struct {
+        const char *old_name;
+        unsigned int old_len;
+        const char *new_name;
+    } k_prefix_map[] = {
+        { "-webkit-box-sizing", 18U, "box-sizing" },
+        { "-moz-box-sizing", 15U, "box-sizing" },
+        { "-webkit-box-flex", 16U, "flex" },
+        { "-moz-box-flex", 13U, "flex" },
+        { "box-flex", 8U, "flex" },
+        { "-webkit-flex-direction", 22U, "flex-direction" },
+        { "-webkit-flex-wrap", 17U, "flex-wrap" },
+        { "-webkit-flex-grow", 17U, "flex-grow" },
+        { "-webkit-flex-shrink", 19U, "flex-shrink" },
+        { "-webkit-flex-basis", 18U, "flex-basis" },
+        { "-webkit-flex", 12U, "flex" },
+        { "-webkit-align-items", 19U, "align-items" },
+        { "-webkit-align-self", 18U, "align-self" },
+        { "-webkit-align-content", 21U, "align-content" },
+        { "-webkit-justify-content", 23U, "justify-content" },
+        { "-webkit-order", 13U, "order" }
+    };
+    unsigned int k;
+    unsigned int p;
+    unsigned int vstart;
+    unsigned int vend;
+    pcore_sel_span tok[2];
+    int ntok;
+    int important = 0;
+
+    /* 1. display: -webkit-box | -moz-box | box | -webkit-flex | ... */
+    if (pcore_value_ci_word(css, len, pos, "display", 7U)) {
+        const char *mapped = NULL;
+        int is_legacy_box = 0;
+        p = pos + 7U;
+        while (p < len && pcore_value_space(css[p])) { p++; }
+        if (p < len && css[p] == ':') {
+            vstart = p + 1U;
+            vend = vstart;
+            while (vend < len && css[vend] != ';' && css[vend] != '}') {
+                vend++;
+            }
+            ntok = pcore_split_decl_tokens(css + vstart, vend - vstart,
+                    tok, 2, &important);
+            if (ntok == 1) {
+                const char *tv = css + vstart + tok[0].start;
+                unsigned int tl = tok[0].len;
+                if ((tl == 11U && pcore_value_ci_word(tv, tl, 0U, "-webkit-box", 11U)) ||
+                        (tl == 8U && pcore_value_ci_word(tv, tl, 0U, "-moz-box", 8U)) ||
+                        (tl == 3U && pcore_value_ci_word(tv, tl, 0U, "box", 3U))) {
+                    is_legacy_box = 1;
+                    mapped = pcore_block_has_line_clamp(css, len, pos) ?
+                            "block" : "flex";
+                } else if (tl == 12U && pcore_value_ci_word(tv, tl, 0U, "-webkit-flex", 12U)) {
+                    mapped = "flex";
+                } else if ((tl == 18U && pcore_value_ci_word(tv, tl, 0U, "-webkit-inline-box", 18U)) ||
+                        (tl == 15U && pcore_value_ci_word(tv, tl, 0U, "-moz-inline-box", 15U)) ||
+                        (tl == 19U && pcore_value_ci_word(tv, tl, 0U, "-webkit-inline-flex", 19U))) {
+                    mapped = "inline-flex";
+                }
+                (void) is_legacy_box;
+                if (mapped != NULL) {
+                    int w = _snprintf(rep, rep_cap - 1U,
+                            important ? "display:%s!important" : "display:%s",
+                            mapped);
+                    rep[rep_cap - 1U] = '\0';
+                    if (w > 0 && (unsigned int) w < rep_cap) {
+                        *rep_len = (unsigned int) w;
+                        *out_close = vend - 1U;
+                        return 1;
+                    }
+                }
+            }
+        }
+        return 0;
+    }
+
+    /* 2. Prefix-only property renames (-webkit-box-flex -> flex, etc.) */
+    for (k = 0; k < sizeof(k_prefix_map) / sizeof(k_prefix_map[0]); k++) {
+        if (pcore_value_ci_word(css, len, pos, k_prefix_map[k].old_name,
+                k_prefix_map[k].old_len)) {
+            p = pos + k_prefix_map[k].old_len;
+            while (p < len && pcore_value_space(css[p])) { p++; }
+            if (p < len && css[p] == ':') {
+                int w = _snprintf(rep, rep_cap - 1U, "%s:",
+                        k_prefix_map[k].new_name);
+                rep[rep_cap - 1U] = '\0';
+                if (w > 0 && (unsigned int) w < rep_cap) {
+                    *rep_len = (unsigned int) w;
+                    *out_close = p;
+                    return 1;
+                }
+            }
+            return 0;
+        }
+    }
+
+    /* 3. -webkit-box-orient / -moz-box-orient / box-orient */
+    {
+        unsigned int plen = 0U;
+        if (pcore_value_ci_word(css, len, pos, "-webkit-box-orient", 18U)) {
+            plen = 18U;
+        } else if (pcore_value_ci_word(css, len, pos, "-moz-box-orient", 15U)) {
+            plen = 15U;
+        } else if (pcore_value_ci_word(css, len, pos, "box-orient", 10U)) {
+            plen = 10U;
+        }
+        if (plen > 0U) {
+            p = pos + plen;
+            while (p < len && pcore_value_space(css[p])) { p++; }
+            if (p < len && css[p] == ':') {
+                const char *dir = NULL;
+                vstart = p + 1U;
+                vend = vstart;
+                while (vend < len && css[vend] != ';' && css[vend] != '}') {
+                    vend++;
+                }
+                ntok = pcore_split_decl_tokens(css + vstart, vend - vstart,
+                        tok, 2, &important);
+                if (ntok == 1) {
+                    const char *tv = css + vstart + tok[0].start;
+                    unsigned int tl = tok[0].len;
+                    if (tl == 8U && pcore_value_ci_word(tv, tl, 0U, "vertical", 8U)) {
+                        dir = "column";
+                    } else if (tl == 10U && pcore_value_ci_word(tv, tl, 0U, "horizontal", 10U)) {
+                        dir = "row";
+                    }
+                    if (dir != NULL) {
+                        int w = _snprintf(rep, rep_cap - 1U,
+                                important ? "flex-direction:%s!important"
+                                          : "flex-direction:%s", dir);
+                        rep[rep_cap - 1U] = '\0';
+                        if (w > 0 && (unsigned int) w < rep_cap) {
+                            *rep_len = (unsigned int) w;
+                            *out_close = vend - 1U;
+                            return 1;
+                        }
+                    }
+                }
+            }
+            return 0;
+        }
+    }
+
+    /* 4. -webkit-box-align / -moz-box-align / box-align */
+    {
+        unsigned int plen = 0U;
+        if (pcore_value_ci_word(css, len, pos, "-webkit-box-align", 17U)) {
+            plen = 17U;
+        } else if (pcore_value_ci_word(css, len, pos, "-moz-box-align", 14U)) {
+            plen = 14U;
+        } else if (pcore_value_ci_word(css, len, pos, "box-align", 9U)) {
+            plen = 9U;
+        }
+        if (plen > 0U) {
+            p = pos + plen;
+            while (p < len && pcore_value_space(css[p])) { p++; }
+            if (p < len && css[p] == ':') {
+                const char *ai = NULL;
+                vstart = p + 1U;
+                vend = vstart;
+                while (vend < len && css[vend] != ';' && css[vend] != '}') {
+                    vend++;
+                }
+                ntok = pcore_split_decl_tokens(css + vstart, vend - vstart,
+                        tok, 2, &important);
+                if (ntok == 1) {
+                    const char *tv = css + vstart + tok[0].start;
+                    unsigned int tl = tok[0].len;
+                    if (tl == 5U && pcore_value_ci_word(tv, tl, 0U, "start", 5U)) {
+                        ai = "flex-start";
+                    } else if (tl == 3U && pcore_value_ci_word(tv, tl, 0U, "end", 3U)) {
+                        ai = "flex-end";
+                    } else if (tl == 6U && pcore_value_ci_word(tv, tl, 0U, "center", 6U)) {
+                        ai = "center";
+                    } else if (tl == 7U && pcore_value_ci_word(tv, tl, 0U, "stretch", 7U)) {
+                        ai = "stretch";
+                    } else if (tl == 8U && pcore_value_ci_word(tv, tl, 0U, "baseline", 8U)) {
+                        ai = "baseline";
+                    }
+                    if (ai != NULL) {
+                        int w = _snprintf(rep, rep_cap - 1U,
+                                important ? "align-items:%s!important"
+                                          : "align-items:%s", ai);
+                        rep[rep_cap - 1U] = '\0';
+                        if (w > 0 && (unsigned int) w < rep_cap) {
+                            *rep_len = (unsigned int) w;
+                            *out_close = vend - 1U;
+                            return 1;
+                        }
+                    }
+                }
+            }
+            return 0;
+        }
+    }
+
+    /* 5. -webkit-box-pack / -moz-box-pack / box-pack */
+    {
+        unsigned int plen = 0U;
+        if (pcore_value_ci_word(css, len, pos, "-webkit-box-pack", 16U)) {
+            plen = 16U;
+        } else if (pcore_value_ci_word(css, len, pos, "-moz-box-pack", 13U)) {
+            plen = 13U;
+        } else if (pcore_value_ci_word(css, len, pos, "box-pack", 8U)) {
+            plen = 8U;
+        }
+        if (plen > 0U) {
+            p = pos + plen;
+            while (p < len && pcore_value_space(css[p])) { p++; }
+            if (p < len && css[p] == ':') {
+                const char *jc = NULL;
+                vstart = p + 1U;
+                vend = vstart;
+                while (vend < len && css[vend] != ';' && css[vend] != '}') {
+                    vend++;
+                }
+                ntok = pcore_split_decl_tokens(css + vstart, vend - vstart,
+                        tok, 2, &important);
+                if (ntok == 1) {
+                    const char *tv = css + vstart + tok[0].start;
+                    unsigned int tl = tok[0].len;
+                    if (tl == 5U && pcore_value_ci_word(tv, tl, 0U, "start", 5U)) {
+                        jc = "flex-start";
+                    } else if (tl == 3U && pcore_value_ci_word(tv, tl, 0U, "end", 3U)) {
+                        jc = "flex-end";
+                    } else if (tl == 6U && pcore_value_ci_word(tv, tl, 0U, "center", 6U)) {
+                        jc = "center";
+                    } else if (tl == 7U && pcore_value_ci_word(tv, tl, 0U, "justify", 7U)) {
+                        jc = "space-between";
+                    }
+                    if (jc != NULL) {
+                        int w = _snprintf(rep, rep_cap - 1U,
+                                important ? "justify-content:%s!important"
+                                          : "justify-content:%s", jc);
+                        rep[rep_cap - 1U] = '\0';
+                        if (w > 0 && (unsigned int) w < rep_cap) {
+                            *rep_len = (unsigned int) w;
+                            *out_close = vend - 1U;
+                            return 1;
+                        }
+                    }
+                }
+            }
+            return 0;
+        }
+    }
+
+    return 0;
+}
+
 /* Strip unsupported /<background-size> inside `background:` shorthand
  * (e.g. `background: no-repeat center/2rem url(...)`) so libcss 3.11 parses
  * the remaining background-color / image / repeat / position cleanly. */
@@ -3581,14 +3873,22 @@ char *pcore_css_compat_values(const char *css, unsigned int len,
                 has_fn = 1;
                 break;
             }
-            if (scan + 10U < len && ch == '-' &&
-                    (css[scan + 1U] == 'w' || css[scan + 1U] == 'W') &&
-                    (css[scan + 2U] == 'e' || css[scan + 2U] == 'E') &&
-                    (css[scan + 3U] == 'b' || css[scan + 3U] == 'B')) {
+            if (scan + 6U < len && ch == '-' && (
+                    ((css[scan + 1U] == 'w' || css[scan + 1U] == 'W') &&
+                     (css[scan + 2U] == 'e' || css[scan + 2U] == 'E') &&
+                     (css[scan + 3U] == 'b' || css[scan + 3U] == 'B')) ||
+                    ((css[scan + 1U] == 'm' || css[scan + 1U] == 'M') &&
+                     (css[scan + 2U] == 'o' || css[scan + 2U] == 'O') &&
+                     (css[scan + 3U] == 'z' || css[scan + 3U] == 'Z')))) {
                 has_fn = 1;
                 break;
             }
             if (scan + 5U < len && (
+                    ((ch == 'b' || ch == 'B') &&
+                     (css[scan + 1U] == 'o' || css[scan + 1U] == 'O') &&
+                     (css[scan + 2U] == 'x' || css[scan + 2U] == 'X') &&
+                     (css[scan + 3U] == '-' || css[scan + 3U] == ';' ||
+                      css[scan + 3U] == '}')) ||
                     ((ch == 'i' || ch == 'I') &&
                      (css[scan + 1U] == 'n' || css[scan + 1U] == 'N') &&
                      (css[scan + 2U] == 's' || css[scan + 2U] == 'S') &&
@@ -3814,11 +4114,9 @@ char *pcore_css_compat_values(const char *css, unsigned int len,
                 replacement_len = (unsigned int) (sizeof(bfc) - 1);
                 close = i + 8U;
                 converted = 1;
-            } else if (pcore_value_ci_word(css, len, i, "-webkit-box", 11U)) {
-                static const char blk[] = "block";
-                memcpy(replacement, blk, sizeof(blk));
-                replacement_len = (unsigned int) (sizeof(blk) - 1);
-                close = i + 10U;
+            } else if (pcore_value_at_decl_start(css, i) &&
+                    pcore_value_rewrite_legacy_flex(css, len, i, replacement,
+                            sizeof(replacement), &replacement_len, &close)) {
                 converted = 1;
             } else if (pcore_value_at_decl_start(css, i) &&
                     pcore_value_rewrite_logical(css, len, i, replacement,

@@ -3474,6 +3474,17 @@ static void pcore_collect_doc_vars(pcore_collect_ctx *cc, dom_node *node)
             }
             return;
         }
+        /* Collect element inline style="--custom-prop: ..." fallbacks. */
+        if (g_pcore_str_style_interned != NULL) {
+            dom_string *st = NULL;
+            if (dom_element_get_attribute(node, g_pcore_str_style_interned,
+                    &st) == DOM_NO_ERR && st != NULL) {
+                pcore_css_doc_vars_collect_inline(cc->doc_vars,
+                        dom_string_data(st),
+                        (unsigned int) dom_string_byte_length(st));
+                dom_string_unref(st);
+            }
+        }
     }
     if (dom_node_get_first_child(node, &child) != DOM_NO_ERR) {
         return;
@@ -4560,10 +4571,10 @@ static int pcore_data_hex_value(int value)
     return -1;
 }
 
-/* Return 1 for a bounded image/svg+xml data URI, 0 for a network/non-data
- * reference, and -1 for a data URI that Core must reject. */
+/* Return 1 for a bounded image data URI (SVG or base64 PNG/JPEG/GIF/WebP/BMP),
+ * 0 for a network/non-data reference, and -1 for a data URI Core must reject. */
 static int pcore_data_uri_parse(const char *url, size_t url_len,
-        size_t *out_payload_offset, int *out_base64)
+        size_t *out_payload_offset, int *out_base64, int *out_is_svg)
 {
     size_t comma;
     size_t type_end;
@@ -4572,12 +4583,17 @@ static int pcore_data_uri_parse(const char *url, size_t url_len,
     size_t i;
     size_t type_length;
     int base64;
+    int is_svg = 0;
+    int is_raster = 0;
 
     if (out_payload_offset != NULL) {
         *out_payload_offset = 0;
     }
     if (out_base64 != NULL) {
         *out_base64 = 0;
+    }
+    if (out_is_svg != NULL) {
+        *out_is_svg = 0;
     }
     if (url == NULL || url_len < 5 ||
             !pcore_data_ascii_equal(url, "data:", 5)) {
@@ -4598,8 +4614,23 @@ static int pcore_data_uri_parse(const char *url, size_t url_len,
         type_end++;
     }
     type_length = type_end - 5;
-    if (type_length != strlen("image/svg+xml") ||
-            !pcore_data_ascii_equal(url + 5, "image/svg+xml", type_length)) {
+    if (type_length == strlen("image/svg+xml") &&
+            pcore_data_ascii_equal(url + 5, "image/svg+xml", type_length)) {
+        is_svg = 1;
+    } else if ((type_length == 9 &&
+                pcore_data_ascii_equal(url + 5, "image/png", 9)) ||
+            (type_length == 10 &&
+                pcore_data_ascii_equal(url + 5, "image/jpeg", 10)) ||
+            (type_length == 9 &&
+                pcore_data_ascii_equal(url + 5, "image/jpg", 9)) ||
+            (type_length == 9 &&
+                pcore_data_ascii_equal(url + 5, "image/gif", 9)) ||
+            (type_length == 10 &&
+                pcore_data_ascii_equal(url + 5, "image/webp", 10)) ||
+            (type_length == 9 &&
+                pcore_data_ascii_equal(url + 5, "image/bmp", 9))) {
+        is_raster = 1;
+    } else {
         return -1;
     }
     base64 = 0;
@@ -4628,11 +4659,17 @@ static int pcore_data_uri_parse(const char *url, size_t url_len,
             base64 = 1;
         }
     }
+    if (is_raster && !base64) {
+        return -1;
+    }
     if (out_payload_offset != NULL) {
         *out_payload_offset = comma + 1;
     }
     if (out_base64 != NULL) {
         *out_base64 = base64;
+    }
+    if (out_is_svg != NULL) {
+        *out_is_svg = is_svg;
     }
     return 1;
 }
@@ -4903,6 +4940,7 @@ static int pcore_decode_data_image_uri(const char *url, size_t url_len,
     size_t payload_offset;
     size_t payload_len;
     int base64;
+    int is_svg;
     int parse_status;
     int decode_status;
 
@@ -4912,7 +4950,7 @@ static int pcore_decode_data_image_uri(const char *url, size_t url_len,
     *out_data = NULL;
     *out_len = 0;
     parse_status = pcore_data_uri_parse(url, url_len, &payload_offset,
-            &base64);
+            &base64, &is_svg);
     if (parse_status <= 0) {
         return parse_status;
     }
@@ -4927,8 +4965,8 @@ static int pcore_decode_data_image_uri(const char *url, size_t url_len,
         decode_status = pcore_data_uri_percent_decode(url + payload_offset,
                 payload_len, out_data, out_len);
     }
-    if (decode_status != 0 || !pcore_data_svg_complexity_ok(*out_data,
-            *out_len)) {
+    if (decode_status != 0 ||
+            (is_svg && !pcore_data_svg_complexity_ok(*out_data, *out_len))) {
         free(*out_data);
         *out_data = NULL;
         *out_len = 0;

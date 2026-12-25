@@ -1594,6 +1594,59 @@ void pcore_css_doc_vars_collect(pcore_css_doc_vars *dv,
     free(tmp);
 }
 
+/* Collect --* custom properties declared on element inline style="..."
+ * attributes without overwriting stylesheet :root definitions. */
+void pcore_css_doc_vars_collect_inline(pcore_css_doc_vars *dv,
+        const char *style, unsigned int len)
+{
+    char wrapped[1040];
+    pcore_css_var_ctx *tmp;
+    unsigned int i;
+    int has_dashes = 0;
+
+    if (dv == NULL || style == NULL || len < 5U || len > 1024U) {
+        return;
+    }
+    for (i = 0; i + 1U < len; i++) {
+        if (style[i] == '-' && style[i + 1U] == '-') {
+            has_dashes = 1;
+            break;
+        }
+    }
+    if (!has_dashes) {
+        return;
+    }
+    memcpy(wrapped, ":root{", 6U);
+    memcpy(wrapped + 6U, style, len);
+    wrapped[6U + len] = '}';
+    wrapped[7U + len] = '\0';
+    tmp = (pcore_css_var_ctx *) calloc(1, sizeof(*tmp));
+    if (tmp == NULL) {
+        return;
+    }
+    pcore_css_collect_root_vars(tmp, wrapped, 7U + len);
+    for (i = 0; i < tmp->count; i++) {
+        const pcore_css_var *src = &tmp->vars[i];
+        int existing = pcore_css_var_index(&dv->ctx, src->name, src->name_len);
+        if (existing < 0 && dv->ctx.count < PCORE_CSS_VAR_MAX) {
+            const char *val_copy = pcore_css_doc_vars_intern(dv, src->value,
+                    src->value_len);
+            const char *name_copy = (val_copy != NULL) ?
+                    pcore_css_doc_vars_intern(dv, src->name, src->name_len) :
+                    NULL;
+            if (name_copy != NULL && val_copy != NULL) {
+                pcore_css_var *dst = &dv->ctx.vars[dv->ctx.count++];
+                dst->name = name_copy;
+                dst->name_len = src->name_len;
+                dst->value = val_copy;
+                dst->value_len = src->value_len;
+                dv->multi_source = 1;
+            }
+        }
+    }
+    free(tmp);
+}
+
 static char *pcore_css_compat_root_vars(const char *css, unsigned int len,
         const pcore_css_doc_vars *doc_vars, int inline_style,
         unsigned int *out_len)

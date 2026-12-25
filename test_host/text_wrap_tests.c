@@ -482,6 +482,7 @@ BOOL test1396_web_layout_compat(void)
     HANDLE doc9 = NULL;
     HANDLE doc10 = NULL;
     HANDLE doc11 = NULL;
+    HANDLE doc12 = NULL;
     HDC screen = NULL;
     HDC dc = NULL;
     HBITMAP bmp = NULL;
@@ -1827,6 +1828,115 @@ BOOL test1396_web_layout_compat(void)
         }
     }
 
+    /* 19. Round 11 real-site invariants (Baidu mobile & legacy mobile web):
+     *     - HTML5 ASCII whitespace (\n/\r/\t) in class="..." via libdom
+     *     - Legacy 2009 flexbox (display:-webkit-box/-moz-box/box, -webkit-box-flex,
+     *       -webkit-box-pack) keeping search input + button horizontal, while
+     *       -webkit-box + -webkit-line-clamp stays block & height-clamped
+     *     - Bounded base64 raster data:image/png;base64,... CSS background
+     *     - Inline style="--var:..." fallback resolved without clobbering :root */
+    {
+        static const char k_html12[] =
+            "<!doctype html><html><head><style>"
+            ":root{--root-bg:#22aa44;}"
+            "html,body{margin:0;padding:0;background:#ffffff;font-family:sans-serif;font-size:14px;}"
+            ".ml1.ml2{width:64px;height:20px;background:#22aa44;}"
+            "#lwrap{display:-moz-box;display:-webkit-box;display:box;width:300px;}"
+            "#lleft{-webkit-box-flex:1;-moz-box-flex:1;box-flex:1;height:36px;background:#eeeeee;}"
+            "#lbtn{width:78px;height:36px;border:0;margin:0;padding:0;background:#4e6ef2;color:#ffffff;}"
+            "#clamp{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;"
+            "width:80px;font-size:14px;line-height:18px;}"
+            "#dpng{width:24px;height:24px;"
+            "background:url(data:image/png;base64,"
+            "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEklEQVR4nGO8IyLCwMDAxAAGAA0iAQi1toQdAAAAAElFTkSuQmCC) "
+            "no-repeat;background-size:100% 100%;}"
+            ".chip{width:24px;height:24px;background:var(--chip-bg);}"
+            ".rkeep{width:24px;height:24px;background:var(--root-bg);}"
+            "</style></head><body>"
+            "<div id='ml' class='\n  ml1\t\r\n  ml2 \n'></div>"
+            "<div id='lwrap'><div id='lleft'></div><button id='lbtn' type='submit'>Go</button></div>"
+            "<div id='clamp'>one two three four five six seven eight nine ten eleven twelve</div>"
+            "<div id='dpng'></div>"
+            "<div style='--chip-bg:#2244cc;--root-bg:#cc2222;'><div id='chip' class='chip'></div></div>"
+            "<div id='rkeep' class='rkeep'></div>"
+            "</body></html>";
+
+        doc12 = PCore_ParseHTML(k_html12, (unsigned int) strlen(k_html12));
+        if (doc12 == NULL) {
+            strcpy(g_compat1396_error, "doc12 parse failed");
+            goto done;
+        }
+        PCore_SetDeviceViewport(480, 640, 96);
+        if (PCore_StyleDocument(doc12, NULL) != 0 ||
+                PCore_FetchImageResources(doc12, compat1396_webp_fetch,
+                        compat1396_webp_free, NULL, NULL, NULL) != 0 ||
+                PCore_LayoutDocument(doc12, 480, 640) != 0) {
+            strcpy(g_compat1396_error, "doc12 style/fetch/layout failed");
+            goto done;
+        }
+        PCore_PaintDocument(doc12, dc, 0, 0);
+
+        /* Multi-line class attribute matched .ml1.ml2 */
+        if (!compat1396_rect(doc12, "ml", &x1, &y1, &w1, &h1) ||
+                w1 != 64 || h1 != 20) {
+            _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                    "doc12 multiline class attr failed: %dx%d", w1, h1);
+            goto done;
+        }
+
+        /* Legacy -webkit-box row placed lleft and lbtn side-by-side */
+        if (!compat1396_rect(doc12, "lleft", &x1, &y1, &w1, &h1) ||
+                !compat1396_rect(doc12, "lbtn", &x2, &y2, &w2, &h2) ||
+                y1 != y2 || x2 < x1 + 200 || w1 < 200 || w2 < 70) {
+            _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                    "doc12 legacy -webkit-box failed: lleft=(%d,%d %dx%d) lbtn=(%d,%d %dx%d)",
+                    x1, y1, w1, h1, x2, y2, w2, h2);
+            goto done;
+        }
+
+        /* -webkit-box with -webkit-line-clamp stayed height-clamped */
+        if (!compat1396_rect(doc12, "clamp", &x1, &y1, &w1, &h1) ||
+                h1 <= 0 || h1 > 55) {
+            _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                    "doc12 -webkit-line-clamp height regression: %dx%d", w1, h1);
+            goto done;
+        }
+
+        /* data:image/png;base64 CSS background decoded and painted red */
+        if (!compat1396_rect(doc12, "dpng", &x1, &y1, &w1, &h1)) {
+            strcpy(g_compat1396_error, "doc12 dpng rect missing");
+            goto done;
+        }
+        px = GetPixel(dc, x1 + 12, y1 + 12);
+        if (GetRValue(px) < 180 || GetGValue(px) > 60 || GetBValue(px) > 60) {
+            _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                    "doc12 data:image/png;base64 pixel mismatch: 0x%06lx",
+                    (unsigned long) px);
+            goto done;
+        }
+
+        /* Inline --chip-bg resolved to blue while :root --root-bg stayed green */
+        if (!compat1396_rect(doc12, "chip", &x1, &y1, &w1, &h1) ||
+                !compat1396_rect(doc12, "rkeep", &x2, &y2, &w2, &h2)) {
+            strcpy(g_compat1396_error, "doc12 chip/rkeep rect missing");
+            goto done;
+        }
+        px = GetPixel(dc, x1 + 12, y1 + 12);
+        if (GetBValue(px) < 170 || GetRValue(px) > 70) {
+            _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                    "doc12 inline --chip-bg mismatch: 0x%06lx",
+                    (unsigned long) px);
+            goto done;
+        }
+        px = GetPixel(dc, x2 + 12, y2 + 12);
+        if (GetGValue(px) < 140 || GetRValue(px) > 70) {
+            _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                    "doc12 inline var clobbered :root --root-bg: 0x%06lx",
+                    (unsigned long) px);
+            goto done;
+        }
+    }
+
     ok = 1;
 
 done:
@@ -1834,6 +1944,7 @@ done:
     if (bmp != NULL) { DeleteObject(bmp); }
     if (dc != NULL) { DeleteDC(dc); }
     if (screen != NULL) { ReleaseDC(NULL, screen); }
+    if (doc12 != NULL) { PCore_FreeDocument(doc12); }
     if (doc11 != NULL) { PCore_FreeDocument(doc11); }
     if (doc10 != NULL) { PCore_FreeDocument(doc10); }
     if (doc9 != NULL) { PCore_FreeDocument(doc9); }
