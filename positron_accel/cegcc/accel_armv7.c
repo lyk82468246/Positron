@@ -67,10 +67,14 @@ static int pacc_v7_isa_probe(void)
     if (!pacc_v6_isa_probe()) {
         return 0;
     }
-    /* Exercise VFPv3-D16 single-precision hardware path (d0-d15 only). */
-    if (pacc_v7_vfp_float_to_s16(0.5f) < 16382 ||
-            pacc_v7_vfp_float_to_s16(0.5f) > 16384) {
-        return 0;
+    /* Exercise VFPv3-D16 single-precision hardware path (d0-d15 only).
+     * Use volatile so GCC -O3 cannot constant-fold away the VFP probe. */
+    {
+        volatile float vf = 0.5f;
+        short sv = pacc_v7_vfp_float_to_s16(vf);
+        if (sv < 16382 || sv > 16384) {
+            return 0;
+        }
     }
     return 1;
 }

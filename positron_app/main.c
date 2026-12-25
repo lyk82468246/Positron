@@ -2321,6 +2321,7 @@ static int app_parse_startup_arguments(LPWSTR command_line,
     g_headless_screenshot_path[0] = L'\0';
     g_headless_metrics_path[0] = L'\0';
     g_viewport_scale_override = -1;
+    g_startup_accel_mode = POSITRON_ACCEL_MODE_AUTO;
     out_script[0] = '\0';
     out_click_selector[0] = '\0';
     *out_has_reference = 0;
@@ -9890,9 +9891,11 @@ static void app_headless_write_metrics(int committed, int timed_out,
     int effective_dpi;
     int css_width;
     int css_height;
+    PositronAccelStatus accel;
     HANDLE file;
     DWORD written;
 
+    PositronAccel_GetStatus(&accel);
     effective_dpi = app_effective_page_dpi(
             g_page_kind == 0 && g_runtime_app == NULL);
     css_width = MulDiv(g_page_width, 96, effective_dpi);
@@ -9909,6 +9912,10 @@ static void app_headless_write_metrics(int committed, int timed_out,
             "css_viewport_height=%d\r\n"
             "document_width=%d\r\n"
             "document_height=%d\r\n"
+            "accel_backend=%s\r\n"
+            "accel_dll=%s\r\n"
+            "accel_reason=%s\r\n"
+            "accel_probe=%s\r\n"
             "t_total_ms=%lu\r\n"
             "t_doc_ms=%lu\r\n"
             "t_parse_ms=%lu\r\n"
@@ -9934,6 +9941,10 @@ static void app_headless_write_metrics(int committed, int timed_out,
             g_current_url, g_page_width, g_page_height,
             effective_dpi, css_width, css_height,
             g_document_width, g_document_height,
+            accel.backend_name[0] ? accel.backend_name : "built-in",
+            accel.loaded_dll[0] ? accel.loaded_dll : "(built-in)",
+            accel.last_reason[0] ? accel.last_reason : "OK",
+            accel.probe_log[0] ? accel.probe_log : "-",
             (unsigned long) g_headless_profile.total_ms,
             (unsigned long) g_headless_profile.doc_fetch_ms,
             (unsigned long) g_headless_profile.parse_ms,

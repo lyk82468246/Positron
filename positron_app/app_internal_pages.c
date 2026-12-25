@@ -653,6 +653,10 @@ static void app_internal_system(AppHtmlWriter *writer, int chinese)
         isa_desc[sizeof(isa_desc) - 1U] = '\0';
         app_html_row(writer, chinese ? "CPU \345\212\240\351\200\237\345\220\216\347\253\257" :
                 "CPU acceleration backend", accel_desc);
+        if (accel.probe_log[0] != '\0') {
+            app_html_row(writer, chinese ? "CPU \346\216\242\346\265\213\350\256\260\345\275\225" :
+                    "CPU probe trace", accel.probe_log);
+        }
         app_html_row(writer, chinese ? "CPU \346\214\207\344\273\244\351\233\206\346\216\242\346\265\213" :
                 "CPU ISA detection", isa_desc);
     }

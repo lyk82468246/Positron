@@ -34,6 +34,7 @@ typedef struct PositronAccelStatus {
     char backend_name[64];
     char loaded_dll[64];
     char last_reason[64];
+    char probe_log[160];
 } PositronAccelStatus;
 
 /* Initialize once (idempotent) using Auto discovery or already-resident DLL. */

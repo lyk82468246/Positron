@@ -659,8 +659,9 @@ BOOL test1397_accel_plugins(void)
             &mpi_ref, &mpi_opt, &crc_ref, &crc_opt);
 
     _snprintf(g_accel_summary, sizeof(g_accel_summary) - 1U,
-            "Accel backend=%s dll=%s reason=%s os=0x%02X seh=0x%02X probed_ok=%d seh_reject=%d mpi_ms=%lu/%lu crc_ms=%lu/%lu",
+            "Accel backend=%s dll=%s reason=%s probe=[%s] os=0x%02X seh=0x%02X probed_ok=%d seh_reject=%d mpi_ms=%lu/%lu crc_ms=%lu/%lu",
             st.backend_name, st.loaded_dll, st.last_reason,
+            st.probe_log[0] ? st.probe_log : "-",
             st.os_reported_mask, st.seh_verified_mask,
             probed_ok, probed_seh_reject,
             mpi_ref, mpi_opt, crc_ref, crc_opt);

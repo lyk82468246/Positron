@@ -338,7 +338,7 @@ static int pacc_verify_vtable_golden(const PositronAccelVTable *vt)
         vt->mpi_mul_hlp(4U, s, d, 0xDEADBEEFU);
         for (i = 0; i < 6; ++i) {
             if (d[i] != ref[i]) {
-                return 0;
+                return 101;
             }
         }
     }
@@ -362,7 +362,7 @@ static int pacc_verify_vtable_golden(const PositronAccelVTable *vt)
         vt->sha256_process(st, blk);
         for (i = 0; i < 8; ++i) {
             if (st[i] != expected[i]) {
-                return 0;
+                return 102;
             }
         }
     }
@@ -382,7 +382,7 @@ static int pacc_verify_vtable_golden(const PositronAccelVTable *vt)
         vt->premultiply_rgba_to_bgra(out, src, 4);
         for (i = 0; i < 16; ++i) {
             if (out[i] != ref[i]) {
-                return 0;
+                return 103;
             }
         }
     }
@@ -408,7 +408,7 @@ static int pacc_verify_vtable_golden(const PositronAccelVTable *vt)
         vt->blend_premul_bgra_over(dst, src, 4);
         for (i = 0; i < 16; ++i) {
             if (dst[i] != ref[i]) {
-                return 0;
+                return 104;
             }
         }
     }
@@ -418,7 +418,7 @@ static int pacc_verify_vtable_golden(const PositronAccelVTable *vt)
             '1','2','3','4','5','6','7','8','9'
         };
         if (vt->crc32_update(0U, msg, 9U) != 0xCBF43926U) {
-            return 0;
+            return 105;
         }
     }
 
@@ -427,7 +427,7 @@ static int pacc_verify_vtable_golden(const PositronAccelVTable *vt)
             'W','i','k','i','p','e','d','i','a'
         };
         if (vt->adler32_update(1U, msg, 9U) != 0x11E60398U) {
-            return 0;
+            return 106;
         }
     }
 
@@ -443,10 +443,10 @@ static int pacc_verify_vtable_golden(const PositronAccelVTable *vt)
         d2 = (int) out[4] - 16383;
         d3 = (int) out[6] - 32767;
         if (d0 != 0 || d1 < -2 || d1 > 2 || d2 < -2 || d2 > 2 || d3 != 0) {
-            return 0;
+            return 107;
         }
         if (out[1] != 32767 || out[3] != 0 || out[7] != -32768) {
-            return 0;
+            return 108;
         }
     }
 

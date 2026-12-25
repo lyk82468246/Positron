@@ -239,8 +239,36 @@ static int accel_seh_self_test(positron_accel_self_test_fn fn, DWORD *out_exc)
     return rc;
 }
 
+static void accel_append_probe(const WCHAR *dll_name, const char *reason)
+{
+    const char *tag = "dll";
+    size_t cur;
+    int n;
+
+    if (dll_name != NULL) {
+        if (wcsstr(dll_name, L"armv7") != NULL) tag = "v7";
+        else if (wcsstr(dll_name, L"armv6") != NULL) tag = "v6";
+        else if (wcsstr(dll_name, L"armv5te") != NULL) tag = "v5";
+        else if (wcsstr(dll_name, L"vfpv2") != NULL) tag = "vfp2";
+        else if (wcsstr(dll_name, L"x86") != NULL) tag = "x86";
+    }
+    cur = strlen(g_accel_status.probe_log);
+    if (cur + 8U >= sizeof(g_accel_status.probe_log)) {
+        return;
+    }
+    n = _snprintf(g_accel_status.probe_log + cur,
+            sizeof(g_accel_status.probe_log) - 1U - cur,
+            "%s%s=%s", cur > 0U ? " " : "", tag,
+            (reason != NULL && reason[0] != '\0') ? reason : "ERR");
+    if (n < 0) {
+        g_accel_status.probe_log[sizeof(g_accel_status.probe_log) - 1U] = '\0';
+    }
+}
+
 static void accel_set_seh_reason(DWORD exc_code, const char *fallback)
 {
+    char buf[48];
+
     if (exc_code == (DWORD) EXCEPTION_ILLEGAL_INSTRUCTION) {
         accel_copy_str(g_accel_status.last_reason,
                 sizeof(g_accel_status.last_reason),
@@ -248,6 +276,12 @@ static void accel_set_seh_reason(DWORD exc_code, const char *fallback)
     } else if (exc_code == (DWORD) EXCEPTION_DATATYPE_MISALIGNMENT) {
         accel_copy_str(g_accel_status.last_reason,
                 sizeof(g_accel_status.last_reason), "SEH_MISALIGNMENT");
+    } else if (exc_code != 0UL) {
+        _snprintf(buf, sizeof(buf) - 1U, "SEH_0x%08lX",
+                (unsigned long) exc_code);
+        buf[sizeof(buf) - 1U] = '\0';
+        accel_copy_str(g_accel_status.last_reason,
+                sizeof(g_accel_status.last_reason), buf);
     } else {
         accel_copy_str(g_accel_status.last_reason,
                 sizeof(g_accel_status.last_reason), fallback);
@@ -318,14 +352,21 @@ static int accel_activate_module(HMODULE mod, int owns_mod,
     exc_code = 0UL;
     rc = accel_seh_self_test(info.self_test, &exc_code);
     if (rc != 1) {
+        char stbuf[48];
+
         if (owns_mod) {
             FreeLibrary(mod);
         }
         if (rc < 0) {
             accel_set_seh_reason(exc_code, "SEH_SELF_TEST_EXCEPTION");
-        } else {
+        } else if (rc == 0) {
             accel_copy_str(g_accel_status.last_reason,
-                    sizeof(g_accel_status.last_reason), "SELF_TEST_MISMATCH");
+                    sizeof(g_accel_status.last_reason), "ISA_PROBE_FAIL");
+        } else {
+            _snprintf(stbuf, sizeof(stbuf) - 1U, "SELF_TEST_FAIL_%d", rc);
+            stbuf[sizeof(stbuf) - 1U] = '\0';
+            accel_copy_str(g_accel_status.last_reason,
+                    sizeof(g_accel_status.last_reason), stbuf);
         }
         return 0;
     }
@@ -389,7 +430,9 @@ static int accel_try_load_named(const WCHAR *dll_name)
      * verified this exact plugin, reuse it without extra disk I/O or Slot-0. */
     mod = GetModuleHandleW(dll_name);
     if (mod != NULL) {
-        return accel_activate_module(mod, 0, dll_name);
+        int ok = accel_activate_module(mod, 0, dll_name);
+        accel_append_probe(dll_name, g_accel_status.last_reason);
+        return ok;
     }
 
     /* First try sibling of process EXE, then standard search path (\Windows). */
@@ -397,7 +440,9 @@ static int accel_try_load_named(const WCHAR *dll_name)
         if (GetFileAttributesW(path) != 0xFFFFFFFFUL) {
             mod = LoadLibraryW(path);
             if (mod != NULL) {
-                return accel_activate_module(mod, 1, dll_name);
+                int ok = accel_activate_module(mod, 1, dll_name);
+                accel_append_probe(dll_name, g_accel_status.last_reason);
+                return ok;
             }
             err = GetLastError();
             _snprintf(reason, sizeof(reason) - 1U, "LOADLIB_ERR_%lu",
@@ -405,6 +450,7 @@ static int accel_try_load_named(const WCHAR *dll_name)
             reason[sizeof(reason) - 1U] = '\0';
             accel_copy_str(g_accel_status.last_reason,
                     sizeof(g_accel_status.last_reason), reason);
+            accel_append_probe(dll_name, g_accel_status.last_reason);
             return 0;
         }
     }
@@ -423,9 +469,14 @@ static int accel_try_load_named(const WCHAR *dll_name)
             accel_copy_str(g_accel_status.last_reason,
                     sizeof(g_accel_status.last_reason), reason);
         }
+        accel_append_probe(dll_name, g_accel_status.last_reason);
         return 0;
     }
-    return accel_activate_module(mod, 1, dll_name);
+    {
+        int ok = accel_activate_module(mod, 1, dll_name);
+        accel_append_probe(dll_name, g_accel_status.last_reason);
+        return ok;
+    }
 }
 
 static int accel_try_reuse_any_resident(void)
@@ -541,11 +592,13 @@ int PositronAccel_SelectMode(PositronAccelMode mode)
         InterlockedExchange(&g_accel_init_state, 2);
     }
     if (mode == POSITRON_ACCEL_MODE_NONE) {
+        g_accel_status.probe_log[0] = '\0';
         accel_set_process_disabled(1);
         accel_reset_to_baseline("DISABLED");
         return 1;
     }
     accel_set_process_disabled(0);
+    g_accel_status.probe_log[0] = '\0';
     if (mode == POSITRON_ACCEL_MODE_AUTO) {
         accel_reset_to_baseline("NOT_LOADED");
 #ifdef _WIN32_WCE
