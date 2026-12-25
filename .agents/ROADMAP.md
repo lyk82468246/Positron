@@ -214,7 +214,7 @@ Browser 的默认页面 JS 预算维持 `1.5 MiB`，应用级/上限已借 `0x42
 
 #### Performance. 全栈性能改进纵切
 
-**状态：Waves 1–3、Phase 4–6、Core CSS 缓存（`TEST 1393`）、四大 `0x42000000+` 池、JS 6 MiB/加固、`WM_HIBERNATE`、CSS Grid、原生 WebP/懒图/超时、`object-fit`/`background-size`/SVG `fill`、旧版 Flexbox 与内联变量已落（新渲染批待设备门）。** 下一步推进 `aspect-ratio`/`display:contents`、`border-radius`/`sr-only` 与设备门，见 [性能路线图](../docs/PERFORMANCE_PLAN.md) 与 [堵点审计](../docs/history/PERFORMANCE_BOTTLENECK_AUDIT.md)。
+**状态：Waves 1–3、Phase 4–6、Core CSS 缓存（`TEST 1393`）、四大 `0x42000000+` 池、JS 6 MiB/加固、`WM_HIBERNATE`、CSS Grid、原生 WebP/懒图/超时、`object-fit`/`background-size`/SVG `fill`、旧版 Flexbox、内联变量、LibCSS 内联特指度与伪元素背景图已落（新渲染批待设备门）。** 下一步推进 `aspect-ratio`/`display:contents`、`border-radius`/`sr-only` 与设备门，见 [性能路线图](../docs/PERFORMANCE_PLAN.md) 与 [堵点审计](../docs/history/PERFORMANCE_BOTTLENECK_AUDIT.md)。
 
 #### Engineering. WM/CE 工程基建与 VS2008 Win32 双目标敏捷迭代
 

@@ -1852,13 +1852,21 @@ BOOL test1396_web_layout_compat(void)
             "no-repeat;background-size:100% 100%;}"
             ".chip{width:24px;height:24px;background:var(--chip-bg);}"
             ".rkeep{width:24px;height:24px;background:var(--root-bg);}"
-            "</style></head><body>"
+            ".op1.op2 .op3{opacity:0;width:24px;height:24px;background:#cc2222;}"
+            ".pbg{position:relative;width:24px;height:24px;}"
+            ".pbg::after{content:'';display:block;width:24px;height:24px;"
+            "background:url(data:image/png;base64,"
+            "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEklEQVR4nGO8IyLCwMDAxAAGAA0iAQi1toQdAAAAAElFTkSuQmCC) "
+            "no-repeat;background-size:100% 100%;}"
+            "</style><style>.op3{color:#111111;}</style></head><body>"
             "<div id='ml' class='\n  ml1\t\r\n  ml2 \n'></div>"
             "<div id='lwrap'><div id='lleft'></div><button id='lbtn' type='submit'>Go</button></div>"
             "<div id='clamp'>one two three four five six seven eight nine ten eleven twelve</div>"
             "<div id='dpng'></div>"
             "<div style='--chip-bg:#2244cc;--root-bg:#cc2222;'><div id='chip' class='chip'></div></div>"
             "<div id='rkeep' class='rkeep'></div>"
+            "<div class='op1 op2'><div id='opbox' class='op3' style='opacity:1;'></div></div>"
+            "<div id='pbg' class='pbg'></div>"
             "</body></html>";
 
         doc12 = PCore_ParseHTML(k_html12, (unsigned int) strlen(k_html12));
@@ -1932,6 +1940,32 @@ BOOL test1396_web_layout_compat(void)
         if (GetGValue(px) < 140 || GetRValue(px) > 70) {
             _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
                     "doc12 inline var clobbered :root --root-bg: 0x%06lx",
+                    (unsigned long) px);
+            goto done;
+        }
+
+        /* Inline style='opacity:1;' outranks earlier higher-specificity opacity:0 */
+        if (!compat1396_rect(doc12, "opbox", &x1, &y1, &w1, &h1)) {
+            strcpy(g_compat1396_error, "doc12 opbox rect missing");
+            goto done;
+        }
+        px = GetPixel(dc, x1 + 12, y1 + 12);
+        if (GetRValue(px) < 170 || GetGValue(px) > 70 || GetBValue(px) > 70) {
+            _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                    "doc12 inline style specificity failed (opacity:0 won): 0x%06lx",
+                    (unsigned long) px);
+            goto done;
+        }
+
+        /* ::after pseudo-element background-image fetched and attached */
+        if (!compat1396_rect(doc12, "pbg", &x1, &y1, &w1, &h1)) {
+            strcpy(g_compat1396_error, "doc12 pbg rect missing");
+            goto done;
+        }
+        px = GetPixel(dc, x1 + 12, y1 + 12);
+        if (GetRValue(px) < 180 || GetGValue(px) > 60 || GetBValue(px) > 60) {
+            _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                    "doc12 ::after background-image missing: 0x%06lx",
                     (unsigned long) px);
             goto done;
         }

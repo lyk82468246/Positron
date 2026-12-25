@@ -1400,8 +1400,11 @@ css_error css_select_style(css_select_ctx *ctx, void *node,
 
 		/* No bytecode if input was empty or wholly invalid */
 		if (sel->style != NULL) {
-			/* Inline style applies to base element only */
+			/* Inline style applies to base element only with
+			 * author origin and inline specificity (1,0,0,0). */
 			state->current_pseudo = CSS_PSEUDO_ELEMENT_NONE;
+			state->current_origin = CSS_ORIGIN_AUTHOR;
+			state->current_specificity = CSS_SPECIFICITY_A;
 			state->computed = state->results->styles[
 					CSS_PSEUDO_ELEMENT_NONE];
 

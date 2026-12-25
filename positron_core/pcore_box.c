@@ -2322,19 +2322,19 @@ static struct box *pcore_make_inline_svg_box(dom_node *node,
     return box;
 }
 
-static void pcore_attach_cached_backgrounds(struct box *box, void *ctx)
+static void pcore_attach_cached_backgrounds(struct box *box,
+        dom_document *doc, void *ctx)
 {
     struct box *child;
 
     if (box == NULL) {
         return;
     }
-    if (box->background == NULL && box->style != NULL && box->node != NULL &&
+    if (box->background == NULL && box->style != NULL && doc != NULL &&
             box->type != BOX_TEXT && box->type != BOX_INLINE_END) {
         lwc_string *uri = NULL;
         if (css_computed_background_image(box->style, &uri) ==
                 CSS_BACKGROUND_IMAGE_IMAGE && uri != NULL) {
-            dom_document *doc = NULL;
             const char *data = lwc_string_data(uri);
             size_t len = lwc_string_length(uri);
             char *url = (char *) malloc(len + 1);
@@ -2342,18 +2342,14 @@ static void pcore_attach_cached_backgrounds(struct box *box, void *ctx)
             if (url != NULL) {
                 memcpy(url, data, len);
                 url[len] = '\0';
-                if (dom_node_get_owner_document(box->node, &doc) ==
-                        DOM_NO_ERR && doc != NULL) {
-                    box->background = (struct hlcache_handle *)
-                            pcore_make_cached_bitmap(doc, url, ctx, NULL);
-                    dom_node_unref((dom_node *) doc);
-                }
+                box->background = (struct hlcache_handle *)
+                        pcore_make_cached_bitmap(doc, url, ctx, NULL);
                 free(url);
             }
         }
     }
     for (child = box->children; child != NULL; child = child->next) {
-        pcore_attach_cached_backgrounds(child, ctx);
+        pcore_attach_cached_backgrounds(child, doc, ctx);
     }
 }
 
@@ -2597,8 +2593,11 @@ static void pcore_attach_pseudo_box(dom_node *node, struct box *parent,
         css_fixed wv = 0, hv = 0;
         css_unit wu = CSS_UNIT_PX, hu = CSS_UNIT_PX;
         css_color bg = 0;
+        lwc_string *bg_uri = NULL;
         has_visual = (css_computed_background_color(ps, &bg) ==
                 CSS_BACKGROUND_COLOR_COLOR && (bg & 0xff000000U) != 0) ||
+                (css_computed_background_image(ps, &bg_uri) ==
+                CSS_BACKGROUND_IMAGE_IMAGE && bg_uri != NULL) ||
                 css_computed_width(ps, &wv, &wu) == CSS_WIDTH_SET ||
                 css_computed_height(ps, &hv, &hu) == CSS_HEIGHT_SET ||
                 css_computed_border_top_style(ps) != CSS_BORDER_STYLE_NONE ||
@@ -4074,7 +4073,14 @@ struct box *pcore_box_construct_profile(struct dom_node *root, void *ctx,
         stats->tree_ms = GetTickCount() - started;
     }
     started = (stats != NULL) ? GetTickCount() : 0;
-    pcore_attach_cached_backgrounds(tree, ctx);
+    {
+        dom_document *doc = NULL;
+        if (dom_node_get_owner_document(root, &doc) == DOM_NO_ERR &&
+                doc != NULL) {
+            pcore_attach_cached_backgrounds(tree, doc, ctx);
+            dom_node_unref((dom_node *) doc);
+        }
+    }
     if (stats != NULL) {
         stats->backgrounds_ms = GetTickCount() - started;
     }

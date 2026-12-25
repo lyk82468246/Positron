@@ -5087,6 +5087,19 @@ static void pcore_fetch_images_walk(pcore_image_fetch_ctx *ic, dom_node *node)
             pcore_fetch_image_url(ic, lwc_string_data(bg_uri),
                     lwc_string_length(bg_uri));
         }
+        {
+            int pa;
+            for (pa = 0; pa < 2; pa++) {
+                css_computed_style *ps = pcore_node_pseudo_style(node, pa);
+                lwc_string *pbg = NULL;
+                if (ps != NULL &&
+                        css_computed_background_image(ps, &pbg) ==
+                        CSS_BACKGROUND_IMAGE_IMAGE && pbg != NULL) {
+                    pcore_fetch_image_url(ic, lwc_string_data(pbg),
+                            lwc_string_length(pbg));
+                }
+            }
+        }
         if (style != NULL &&
                 css_computed_display(style, false) ==
                         CSS_DISPLAY_LIST_ITEM &&
