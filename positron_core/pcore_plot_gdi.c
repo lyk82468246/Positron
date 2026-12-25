@@ -352,6 +352,7 @@ void pcore_plot_context_begin(pcore_plot_ctx *ctx, HDC hdc)
     ctx->clip_y0 = 0;
     ctx->clip_x1 = 0;
     ctx->clip_y1 = 0;
+    ctx->corner_radius = 0;
     ctx->clip_rgn = NULL;
     if (hdc != NULL) {
         ctx->base_save = SaveDC(hdc);
@@ -375,6 +376,19 @@ void pcore_plot_context_end(pcore_plot_ctx *ctx)
     ctx->base_save = 0;
     ctx->base_active = 0;
     ctx->has_clip = 0;
+    ctx->corner_radius = 0;
+}
+
+void pcore_plot_set_corner_radius(const struct redraw_context *ctx,
+        int radius_px)
+{
+    pcore_plot_ctx *p;
+
+    if (ctx == NULL || ctx->priv == NULL) {
+        return;
+    }
+    p = (pcore_plot_ctx *) ctx->priv;
+    p->corner_radius = (radius_px > 0) ? radius_px : 0;
 }
 
 static void pcore_select_device_clip(pcore_plot_ctx *p,
@@ -603,17 +617,50 @@ static nserror plot_rectangle(const struct redraw_context *ctx,
 {
     pcore_plot_ctx *p = (pcore_plot_ctx *) ctx->priv;
     RECT rc;
+    int radius = (p != NULL && p->corner_radius > 0) ? p->corner_radius : 0;
+    int rw = r->x1 - r->x0;
+    int rh = r->y1 - r->y0;
+    int diam = 0;
+
+    if (radius > 0 && rw > 2 && rh > 2) {
+        int max_r = ((rw < rh) ? rw : rh) / 2;
+        if (radius > max_r) {
+            radius = max_r;
+        }
+        diam = radius * 2;
+    }
 
     if (style->fill_type != PLOT_OP_TYPE_NONE) {
         int br_cached = 0;
-        HBRUSH br = pcore_brush_for(ns_to_colorref(style->fill_colour),
-                &br_cached);
+        COLORREF fcol = ns_to_colorref(style->fill_colour);
+        HBRUSH br = pcore_brush_for(fcol, &br_cached);
         if (br != NULL) {
-            rc.left = r->x0;
-            rc.top = r->y0;
-            rc.right = r->x1;
-            rc.bottom = r->y1;
-            FillRect(p->hdc, &rc, br);   /* excludes right/bottom: NS grid */
+            if (diam >= 2) {
+                int pen_cached = 0;
+                HPEN pen = pcore_pen_for(1, fcol, &pen_cached);
+                if (pen != NULL) {
+                    HPEN oldpen = (HPEN) SelectObject(p->hdc, pen);
+                    HBRUSH oldbr = (HBRUSH) SelectObject(p->hdc, br);
+                    RoundRect(p->hdc, r->x0, r->y0, r->x1, r->y1, diam, diam);
+                    SelectObject(p->hdc, oldbr);
+                    SelectObject(p->hdc, oldpen);
+                    if (!pen_cached) {
+                        DeleteObject(pen);
+                    }
+                } else {
+                    rc.left = r->x0;
+                    rc.top = r->y0;
+                    rc.right = r->x1;
+                    rc.bottom = r->y1;
+                    FillRect(p->hdc, &rc, br);
+                }
+            } else {
+                rc.left = r->x0;
+                rc.top = r->y0;
+                rc.right = r->x1;
+                rc.bottom = r->y1;
+                FillRect(p->hdc, &rc, br);
+            }
             if (!br_cached) {
                 DeleteObject(br);
             }
@@ -632,7 +679,11 @@ static nserror plot_rectangle(const struct redraw_context *ctx,
                 HPEN oldpen = (HPEN) SelectObject(p->hdc, pen);
                 HBRUSH oldbr = (HBRUSH) SelectObject(p->hdc,
                         (HBRUSH) GetStockObject(HOLLOW_BRUSH));
-                Rectangle(p->hdc, r->x0, r->y0, r->x1, r->y1);
+                if (diam >= 2) {
+                    RoundRect(p->hdc, r->x0, r->y0, r->x1, r->y1, diam, diam);
+                } else {
+                    Rectangle(p->hdc, r->x0, r->y0, r->x1, r->y1);
+                }
                 SelectObject(p->hdc, oldbr);
                 SelectObject(p->hdc, oldpen);
                 if (!pen_cached) {

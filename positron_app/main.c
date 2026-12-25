@@ -9771,7 +9771,7 @@ static void app_headless_composite_children(HDC dc, HWND page_window,
                 (LPARAM) (PRF_NONCLIENT | PRF_CLIENT | PRF_ERASEBKGND |
                 PRF_CHILDREN));
 #else
-        {
+        if ((style & WS_BORDER) != 0) {
             HPEN pen;
             HGDIOBJ old_pen;
             HGDIOBJ old_brush;
@@ -13437,6 +13437,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous,
     window_class.style = CS_HREDRAW | CS_VREDRAW;
     window_class.lpfnWndProc = app_window_proc;
     window_class.hInstance = g_instance;
+    window_class.hIcon = LoadIconW(g_instance,
+            MAKEINTRESOURCEW(IDI_APP_ICON));
     window_class.hbrBackground = (HBRUSH) GetStockObject(WHITE_BRUSH);
     window_class.lpszClassName = L"PositronBrowserWindow";
     if (app_register_page_class() != 0) {
@@ -13472,6 +13474,18 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous,
         AppHostContext_Shutdown(&g_app);
         app_show_error(APP_TEXT_ERROR_WINDOW_CREATE);
         return 1;
+    }
+    {
+        HICON small_icon;
+
+        small_icon = (HICON) LoadImageW(g_instance,
+                MAKEINTRESOURCEW(IDI_APP_ICON), IMAGE_ICON,
+                GetSystemMetrics(SM_CXSMICON),
+                GetSystemMetrics(SM_CYSMICON), 0);
+        if (small_icon != NULL) {
+            SendMessageW(hwnd, WM_SETICON, ICON_SMALL,
+                    (LPARAM) small_icon);
+        }
     }
     AppHostContext_SetWindow(&g_app, hwnd);
     g_app.tab_id = ++g_tab_sequence;

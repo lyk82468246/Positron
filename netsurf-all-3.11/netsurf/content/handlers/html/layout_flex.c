@@ -398,8 +398,14 @@ static inline bool layout_flex__base_and_main_sizes(
 	item->base_size += delta_outer_main;
 
 	if (ctx->horizontal) {
+		int auto_min = content_min_width;
+		if (b->width != AUTO && b->width + delta_outer_main < auto_min) {
+			auto_min = b->width + delta_outer_main;
+		}
 		item->base_size = min(item->base_size, available_width);
-		item->base_size = max(item->base_size, content_min_width);
+		if (item->basis != CSS_FLEX_BASIS_SET && b->width == AUTO) {
+			item->base_size = max(item->base_size, auto_min);
+		}
 	}
 
 	item->target_main_size = item->base_size;
@@ -727,12 +733,17 @@ static inline int layout_flex__get_min_max_violations(
 					item->min_main);
 		}
 
-		if (!item->min_content_can_shrink &&
-		    target_main_size < item->box->min_width) {
-			target_main_size = item->box->min_width;
-			item->min_violation = true;
-			NSLOG(flex, DEEPDEBUG, "Violation: box min_width: %i",
-					item->box->min_width);
+		if (!item->min_content_can_shrink) {
+			int auto_min = item->box->min_width;
+			if (item->box->width != AUTO && item->box->width < auto_min) {
+				auto_min = item->box->width;
+			}
+			if (target_main_size < auto_min) {
+				target_main_size = auto_min;
+				item->min_violation = true;
+				NSLOG(flex, DEEPDEBUG, "Violation: box min_width: %i",
+						auto_min);
+			}
 		}
 
 		if (target_main_size < 0) {

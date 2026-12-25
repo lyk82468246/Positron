@@ -1296,6 +1296,12 @@ PCORE_API int PCore_TextInputInfo(HANDLE hDoc, unsigned int index,
 PCORE_API int PCore_TextInputIsMultiline(HANDLE hDoc, unsigned int index,
                                         int *multiline);
 
+/* Query whether an enumerated text control should display a native border.
+ * Returns *has_border=0 when author CSS explicitly suppressed borders (e.g.
+ * border:none / border:0) and all four computed border widths are zero. */
+PCORE_API int PCore_TextInputHasBorder(HANDLE hDoc, unsigned int index,
+                                      int *has_border);
+
 /* Replace one text control's live UTF-8 value and synchronise it to libdom.
  * Textarea CRLF/CR is normalised to LF. Returns 0 on success, 1 for a
  * missing/non-text control, 2 when the control is disabled/read-only, and 3

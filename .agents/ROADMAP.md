@@ -214,7 +214,7 @@ Browser 的默认页面 JS 预算维持 `1.5 MiB`，应用级/上限已借 `0x42
 
 #### Performance. 全栈性能改进纵切
 
-**状态：Waves 1–3、Phase 4–6、Core CSS 缓存（`TEST 1393`）、四大 `0x42000000+` 池、JS 6 MiB/加固、`WM_HIBERNATE`、CSS Grid、原生 WebP/懒图/超时、`object-fit`/`background-size`/SVG `fill`、旧版 Flexbox、内联变量、LibCSS 内联特指度/伪背景图、`flex` 简写、百分比高图居中、WM6 >4× PNG 下采样回退、v8 网页视口缩放与 ARM 首屏提速（32ms 时间片调度、空脚本跳过、可选子资源快失败与 5s 建连超时）已过 QVGA 模拟器 Release 门（`8,1396,1397,999` 4/4 PASS）。** 下一步推进渲染批（`m.baidu.com` 搜索框、`m.sohu.com` logo、`aspect-ratio`/`display:contents`、`border-radius`/`sr-only`），见 [性能路线图](../docs/PERFORMANCE_PLAN.md)。
+**状态：Waves 1–3、Phase 4–6、Core CSS 缓存（`TEST 1393`）、四大 `0x42000000+` 池、JS 6 MiB/加固、`WM_HIBERNATE`、CSS Grid、原生 WebP/懒图/超时、`object-fit`/`background-size`/SVG `fill`、旧版 Flexbox、内联变量与特指度/伪背景图、`flex` 简写、百分比高图居中、WM6 >4× PNG 回退、v8 视口缩放、ARM 首屏提速，以及渲染批（Flex §4.5、`PCore_TextInputHasBorder`、`sr-only`、`display:contents`、`aspect-ratio`、`border-radius`）均已过 QVGA 模拟器 Release 门（`8,1396,1397,999` 4/4 PASS）。** 下一步评估非对称圆角/`position:sticky`/真机触摸旋转复核与 P4 加速插件实机验证，见 [性能路线图](../docs/PERFORMANCE_PLAN.md)。
 
 #### Engineering. WM/CE 工程基建与 VS2008 Win32 双目标敏捷迭代
 

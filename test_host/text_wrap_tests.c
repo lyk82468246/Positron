@@ -484,6 +484,7 @@ BOOL test1396_web_layout_compat(void)
     HANDLE doc11 = NULL;
     HANDLE doc12 = NULL;
     HANDLE doc13 = NULL;
+    HANDLE doc14 = NULL;
     HDC screen = NULL;
     HDC dc = NULL;
     HBITMAP bmp = NULL;
@@ -2096,9 +2097,12 @@ BOOL test1396_web_layout_compat(void)
             }
         }
         PCore_SetDeviceViewport(480, 640, 96);
+        PCore_FreeDocument(doc13);
+        doc13 = NULL;
 
         /* Step 20b: Verify >4x PNG downscale (512x128 RGBA PNG -> 80x20, 6.4x)
-         * succeeds cleanly on WM6 imaging.dll (m.baidu.com logo at Auto/2x). */
+         * succeeds cleanly on WM6 imaging.dll (m.baidu.com logo at Auto/2x).
+         * Release each intermediate buffer immediately to avoid WM6 Slot-0 pressure. */
         {
             unsigned char *rgba;
             PIMAGE_BITMAP src_bmp;
@@ -2106,6 +2110,9 @@ BOOL test1396_web_layout_compat(void)
             unsigned char *png_data;
             int png_len;
             int i;
+            int rc_step;
+            int err_stage = 0;
+            unsigned long err_hr = 0;
             RECT clear_rc;
             COLORREF px_logo;
 
@@ -2124,27 +2131,48 @@ BOOL test1396_web_layout_compat(void)
                 rgba[i * 4 + 2] = 20;  /* R */
                 rgba[i * 4 + 3] = 255; /* A */
             }
-            if (PImage_CreateBitmapFromPixels(rgba, 512 * 128 * 4, 512, 128,
-                    512 * 4, PIMAGE_PIXEL_BGRA32, &src_bmp) != PIMAGE_OK ||
-                    PImage_EncodeBitmap(src_bmp, PIMAGE_ENCODE_PNG,
-                            &png_data, &png_len) != PIMAGE_OK ||
-                    PImage_CreateBitmapFromMemory((const char *) png_data,
-                            png_len, &png_bmp) != PIMAGE_OK) {
-                free(rgba);
-                if (png_data != NULL) { PImage_FreeBuffer(png_data); }
-                if (src_bmp != NULL) { PImage_FreeBitmap(src_bmp); }
-                if (png_bmp != NULL) { PImage_FreeBitmap(png_bmp); }
-                strcpy(g_compat1396_error, "doc13 512x128 PNG encode/decode failed");
+            rc_step = PImage_CreateBitmapFromPixels(rgba, 512 * 128 * 4,
+                    512, 128, 512 * 4, PIMAGE_PIXEL_BGRA32, &src_bmp);
+            free(rgba);
+            rgba = NULL;
+            if (rc_step != PIMAGE_OK || src_bmp == NULL) {
+                PImage_BitmapLastError(&err_stage, &err_hr);
+                _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                        "doc13 512x128 CreateBitmapFromPixels failed: rc=%d st=%d hr=0x%08lx",
+                        rc_step, err_stage, err_hr);
                 goto done;
             }
-            free(rgba);
-            PImage_FreeBuffer(png_data);
+            rc_step = PImage_EncodeBitmap(src_bmp, PIMAGE_ENCODE_PNG,
+                    &png_data, &png_len);
             PImage_FreeBitmap(src_bmp);
+            src_bmp = NULL;
+            if (rc_step != PIMAGE_OK || png_data == NULL || png_len <= 0) {
+                PImage_BitmapLastError(&err_stage, &err_hr);
+                if (png_data != NULL) { PImage_FreeBuffer(png_data); }
+                _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                        "doc13 512x128 EncodeBitmap(PNG) failed: rc=%d st=%d hr=0x%08lx",
+                        rc_step, err_stage, err_hr);
+                goto done;
+            }
+            rc_step = PImage_CreateBitmapFromMemory((const char *) png_data,
+                    png_len, &png_bmp);
+            PImage_FreeBuffer(png_data);
+            png_data = NULL;
+            if (rc_step != PIMAGE_OK || png_bmp == NULL) {
+                PImage_BitmapLastError(&err_stage, &err_hr);
+                _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                        "doc13 512x128 CreateBitmapFromMemory(PNG) failed: rc=%d st=%d hr=0x%08lx",
+                        rc_step, err_stage, err_hr);
+                goto done;
+            }
             clear_rc.left = 0; clear_rc.top = 0; clear_rc.right = 120; clear_rc.bottom = 40;
             FillRect(dc, &clear_rc, (HBRUSH) GetStockObject(WHITE_BRUSH));
             if (PImage_DrawBitmap(png_bmp, dc, 10, 10, 80, 20) != PIMAGE_OK) {
+                PImage_BitmapLastError(&err_stage, &err_hr);
                 PImage_FreeBitmap(png_bmp);
-                strcpy(g_compat1396_error, "doc13 >4x PNG downscale PImage_DrawBitmap failed");
+                _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                        "doc13 >4x PNG downscale PImage_DrawBitmap failed: st=%d hr=0x%08lx",
+                        err_stage, err_hr);
                 goto done;
             }
             px_logo = GetPixel(dc, 50, 20);
@@ -2158,6 +2186,127 @@ BOOL test1396_web_layout_compat(void)
         }
     }
 
+    /* Step 21: Batch B rendering coverage & small-screen visual polish:
+     *   - Flexbox 4.5 auto min-size capped by specified width (Sohu 54px logo)
+     *   - PCore_TextInputHasBorder (author border:none vs unstyled vs override)
+     *   - sr-only / visually-hidden 1x1 absolute overflow:hidden suppression
+     *   - display:contents unwrapping into flex container
+     *   - aspect-ratio: 16/9 height derivation
+     *   - border-radius: 12px GDI RoundRect corner cutout */
+    {
+        static const char k_html14[] =
+            "<!doctype html><html><head><style>"
+            "html,body{margin:0;padding:0;background:#ffffff;}"
+            ".hdr{display:flex;width:240px;}"
+            ".logo{display:flex;flex:0 0 54px;width:54px;height:28px;}"
+            ".logo img{display:block;width:100%;}"
+            ".srch{flex:1;height:28px;}"
+            ".in0{border:none;width:100px;height:20px;}"
+            ".in1{width:100px;height:20px;}"
+            ".in2{border:none;border:1px solid #333333;width:100px;height:20px;}"
+            ".sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);}"
+            ".fx{display:flex;width:200px;}"
+            ".wrap{display:contents;}"
+            ".fi{flex:1;height:20px;}"
+            ".ar{width:160px;aspect-ratio:16 / 9;background:#eeeeee;}"
+            ".rad{width:60px;height:30px;background:#0000ff;border-radius:12px;}"
+            "</style></head><body>"
+            "<div class='hdr'>"
+            "<div id='b14_logo' class='logo'><img width='244' height='120' alt='SOHU'></div>"
+            "<div id='b14_srch' class='srch'>Search</div>"
+            "</div>"
+            "<form>"
+            "<input id='b14_in0' class='in0' type='text'>"
+            "<input id='b14_in1' class='in1' type='text'>"
+            "<input id='b14_in2' class='in2' type='text'>"
+            "</form>"
+            "<span id='b14_sr' class='sr'>Hidden screen-reader label</span>"
+            "<div class='fx'><div class='wrap'>"
+            "<div id='b14_c1' class='fi'>A</div>"
+            "<div id='b14_c2' class='fi'>B</div>"
+            "</div></div>"
+            "<div id='b14_ar' class='ar'></div>"
+            "<div id='b14_rad' class='rad'></div>"
+            "</body></html>";
+        int has_b0 = -1, has_b1 = -1, has_b2 = -1;
+        RECT fill14;
+        COLORREF px_corner, px_mid;
+
+        PCore_SetDeviceViewport(480, 640, 96);
+        doc14 = PCore_ParseHTML(k_html14, (unsigned int) strlen(k_html14));
+        if (doc14 == NULL ||
+                PCore_StyleDocument(doc14, NULL) != 0 ||
+                PCore_LayoutDocument(doc14, 480, 640) != 0) {
+            strcpy(g_compat1396_error, "doc14 Batch B layout failed");
+            goto done;
+        }
+        /* 1. Flexbox 4.5: 54px flex item containing 244px wide img stays 54px. */
+        if (!compat1396_rect(doc14, "b14_logo", &x1, &y1, &w1, &h1) ||
+                w1 < 50 || w1 > 58) {
+            _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                    "doc14 flex auto-min logo stretched: w=%d (expected ~54)", w1);
+            goto done;
+        }
+        if (!compat1396_rect(doc14, "b14_srch", &x2, &y2, &w2, &h2) ||
+                x2 < 50 || x2 > 60 || w2 < 170) {
+            _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                    "doc14 flex sibling compressed: x=%d w=%d", x2, w2);
+            goto done;
+        }
+        /* 2. PCore_TextInputHasBorder: border:none -> 0, unstyled -> 1, override -> 1. */
+        if (PCore_TextInputHasBorder(doc14, 0, &has_b0) != 0 || has_b0 != 0 ||
+                PCore_TextInputHasBorder(doc14, 1, &has_b1) != 0 || has_b1 != 1 ||
+                PCore_TextInputHasBorder(doc14, 2, &has_b2) != 0 || has_b2 != 1) {
+            _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                    "doc14 TextInputHasBorder mismatch: b0=%d b1=%d b2=%d (expected 0,1,1)",
+                    has_b0, has_b1, has_b2);
+            goto done;
+        }
+        /* 3. sr-only element must be suppressed from layout tree. */
+        if (compat1396_rect(doc14, "b14_sr", &x1, &y1, &w1, &h1)) {
+            _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                    "doc14 sr-only element unexpectedly laid out: %dx%d", w1, h1);
+            goto done;
+        }
+        /* 4. display:contents unwraps children as direct horizontal flex items. */
+        if (!compat1396_rect(doc14, "b14_c1", &x1, &y1, &w1, &h1) ||
+                !compat1396_rect(doc14, "b14_c2", &x2, &y2, &w2, &h2) ||
+                y1 != y2 || x2 < x1 + 90 || w1 < 95 || w1 > 105 ||
+                w2 < 95 || w2 > 105) {
+            _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                    "doc14 display:contents flex unwrap failed: c1=(%d,%d %dx%d) c2=(%d,%d %dx%d)",
+                    x1, y1, w1, h1, x2, y2, w2, h2);
+            goto done;
+        }
+        /* 5. aspect-ratio: 16/9 on 160px wide block -> height ~90px. */
+        if (!compat1396_rect(doc14, "b14_ar", &x1, &y1, &w1, &h1) ||
+                w1 < 158 || w1 > 162 || h1 < 88 || h1 > 92) {
+            _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                    "doc14 aspect-ratio 16/9 failed: %dx%d (expected 160x90)", w1, h1);
+            goto done;
+        }
+        /* 6. border-radius: 12px paints rounded corners (outer corner stays white). */
+        if (!compat1396_rect(doc14, "b14_rad", &x1, &y1, &w1, &h1) ||
+                w1 < 58 || h1 < 28) {
+            strcpy(g_compat1396_error, "doc14 border-radius box missing");
+            goto done;
+        }
+        fill14.left = 0; fill14.top = 0; fill14.right = 480; fill14.bottom = 640;
+        FillRect(dc, &fill14, (HBRUSH) GetStockObject(WHITE_BRUSH));
+        PCore_PaintDocument(doc14, dc, 0, 0);
+        px_corner = GetPixel(dc, x1, y1);
+        px_mid = GetPixel(dc, x1 + 30, y1 + 15);
+        if (GetRValue(px_corner) < 240 || GetGValue(px_corner) < 240 ||
+                GetBValue(px_corner) < 240 ||
+                GetRValue(px_mid) > 30 || GetGValue(px_mid) > 30 ||
+                GetBValue(px_mid) < 220) {
+            _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                    "doc14 border-radius corner pixel failed at (%d,%d): corner=0x%06lx mid=0x%06lx",
+                    x1, y1, (unsigned long) px_corner, (unsigned long) px_mid);
+            goto done;
+        }
+    }
+
     ok = 1;
 
 done:
@@ -2165,6 +2314,7 @@ done:
     if (bmp != NULL) { DeleteObject(bmp); }
     if (dc != NULL) { DeleteDC(dc); }
     if (screen != NULL) { ReleaseDC(NULL, screen); }
+    if (doc14 != NULL) { PCore_FreeDocument(doc14); }
     if (doc13 != NULL) { PCore_FreeDocument(doc13); }
     if (doc12 != NULL) { PCore_FreeDocument(doc12); }
     if (doc11 != NULL) { PCore_FreeDocument(doc11); }

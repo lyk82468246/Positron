@@ -2486,7 +2486,7 @@ static int pcore_value_rewrite_clip_path(const char *css, unsigned int len,
 {
     unsigned int p;
     unsigned int vend;
-    static const char k_hide[] = "visibility:hidden";
+    static const char k_hide[] = "visibility:hidden;opacity:0";
 
     if (pcore_value_ci_word(css, len, pos, "clip-path", 9U)) {
         p = pos + 9U;
@@ -3245,6 +3245,17 @@ static int pcore_value_rewrite_legacy_flex(const char *css, unsigned int len,
                         (tl == 15U && pcore_value_ci_word(tv, tl, 0U, "-moz-inline-box", 15U)) ||
                         (tl == 19U && pcore_value_ci_word(tv, tl, 0U, "-webkit-inline-flex", 19U))) {
                     mapped = "inline-flex";
+                } else if (tl == 8U && pcore_value_ci_word(tv, tl, 0U, "contents", 8U)) {
+                    int w = _snprintf(rep, rep_cap - 1U,
+                            important ?
+                            "display:block!important;break-inside:avoid-column!important" :
+                            "display:block;break-inside:avoid-column");
+                    rep[rep_cap - 1U] = '\0';
+                    if (w > 0 && (unsigned int) w < rep_cap) {
+                        *rep_len = (unsigned int) w;
+                        *out_close = vend - 1U;
+                        return 1;
+                    }
                 }
                 (void) is_legacy_box;
                 if (mapped != NULL) {
@@ -3755,6 +3766,287 @@ static int pcore_value_rewrite_visual_compat(const char *css, unsigned int len,
         return 1;
     }
 
+    /* border-radius / -webkit-border-radius -> column-rule-width:<r>
+     * (CSS_COLUMN_RULE_WIDTH_WIDTH is distinct from initial MEDIUM). */
+    if (pcore_value_ci_word(css, len, i, "border-radius", 13U) ||
+            pcore_value_ci_word(css, len, i, "-webkit-border-radius", 21U)) {
+        unsigned int plen = (css[i] == '-') ? 21U : 13U;
+        pcore_sel_span toks[4];
+        int ntoks;
+        unsigned int slash;
+        unsigned int val_end;
+        const char *t0;
+        unsigned int l0;
+        char rad_buf[64];
+        int n;
+
+        p = i + plen;
+        while (p < len && pcore_value_space(css[p])) { p++; }
+        if (p >= len || css[p] != ':') { return 0; }
+        p++;
+        while (p < len && pcore_value_space(css[p])) { p++; }
+        vend = p;
+        while (vend < len && css[vend] != ';' && css[vend] != '}') { vend++; }
+        val_end = vend;
+        /* Ignore second elliptical radius after '/' while preserving !important. */
+        slash = p;
+        while (slash < vend && css[slash] != '/') { slash++; }
+        if (slash < vend) {
+            unsigned int imp = vend;
+            while (imp > slash && pcore_value_space(css[imp - 1U])) { imp--; }
+            if (imp >= slash + 10U) {
+                unsigned int bang = imp;
+                while (bang > slash && css[bang - 1U] != '!') { bang--; }
+                if (bang > slash && css[bang - 1U] == '!') {
+                    unsigned int kw = bang;
+                    while (kw < imp && pcore_value_space(css[kw])) { kw++; }
+                    if (pcore_value_ci_word(css, imp, kw, "important", 9U)) {
+                        important = 1;
+                    }
+                }
+            }
+            val_end = slash;
+        }
+        {
+            int tok_imp = 0;
+            ntoks = pcore_split_decl_tokens(css + p, val_end - p, toks, 4,
+                    &tok_imp);
+            if (tok_imp) { important = 1; }
+        }
+        if (ntoks < 1) { return 0; }
+        t0 = css + p + toks[0].start;
+        l0 = toks[0].len;
+        rad_buf[0] = '\0';
+
+        if (l0 == 4U && pcore_value_ci_word(t0, l0, 0U, "none", 4U)) {
+            strcpy(rad_buf, "0px");
+        } else if (l0 > 5U && (t0[0] == 'c' || t0[0] == 'C') &&
+                (t0[1] == 'a' || t0[1] == 'A') &&
+                (t0[2] == 'l' || t0[2] == 'L') &&
+                (t0[3] == 'c' || t0[3] == 'C') && t0[4] == '(') {
+            unsigned int open;
+            unsigned int close;
+            unsigned int clen = 0;
+            if (pcore_value_function(t0, l0, 0U, "calc", 4U, &open) &&
+                    pcore_value_function_close(t0, l0, open, &close) &&
+                    pcore_value_calc(t0, open + 1U, close, rad_buf,
+                            sizeof(rad_buf), &clen) && clen > 0U) {
+                /* rad_buf holds evaluated length */
+            } else {
+                return 0;
+            }
+        } else {
+            unsigned int np = 0;
+            double v = 0.0;
+            if (!pcore_value_number(t0, l0, &np, &v) || v < 0.0) {
+                return 0;
+            }
+            if (v == 0.0) {
+                strcpy(rad_buf, "0px");
+            } else if (np < l0 && t0[np] == '%') {
+                if (v >= 45.0) {
+                    strcpy(rad_buf, "9999px");
+                } else {
+                    strcpy(rad_buf, "8px");
+                }
+            } else if (np < l0 && l0 < sizeof(rad_buf)) {
+                unsigned int ulen = l0 - np;
+                if ((ulen == 2U && (pcore_value_ci_word(t0, l0, np, "px", 2U) ||
+                        pcore_value_ci_word(t0, l0, np, "em", 2U) ||
+                        pcore_value_ci_word(t0, l0, np, "pt", 2U) ||
+                        pcore_value_ci_word(t0, l0, np, "cm", 2U) ||
+                        pcore_value_ci_word(t0, l0, np, "mm", 2U) ||
+                        pcore_value_ci_word(t0, l0, np, "in", 2U) ||
+                        pcore_value_ci_word(t0, l0, np, "vw", 2U) ||
+                        pcore_value_ci_word(t0, l0, np, "vh", 2U))) ||
+                    (ulen == 3U && pcore_value_ci_word(t0, l0, np, "rem", 3U))) {
+                    memcpy(rad_buf, t0, l0);
+                    rad_buf[l0] = '\0';
+                } else {
+                    return 0;
+                }
+            } else {
+                return 0;
+            }
+        }
+        if (rad_buf[0] == '\0') { return 0; }
+        n = _snprintf(out, out_cap - 1U, "column-rule-width:%s%s", rad_buf,
+                important ? " !important" : "");
+        if (n <= 0 || (unsigned int) n >= out_cap) { return 0; }
+        out[n] = '\0';
+        *out_len = (unsigned int) n;
+        *out_close = vend - 1U;
+        return 1;
+    }
+
+    /* aspect-ratio: [auto] <w> [/ <h>] -> counter-reset:__par <ratio_milli> */
+    if (pcore_value_ci_word(css, len, i, "aspect-ratio", 12U)) {
+        unsigned int q;
+        double num = 0.0;
+        double den = 1.0;
+        int has_num = 0;
+        int is_auto_only = 0;
+        int n;
+
+        p = i + 12U;
+        while (p < len && pcore_value_space(css[p])) { p++; }
+        if (p >= len || css[p] != ':') { return 0; }
+        p++;
+        while (p < len && pcore_value_space(css[p])) { p++; }
+        vend = p;
+        while (vend < len && css[vend] != ';' && css[vend] != '}') { vend++; }
+        vtrim = vend;
+        while (vtrim > p && pcore_value_space(css[vtrim - 1U])) { vtrim--; }
+        if (vtrim >= p + 10U) {
+            unsigned int imp = vtrim;
+            while (imp > p && css[imp - 1U] != '!') { imp--; }
+            if (imp > p && css[imp - 1U] == '!') {
+                unsigned int kw = imp;
+                while (kw < vtrim && pcore_value_space(css[kw])) { kw++; }
+                if (pcore_value_ci_word(css, vtrim, kw, "important", 9U)) {
+                    important = 1;
+                    vtrim = imp - 1U;
+                    while (vtrim > p && pcore_value_space(css[vtrim - 1U])) {
+                        vtrim--;
+                    }
+                }
+            }
+        }
+        q = p;
+        if (pcore_value_ci_word(css, vtrim, q, "auto", 4U)) {
+            q += 4U;
+            while (q < vtrim && pcore_value_space(css[q])) { q++; }
+            if (q >= vtrim) {
+                is_auto_only = 1;
+            }
+        }
+        if (!is_auto_only && q < vtrim) {
+            if (pcore_value_number(css, vtrim, &q, &num) && num > 0.0) {
+                has_num = 1;
+                while (q < vtrim && pcore_value_space(css[q])) { q++; }
+                if (q < vtrim && css[q] == '/') {
+                    q++;
+                    while (q < vtrim && pcore_value_space(css[q])) { q++; }
+                    if (!pcore_value_number(css, vtrim, &q, &den) ||
+                            den <= 0.0) {
+                        has_num = 0;
+                    }
+                }
+                while (q < vtrim && pcore_value_space(css[q])) { q++; }
+                if (has_num && q < vtrim &&
+                        pcore_value_ci_word(css, vtrim, q, "auto", 4U)) {
+                    q += 4U;
+                    while (q < vtrim && pcore_value_space(css[q])) { q++; }
+                }
+                if (q < vtrim) {
+                    has_num = 0;
+                }
+            }
+        }
+        if (is_auto_only) {
+            n = _snprintf(out, out_cap - 1U, "counter-reset:none%s",
+                    important ? " !important" : "");
+        } else if (has_num) {
+            double ratio = num / den;
+            long milli = (long) (ratio * 1000.0 + 0.5);
+            if (milli < 50L) { milli = 50L; }
+            if (milli > 20000L) { milli = 20000L; }
+            n = _snprintf(out, out_cap - 1U, "counter-reset:__par %ld%s",
+                    milli, important ? " !important" : "");
+        } else {
+            return 0;
+        }
+        if (n <= 0 || (unsigned int) n >= out_cap) { return 0; }
+        out[n] = '\0';
+        *out_len = (unsigned int) n;
+        *out_close = vend - 1U;
+        return 1;
+    }
+
+    /* Mark author borderless declarations (border: 0 / border: none /
+     * border-width: 0 / border-style: none) with page-break-after:avoid
+     * (non-inherited) so native WM6 <input> controls omit WS_BORDER when
+     * author CSS clears the border while keeping native WS_BORDER for
+     * unstyled <input>s. */
+    if (pcore_value_ci_word(css, len, i, "border", 6U) ||
+            pcore_value_ci_word(css, len, i, "border-width", 12U) ||
+            pcore_value_ci_word(css, len, i, "border-style", 12U)) {
+        int is_width = pcore_value_ci_word(css, len, i, "border-width", 12U);
+        int is_style = pcore_value_ci_word(css, len, i, "border-style", 12U);
+        unsigned int plen = (is_width || is_style) ? 12U : 6U;
+        pcore_sel_span toks[4];
+        int ntoks;
+        int borderless = 0;
+        int k;
+
+        p = i + plen;
+        while (p < len && pcore_value_space(css[p])) { p++; }
+        if (p >= len || css[p] != ':') { return 0; }
+        p++;
+        while (p < len && pcore_value_space(css[p])) { p++; }
+        vend = p;
+        while (vend < len && css[vend] != ';' && css[vend] != '}') { vend++; }
+        ntoks = pcore_split_decl_tokens(css + p, vend - p, toks, 4,
+                &important);
+        if (ntoks < 1) { return 0; }
+        if (is_width) {
+            borderless = 1;
+            for (k = 0; k < ntoks; k++) {
+                const char *tk = css + p + toks[k].start;
+                unsigned int tl = toks[k].len;
+                unsigned int np = 0;
+                double v = -1.0;
+                if (!pcore_value_number(tk, tl, &np, &v) || v != 0.0) {
+                    borderless = 0;
+                    break;
+                }
+            }
+        } else if (is_style) {
+            borderless = 1;
+            for (k = 0; k < ntoks; k++) {
+                const char *tk = css + p + toks[k].start;
+                unsigned int tl = toks[k].len;
+                if (!((tl == 4U && pcore_value_ci_word(tk, tl, 0U, "none", 4U)) ||
+                      (tl == 6U && pcore_value_ci_word(tk, tl, 0U, "hidden", 6U)))) {
+                    borderless = 0;
+                    break;
+                }
+            }
+        } else {
+            /* border shorthand: zero width or none/hidden style clears all sides. */
+            for (k = 0; k < ntoks; k++) {
+                const char *tk = css + p + toks[k].start;
+                unsigned int tl = toks[k].len;
+                unsigned int np = 0;
+                double v = -1.0;
+                if ((tl == 4U && pcore_value_ci_word(tk, tl, 0U, "none", 4U)) ||
+                    (tl == 6U && pcore_value_ci_word(tk, tl, 0U, "hidden", 6U))) {
+                    borderless = 1;
+                    break;
+                }
+                if (pcore_value_number(tk, tl, &np, &v) && v == 0.0) {
+                    borderless = 1;
+                    break;
+                }
+            }
+        }
+        if (borderless) {
+            unsigned int orig_len = vend - i;
+            const char *suffix = important ?
+                    ";page-break-after:avoid !important" :
+                    ";page-break-after:avoid";
+            unsigned int slen = (unsigned int) strlen(suffix);
+            if (orig_len + slen < out_cap) {
+                memcpy(out, css + i, orig_len);
+                memcpy(out + orig_len, suffix, slen);
+                out[orig_len + slen] = '\0';
+                *out_len = orig_len + slen;
+                *out_close = vend - 1U;
+                return 1;
+            }
+        }
+    }
+
     return 0;
 }
 
@@ -3950,7 +4242,28 @@ char *pcore_css_compat_values(const char *css, unsigned int len,
                      (css[scan + 1U] == 'i' || css[scan + 1U] == 'I') &&
                      (css[scan + 2U] == 'l' || css[scan + 2U] == 'L') &&
                      (css[scan + 3U] == 'l' || css[scan + 3U] == 'L') &&
-                     (css[scan + 4U] == ':' || css[scan + 4U] == ' ')))) {
+                     (css[scan + 4U] == ':' || css[scan + 4U] == ' ')) ||
+                    ((ch == 'b' || ch == 'B') &&
+                     (css[scan + 1U] == 'o' || css[scan + 1U] == 'O') &&
+                     (css[scan + 2U] == 'r' || css[scan + 2U] == 'R') &&
+                     (css[scan + 3U] == 'd' || css[scan + 3U] == 'D') &&
+                     (css[scan + 4U] == 'e' || css[scan + 4U] == 'E') &&
+                     (css[scan + 5U] == 'r' || css[scan + 5U] == 'R')) ||
+                    ((ch == 'a' || ch == 'A') &&
+                     (css[scan + 1U] == 's' || css[scan + 1U] == 'S') &&
+                     (css[scan + 2U] == 'p' || css[scan + 2U] == 'P') &&
+                     (css[scan + 3U] == 'e' || css[scan + 3U] == 'E') &&
+                     (css[scan + 4U] == 'c' || css[scan + 4U] == 'C') &&
+                     (css[scan + 5U] == 't' || css[scan + 5U] == 'T')) ||
+                    (scan + 7U < len &&
+                     (ch == 'c' || ch == 'C') &&
+                     (css[scan + 1U] == 'o' || css[scan + 1U] == 'O') &&
+                     (css[scan + 2U] == 'n' || css[scan + 2U] == 'N') &&
+                     (css[scan + 3U] == 't' || css[scan + 3U] == 'T') &&
+                     (css[scan + 4U] == 'e' || css[scan + 4U] == 'E') &&
+                     (css[scan + 5U] == 'n' || css[scan + 5U] == 'N') &&
+                     (css[scan + 6U] == 't' || css[scan + 6U] == 'T') &&
+                     (css[scan + 7U] == 's' || css[scan + 7U] == 'S')))) {
                 has_fn = 1;
                 break;
             }

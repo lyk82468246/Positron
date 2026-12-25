@@ -28,6 +28,7 @@ typedef struct pcore_plot_ctx {
     int clip_y0;
     int clip_x1;
     int clip_y1;
+    int corner_radius;
     HRGN clip_rgn;
 } pcore_plot_ctx;
 

@@ -58,6 +58,30 @@
 #include "html/font.h"
 #include "html/form_internal.h"
 #include "html/private.h"
+
+extern void pcore_plot_set_corner_radius(const struct redraw_context *ctx,
+		int radius_px);
+extern const css_unit_ctx *pcore_get_unit_ctx(void);
+
+static int html_redraw_border_radius_px(const css_computed_style *style,
+		float scale)
+{
+	const css_unit_ctx *unit_len_ctx = pcore_get_unit_ctx();
+	css_fixed rval = 0;
+	css_unit runit = CSS_UNIT_PX;
+	int rpx;
+
+	if (style == NULL || unit_len_ctx == NULL) {
+		return 0;
+	}
+	if (css_computed_column_rule_width(style, &rval, &runit) !=
+			CSS_COLUMN_RULE_WIDTH_WIDTH) {
+		return 0;
+	}
+	rpx = (int) (FIXTOFLT(css_unit_len2device_px(style, unit_len_ctx,
+			rval, runit)) * scale + 0.5);
+	return (rpx > 0) ? rpx : 0;
+}
 #include "html/layout.h"
 #include "html/layout_internal.h"
 #include "html/table.h"
@@ -524,6 +548,37 @@ html_redraw_borders(struct box *box,
 	p[2] = x;			p[3] = y;			/* B */
 	p[4] = x + p_width;		p[5] = y + p_height;		/* C */
 	p[6] = x + p_width + right;	p[7] = y + p_height + bottom;	/* D */
+
+	if (top > 0 && top == right && top == bottom && top == left &&
+			box->border[TOP].style == CSS_BORDER_STYLE_SOLID &&
+			box->border[RIGHT].style == CSS_BORDER_STYLE_SOLID &&
+			box->border[BOTTOM].style == CSS_BORDER_STYLE_SOLID &&
+			box->border[LEFT].style == CSS_BORDER_STYLE_SOLID &&
+			!nscss_color_is_transparent(box->border[TOP].c) &&
+			box->border[TOP].c == box->border[RIGHT].c &&
+			box->border[TOP].c == box->border[BOTTOM].c &&
+			box->border[TOP].c == box->border[LEFT].c) {
+		int radius = html_redraw_border_radius_px(box->style, scale);
+		if (radius > 0) {
+			struct rect br;
+			plot_style_t pstyle_round;
+			memset(&pstyle_round, 0, sizeof(pstyle_round));
+			pstyle_round.stroke_type = PLOT_OP_TYPE_SOLID;
+			pstyle_round.stroke_width = plot_style_int_to_fixed(top);
+			pstyle_round.stroke_colour = nscss_color_to_ns(box->border[TOP].c);
+			pstyle_round.fill_type = PLOT_OP_TYPE_NONE;
+			br.x0 = p[0] + top / 2;
+			br.y0 = p[1] + top / 2;
+			br.x1 = p[6] - (top - 1) / 2;
+			br.y1 = p[7] - (top - 1) / 2;
+			if (br.x1 > br.x0 && br.y1 > br.y0) {
+				pcore_plot_set_corner_radius(ctx, radius);
+				res = ctx->plot->rectangle(ctx, &pstyle_round, &br);
+				pcore_plot_set_corner_radius(ctx, 0);
+				return (res == NSERROR_OK);
+			}
+		}
+	}
 
 	for (i = 0; i != 4; i++) {
 		colour col = 0;

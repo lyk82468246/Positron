@@ -815,6 +815,28 @@ static bool html_redraw_file(int x, int y, int width, int height,
  * \return true if successful, false otherwise
  */
 
+extern void pcore_plot_set_corner_radius(const struct redraw_context *ctx,
+		int radius_px);
+
+static int html_redraw_border_radius_px(const css_computed_style *style,
+		const css_unit_ctx *unit_len_ctx, float scale)
+{
+	css_fixed rval = 0;
+	css_unit runit = CSS_UNIT_PX;
+	int rpx;
+
+	if (style == NULL || unit_len_ctx == NULL) {
+		return 0;
+	}
+	if (css_computed_column_rule_width(style, &rval, &runit) !=
+			CSS_COLUMN_RULE_WIDTH_WIDTH) {
+		return 0;
+	}
+	rpx = (int) (FIXTOFLT(css_unit_len2device_px(style, unit_len_ctx,
+			rval, runit)) * scale + 0.5);
+	return (rpx > 0) ? rpx : 0;
+}
+
 static bool html_redraw_background(int x, int y, struct box *box, float scale,
 		const struct rect *clip, colour *background_colour,
 		struct box *background,
@@ -994,7 +1016,23 @@ static bool html_redraw_background(int x, int y, struct box *box, float scale,
 			*background_colour = nscss_color_to_ns(bgcol);
 			pstyle_fill_bg.fill_colour = *background_colour;
 			if (plot_colour) {
-				res = ctx->plot->rectangle(ctx, &pstyle_fill_bg, &r);
+				int radius = (!clip_to_children && box->parent != NULL) ?
+						html_redraw_border_radius_px(background->style,
+								unit_len_ctx, scale) : 0;
+				if (radius > 0) {
+					struct rect b_rect;
+					b_rect.x0 = ox - (int) (box->border[LEFT].width * scale);
+					b_rect.y0 = oy - (int) (box->border[TOP].width * scale);
+					b_rect.x1 = ox + (int) ((box->padding[LEFT] + box->width +
+							box->padding[RIGHT] + box->border[RIGHT].width) * scale);
+					b_rect.y1 = oy + (int) ((box->padding[TOP] + box->height +
+							box->padding[BOTTOM] + box->border[BOTTOM].width) * scale);
+					pcore_plot_set_corner_radius(ctx, radius);
+					res = ctx->plot->rectangle(ctx, &pstyle_fill_bg, &b_rect);
+					pcore_plot_set_corner_radius(ctx, 0);
+				} else {
+					res = ctx->plot->rectangle(ctx, &pstyle_fill_bg, &r);
+				}
 				if (res != NSERROR_OK) {
 					return false;
 				}
@@ -1159,7 +1197,16 @@ static bool html_redraw_inline_background(int x, int y, struct box *box,
 		pstyle_fill_bg.fill_colour = *background_colour;
 
 		if (plot_colour) {
-			res = ctx->plot->rectangle(ctx, &pstyle_fill_bg, &r);
+			int radius = (first && last) ?
+					html_redraw_border_radius_px(box->style,
+							unit_len_ctx, scale) : 0;
+			if (radius > 0) {
+				pcore_plot_set_corner_radius(ctx, radius);
+				res = ctx->plot->rectangle(ctx, &pstyle_fill_bg, &b);
+				pcore_plot_set_corner_radius(ctx, 0);
+			} else {
+				res = ctx->plot->rectangle(ctx, &pstyle_fill_bg, &r);
+			}
 			if (res != NSERROR_OK) {
 				return false;
 			}

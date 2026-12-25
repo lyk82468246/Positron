@@ -1607,6 +1607,30 @@ layout_solve_width(struct box *box,
  *
  * See CSS 2.1 10.3.3, 10.3.4, 10.6.2, and 10.6.3.
  */
+static int pcore_computed_aspect_ratio_milli(const css_computed_style *style)
+{
+	const css_computed_counter *entries = NULL;
+	uint8_t type;
+	if (style == NULL) {
+		return 0;
+	}
+	type = css_computed_counter_reset(style, &entries);
+	if (type != CSS_COUNTER_RESET_NAMED || entries == NULL) {
+		return 0;
+	}
+	while (entries->name != NULL) {
+		const char *nm = lwc_string_data(entries->name);
+		size_t nlen = lwc_string_length(entries->name);
+		int raw_v = FIXTOINT(entries->value);
+		if (nlen == 5 && memcmp(nm, "__par", 5) == 0 &&
+				raw_v >= 50 && raw_v <= 20000) {
+			return raw_v;
+		}
+		entries++;
+	}
+	return 0;
+}
+
 static void
 layout_block_find_dimensions(const css_unit_ctx *unit_len_ctx,
 			     int available_width,
@@ -1637,8 +1661,33 @@ layout_block_find_dimensions(const css_unit_ctx *unit_len_ctx,
 				min_width, max_width, min_height, max_height);
 	}
 
-	box->width = layout_solve_width(box, available_width, width, lm, rm,
-			max_width, min_width);
+	{
+		int ar_milli = pcore_computed_aspect_ratio_milli(style);
+		if (ar_milli > 0 && width == AUTO && height != AUTO && height > 0) {
+			width = (int) ((double) height * (double) ar_milli / 1000.0 + 0.5);
+			if (max_width >= 0 && width > max_width) width = max_width;
+			if (min_width > 0 && width < min_width) width = min_width;
+		}
+		box->width = layout_solve_width(box, available_width, width, lm, rm,
+				max_width, min_width);
+		if (ar_milli > 0 && height == AUTO && box->width > 0 &&
+				!(box->object && !(box->flags & REPLACE_DIM))) {
+			int basis_w = box->width;
+			enum css_box_sizing_e bs = css_computed_box_sizing(style);
+			if (bs == CSS_BOX_SIZING_BORDER_BOX) {
+				basis_w += padding[LEFT] + padding[RIGHT] +
+						border[LEFT].width + border[RIGHT].width;
+			}
+			height = (int) ((double) basis_w * 1000.0 / (double) ar_milli + 0.5);
+			if (bs == CSS_BOX_SIZING_BORDER_BOX) {
+				height -= padding[TOP] + padding[BOTTOM] +
+						border[TOP].width + border[BOTTOM].width;
+				if (height < 0) height = 0;
+			}
+			if (max_height >= 0 && height > max_height) height = max_height;
+			if (min_height > 0 && height < min_height) height = min_height;
+		}
+	}
 	/* Positron's native single-line gadgets have no text child to supply
 	 * intrinsic height. Resolve only auto height from the computed line
 	 * metrics; normal min/max-height processing still owns constraints. */

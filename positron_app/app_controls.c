@@ -2867,7 +2867,11 @@ static int app_controls_rebuild_item(AppControlsContext *context,
         free(edit_value);
         return 1;
     }
-    style = WS_CHILD | WS_TABSTOP | WS_BORDER | ES_LEFT;
+    {
+        int has_border = 1;
+        (void) PCore_TextInputHasBorder(context->document, index, &has_border);
+        style = WS_CHILD | WS_TABSTOP | ES_LEFT | (has_border ? WS_BORDER : 0);
+    }
     if (info.width > 0 && info.height > 0) {
         style |= WS_VISIBLE;
     }
