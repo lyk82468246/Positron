@@ -1,6 +1,9 @@
 #ifndef POSITRON_APP_RESOURCE_H
 #define POSITRON_APP_RESOURCE_H
 
+#define IDI_APP_ICON                101
+#define IDI_PXI_ICON                102
+
 #define IDR_APP_MENU_EN             105
 #define IDR_APP_MENUBAR_EN          106
 #define IDR_APP_MENU_ZH             107

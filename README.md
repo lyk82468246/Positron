@@ -1,6 +1,12 @@
+<p align="center">
+  <img src="assets/icons/positron.svg" alt="Positron" width="96" height="96" />
+  &nbsp;&nbsp;&nbsp;
+  <img src="assets/icons/pxi.svg" alt="Positron eXtension Installer (.pxi)" width="72" height="72" />
+</p>
+
 # Positron — 面向 Windows Mobile / WinCE 的现代 Web 基础设施与轻量浏览器运行时
 
-[English](README.en.md) | **简体中文**
+[English](README.en.md) | **简体中文** | 图标：[Positron](assets/icons/positron.svg) · [`.pxi` 安装包](assets/icons/pxi.svg)
 
 Windows Mobile 6 / 6.5（Windows CE 5.2，ARMV4I）以及更早的 Windows Mobile 5.0 / Windows CE 5.0 自带的 IE Mobile 与系统网络栈早已过时，而受限于 VS2008、C89 与低内存环境，直接移植 Chromium / Blink / Gecko 等现代桌面内核并不现实。**Positron** 选择了一条面向老设备的务实路线：在 VS2008 SP1、C89 与显式资源预算约束下，将 **Mbed TLS**、**NetSurf**（HTML/CSS/DOM/layout）、**Duktape**（JavaScript）、**SQLite**、**cJSON**、**miniz**、**libjpeg-turbo**、**NanoSVG/libsvgtiny** 与 **FFmpeg** 等组件移植并封装为 11 个稳定 C ABI 的公共 DLL，为 Win32/WinCE 应用补齐现代 HTTPS/TLS、HTTP/1.1、JSON、本地数据库、归档、图像/SVG、媒体软解、嵌入式脚本和网页渲染能力，同时提供独立浏览器与纯资源 `app://` 应用运行时（`positron.exe`）。
 
@@ -96,6 +102,7 @@ scripts\device_gate.bat -Candidate local-check
 |---|---|
 | `positron_*` | 公共 DLL、内部移植静态库及其公开头文件 |
 | `positron_cab/` | VS2008 Smart Device CAB 部署项目 |
+| `assets/` | 项目正式图标（`assets/icons/`：Positron 与 `.pxi` SVG/ICO）及内嵌字体（`assets/fonts/`） |
 | `test_host/` | 回归宿主、设备 fixture 和示例消费者 |
 | `samples/` | 独立 DLL 消费示例 |
 | `compat/` | WinCE/VS2008 缺失 CRT 与 C99 兼容层 |

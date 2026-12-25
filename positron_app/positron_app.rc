@@ -9,6 +9,11 @@
 HI_RES_AWARE CEUX { 1 }
 #endif
 
+LANGUAGE LANG_NEUTRAL, SUBLANG_NEUTRAL
+
+IDI_APP_ICON ICON "../assets/icons/positron.ico"
+IDI_PXI_ICON ICON "../assets/icons/pxi.ico"
+
 LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
 
 IDR_APP_RUNTIME_SDK RCDATA "resources/positron-sdk-v1.js"

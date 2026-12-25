@@ -235,6 +235,8 @@
 		<File RelativePath="..\compat\positron_accel_loader.c" />
 		<File RelativePath=".\positron_app.rc" />
 		<File RelativePath=".\resource.h" />
+		<File RelativePath="..\assets\icons\positron.ico" />
+		<File RelativePath="..\assets\icons\pxi.ico" />
 		<File RelativePath=".\resources\en-US\controls.html" />
 		<File RelativePath=".\resources\en-US\welcome.html" />
 		<File RelativePath=".\resources\zh-CN\controls.html" />

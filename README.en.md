@@ -1,6 +1,12 @@
+<p align="center">
+  <img src="assets/icons/positron.svg" alt="Positron" width="96" height="96" />
+  &nbsp;&nbsp;&nbsp;
+  <img src="assets/icons/pxi.svg" alt="Positron eXtension Installer (.pxi)" width="72" height="72" />
+</p>
+
 # Positron — Modern Web Infrastructure & Lightweight Browser Engine for Windows Mobile / WinCE
 
-**English** | [简体中文](README.md)
+**English** | [简体中文](README.md) | Icons: [Positron](assets/icons/positron.svg) · [`.pxi` Installer](assets/icons/pxi.svg)
 
 The built-in Internet Explorer Mobile and networking stack on Windows Mobile 6 / 6.5 (Windows CE 5.2, ARMV4I) and earlier Windows Mobile 5.0 / Windows CE 5.0 devices are long obsolete, while Visual Studio 2008, C89, and tight device memory budgets make porting modern desktop browser engines like Chromium/Blink or Gecko impractical. **Positron** takes a pragmatic approach: it ports and wraps **Mbed TLS**, **NetSurf** (HTML/CSS/DOM/layout), **Duktape** (JavaScript), **SQLite**, **cJSON**, **miniz**, **libjpeg-turbo**, **libsvgtiny/NanoSVG**, and **FFmpeg** into 11 modular, C-ABI DLLs that legacy Win32/WinCE applications can consume independently or combine into a lightweight web browser and pure-resource `app://` runtime (`positron.exe`).
 
@@ -88,6 +94,7 @@ For INI modes, automated vs. manual verification, and nightly ZIP (`positron-nig
 |---|---|
 | `positron_*` | Public DLLs, standalone `positron.exe` app, internal ported static libraries, and public headers |
 | `positron_cab/` | VS2008 Smart Device CAB deployment project |
+| `assets/` | Official icons (`assets/icons/`: Positron & `.pxi` SVG/ICO) and bundled fonts (`assets/fonts/`) |
 | `test_host/` | Regression harness, device fixtures, and example consumer |
 | `samples/` | Standalone DLL consumer examples |
 | `compat/` | WinCE / VS2008 missing CRT and C99 compatibility shims |

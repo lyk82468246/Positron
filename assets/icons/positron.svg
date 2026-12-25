@@ -1,0 +1,265 @@
+<svg xmlns="http://www.w3.org/2000/svg"
+     xmlns:xlink="http://www.w3.org/1999/xlink"
+     viewBox="0 0 512 512"
+     width="512"
+     height="512">
+  <title>Positron (e+) Browser Runtime Icon - Blue-Rimmed Plus</title>
+  <defs>
+    <!-- ==================== 核心几何路径 ==================== -->
+    <!-- 经典 IE7/8 比例的小写 e 主体（含上内拱镂空） -->
+    <path id="ePath" fill-rule="evenodd"
+          d="M 396.6,308
+             L 147,308
+             C 153,354 183,383 226,383
+             C 262,383 284,369 294,348
+             L 386.7,348
+             A 176,176 0 1,1 396.6,308
+             Z
+             M 147,258
+             C 155,213 181,187 222,187
+             C 263,187 289,213 297,258
+             Z"/>
+
+    <!-- 斜向环绕轨道环 -->
+    <path id="orbitPath"
+          d="M 150,466
+             C 96,486 38,486 24,434
+             C 10,382 32,296 84,218
+             C 148,122 238,46 356,44
+             C 418,43 432,104 392,178
+             L 380,174
+             C 402,118 394,76 346,74
+             C 254,70 176,146 112,238
+             C 64,307 40,384 52,424
+             C 64,464 104,468 144,452
+             Z"/>
+
+    <!-- 轨道环表面的高光脊曲线 -->
+    <path id="orbitSpine"
+          d="M 36,426
+             C 24,380 44,300 94,224
+             C 156,130 242,58 354,55
+             C 398,54 416,86 406,132"/>
+
+    <!-- 右上角上标加号 + 核心路径 -->
+    <path id="plusPath"
+          d="M 405,41
+             L 427,41 Q 434,41 434,48
+             L 434,80 Q 434,84 438,84
+             L 470,84 Q 477,84 477,91
+             L 477,113 Q 477,120 470,120
+             L 438,120 Q 434,120 434,124
+             L 434,156 Q 434,163 427,163
+             L 405,163 Q 398,163 398,156
+             L 398,124 Q 398,120 394,120
+             L 362,120 Q 355,120 355,113
+             L 355,91 Q 355,84 362,84
+             L 394,84 Q 398,84 398,80
+             L 398,48 Q 398,41 405,41
+             Z"/>
+
+    <!-- ==================== 裁切区域 ==================== -->
+    <clipPath id="clipE">
+      <use xlink:href="#ePath"/>
+    </clipPath>
+    <clipPath id="clipOrbit">
+      <use xlink:href="#orbitPath"/>
+    </clipPath>
+    <clipPath id="clipPlus">
+      <use xlink:href="#plusPath"/>
+    </clipPath>
+
+    <!-- ==================== 金色主体渐变 ==================== -->
+    <radialGradient id="goldBody" gradientUnits="userSpaceOnUse"
+                    cx="204" cy="242" r="228" fx="194" fy="228">
+      <stop offset="0%"   stop-color="#FFF9BF"/>
+      <stop offset="26%"  stop-color="#FFE358"/>
+      <stop offset="56%"  stop-color="#F7B510"/>
+      <stop offset="82%"  stop-color="#DE8200"/>
+      <stop offset="100%" stop-color="#B55B00"/>
+    </radialGradient>
+
+    <linearGradient id="goldGloss" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%"   stop-color="#FFFFFF" stop-opacity="0.72"/>
+      <stop offset="45%"  stop-color="#FFFBE0" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#FFF6B8" stop-opacity="0"/>
+    </linearGradient>
+
+    <radialGradient id="goldBounce" gradientUnits="userSpaceOnUse"
+                    cx="236" cy="434" r="128">
+      <stop offset="0%"   stop-color="#FFE97A" stop-opacity="0.52"/>
+      <stop offset="65%"  stop-color="#FFD038" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#FFD038" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- ==================== 蓝色轨道渐变 ==================== -->
+    <linearGradient id="blueOrbit" gradientUnits="userSpaceOnUse"
+                    x1="34" y1="448" x2="404" y2="66">
+      <stop offset="0%"   stop-color="#0956C2"/>
+      <stop offset="22%"  stop-color="#1480E8"/>
+      <stop offset="48%"  stop-color="#42C2FF"/>
+      <stop offset="72%"  stop-color="#1987EC"/>
+      <stop offset="100%" stop-color="#0A54BD"/>
+    </linearGradient>
+
+    <linearGradient id="blueOrbitShade" gradientUnits="userSpaceOnUse"
+                    x1="90" y1="150" x2="260" y2="320">
+      <stop offset="0%"   stop-color="#05388A" stop-opacity="0"/>
+      <stop offset="60%"  stop-color="#05388A" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#042E73" stop-opacity="0.58"/>
+    </linearGradient>
+
+    <linearGradient id="orbitHighlight" gradientUnits="userSpaceOnUse"
+                    x1="36" y1="426" x2="406" y2="110">
+      <stop offset="0%"   stop-color="#8CE2FF" stop-opacity="0.45"/>
+      <stop offset="32%"  stop-color="#E6FBFF" stop-opacity="0.92"/>
+      <stop offset="68%"  stop-color="#FFFFFF" stop-opacity="0.95"/>
+      <stop offset="100%" stop-color="#9CE6FF" stop-opacity="0.5"/>
+    </linearGradient>
+
+    <!-- ==================== 镶蓝边上标 + 渐变 ==================== -->
+    <!-- + 外圈立体电光蓝镶边主渐变 -->
+    <linearGradient id="plusBlueRim" gradientUnits="userSpaceOnUse"
+                    x1="352" y1="38" x2="480" y2="166">
+      <stop offset="0%"   stop-color="#64D6FF"/>
+      <stop offset="32%"  stop-color="#2296F8"/>
+      <stop offset="68%"  stop-color="#0D64CF"/>
+      <stop offset="100%" stop-color="#07419C"/>
+    </linearGradient>
+
+    <!-- + 蓝边左上高光反光层 -->
+    <linearGradient id="plusBlueRimGloss" gradientUnits="userSpaceOnUse"
+                    x1="356" y1="36" x2="444" y2="130">
+      <stop offset="0%"   stop-color="#E6FBFF" stop-opacity="0.82"/>
+      <stop offset="42%"  stop-color="#7EE0FF" stop-opacity="0.32"/>
+      <stop offset="100%" stop-color="#2296F8" stop-opacity="0"/>
+    </linearGradient>
+
+    <!-- + 内部金色核渐变 -->
+    <radialGradient id="goldPlus" gradientUnits="userSpaceOnUse"
+                    cx="404" cy="86" r="86" fx="398" fy="78">
+      <stop offset="0%"   stop-color="#FFFCD0"/>
+      <stop offset="30%"  stop-color="#FFE55E"/>
+      <stop offset="66%"  stop-color="#F7B410"/>
+      <stop offset="100%" stop-color="#CC6F00"/>
+    </radialGradient>
+
+    <!-- + 上半部 Vista 玻璃反射面 -->
+    <linearGradient id="plusGloss" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%"   stop-color="#FFFFFF" stop-opacity="0.78"/>
+      <stop offset="60%"  stop-color="#FFFBE0" stop-opacity="0.32"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.05"/>
+    </linearGradient>
+
+    <!-- ==================== 轨道两端渐隐遮罩 ==================== -->
+    <radialGradient id="fadeTailBL" gradientUnits="userSpaceOnUse"
+                    cx="152" cy="460" r="54">
+      <stop offset="0%"   stop-color="#000000" stop-opacity="1"/>
+      <stop offset="28%"  stop-color="#000000" stop-opacity="0.92"/>
+      <stop offset="68%"  stop-color="#000000" stop-opacity="0.35"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0"/>
+    </radialGradient>
+
+    <radialGradient id="fadeTailTR" gradientUnits="userSpaceOnUse"
+                    cx="386" cy="179" r="46">
+      <stop offset="0%"   stop-color="#000000" stop-opacity="1"/>
+      <stop offset="28%"  stop-color="#000000" stop-opacity="0.92"/>
+      <stop offset="68%"  stop-color="#000000" stop-opacity="0.35"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0"/>
+    </radialGradient>
+
+    <mask id="orbitMask" maskUnits="userSpaceOnUse" x="0" y="0" width="512" height="512">
+      <rect x="0" y="0" width="512" height="512" fill="#FFFFFF"/>
+      <circle cx="152" cy="460" r="54" fill="url(#fadeTailBL)"/>
+      <circle cx="386" cy="179" r="46" fill="url(#fadeTailTR)"/>
+    </mask>
+
+    <!-- ==================== 滤镜 ==================== -->
+    <filter id="castShadowBlur" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="6.5"/>
+    </filter>
+
+    <filter id="orbitGlow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="5.5"/>
+    </filter>
+
+    <filter id="spineBlur" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="3.2"/>
+    </filter>
+
+    <filter id="plusShadow" x="-45%" y="-45%" width="190%" height="190%">
+      <feDropShadow dx="2" dy="4.5" stdDeviation="5"
+                    flood-color="#042254" flood-opacity="0.44"/>
+    </filter>
+  </defs>
+
+  <!-- ==================== 图层 1：金色立体 e 主体 ==================== -->
+  <g id="layer-e">
+    <use xlink:href="#ePath" fill="url(#goldBody)"/>
+
+    <g clip-path="url(#clipE)">
+      <ellipse cx="222" cy="182" rx="168" ry="96" fill="url(#goldGloss)"/>
+      <ellipse cx="236" cy="434" rx="126" ry="56" fill="url(#goldBounce)"/>
+      <use xlink:href="#ePath" fill="none" stroke="#FFF9C4"
+           stroke-width="6" stroke-linejoin="round" opacity="0.42"/>
+      <use xlink:href="#orbitPath" transform="translate(8, 12)"
+           fill="#753400" opacity="0.34" filter="url(#castShadowBlur)"/>
+    </g>
+
+    <use xlink:href="#ePath" fill="none" stroke="#A15500"
+         stroke-width="3" stroke-linejoin="round"/>
+  </g>
+
+  <!-- ==================== 图层 2：电光蓝动感轨道环 ==================== -->
+  <g id="layer-orbit" mask="url(#orbitMask)">
+    <use xlink:href="#orbitPath" fill="#2CB2FF" opacity="0.32"
+         filter="url(#orbitGlow)"/>
+
+    <use xlink:href="#orbitPath" fill="url(#blueOrbit)"/>
+
+    <g clip-path="url(#clipOrbit)">
+      <use xlink:href="#orbitPath" fill="url(#blueOrbitShade)"/>
+      <use xlink:href="#orbitSpine" fill="none" stroke="url(#orbitHighlight)"
+           stroke-width="11" stroke-linecap="round" filter="url(#spineBlur)"/>
+      <use xlink:href="#orbitPath" fill="none" stroke="#B8EEFF"
+           stroke-width="2.2" opacity="0.45"/>
+    </g>
+
+    <use xlink:href="#orbitPath" fill="none" stroke="#0848A6"
+         stroke-width="1.4" opacity="0.5"/>
+  </g>
+
+  <!-- ==================== 图层 3：右上角镶蓝边金色上标 + ==================== -->
+  <g id="layer-plus">
+    <!-- 整体悬浮投影（将镶蓝边 + 与背后蓝色轨道清晰拉开层次） -->
+    <use xlink:href="#plusPath" fill="#052E73" stroke="#052E73"
+         stroke-width="17" stroke-linejoin="round" filter="url(#plusShadow)"/>
+
+    <!-- 最外层深海蓝收边轮廓 -->
+    <use xlink:href="#plusPath" fill="none" stroke="#06398C"
+         stroke-width="17" stroke-linejoin="round"/>
+
+    <!-- 主体立体电光蓝镶边 -->
+    <use xlink:href="#plusPath" fill="none" stroke="url(#plusBlueRim)"
+         stroke-width="14" stroke-linejoin="round"/>
+
+    <!-- 蓝边表面冰青高光斜切反光 -->
+    <use xlink:href="#plusPath" fill="none" stroke="url(#plusBlueRimGloss)"
+         stroke-width="10.5" stroke-linejoin="round"/>
+
+    <!-- 内嵌金色玻璃主体 -->
+    <use xlink:href="#plusPath" fill="url(#goldPlus)"/>
+
+    <!-- 裁切在金核内部的 Aero 玻璃反光与亮金倒角 -->
+    <g clip-path="url(#clipPlus)">
+      <path d="M 348,36 L 484,36 L 484,96 Q 416,112 348,96 Z"
+            fill="url(#plusGloss)"/>
+      <use xlink:href="#plusPath" fill="none" stroke="#FFFAD0"
+           stroke-width="4.5" stroke-linejoin="round" opacity="0.55"/>
+    </g>
+
+    <!-- 金核与蓝边交界处的精细镶嵌槽线 -->
+    <use xlink:href="#plusPath" fill="none" stroke="#0B4AA6"
+         stroke-width="1.8" stroke-linejoin="round" opacity="0.62"/>
+  </g>
+</svg>
