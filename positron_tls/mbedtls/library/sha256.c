@@ -61,6 +61,7 @@
 #include "mbedtls/platform_util.h"
 
 #include <string.h>
+#include "positron_accel_loader.h"
 
 #if defined(MBEDTLS_SELF_TEST)
 #if defined(MBEDTLS_PLATFORM_C)
@@ -236,6 +237,15 @@ int mbedtls_internal_sha256_process( mbedtls_sha256_context *ctx,
 
     SHA256_VALIDATE_RET( ctx != NULL );
     SHA256_VALIDATE_RET( (const unsigned char *)data != NULL );
+
+    {
+        const PositronAccelVTable *vt = PositronAccel_GetVTable();
+        if( vt != NULL && vt->sha256_process != NULL )
+        {
+            vt->sha256_process( (unsigned int *) ctx->state, data );
+            return( 0 );
+        }
+    }
 
     for( i = 0; i < 8; i++ )
         local.A[i] = ctx->state[i];

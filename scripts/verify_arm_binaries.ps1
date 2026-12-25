@@ -4,7 +4,8 @@
 #>
 param(
     [ValidateSet("Debug", "Release")]
-    [string]$Configuration = "Release"
+    [string]$Configuration = "Release",
+    [switch]$AccelOnly
 )
 
 $ErrorActionPreference = "Stop"
@@ -61,6 +62,7 @@ $forbiddenCoreOrdinals = @{
 }
 
 $failures = @()
+if (-not $AccelOnly) {
 foreach ($t in $targets) {
     $full = Join-Path $repoRoot $t.Path
     if (-not (Test-Path $full)) { $failures += "Missing binary: $($t.Path)"; continue }
@@ -115,10 +117,95 @@ foreach ($t in $targets) {
         }
     }
 }
+}
+
+# Verify optional multi-ISA acceleration plugins (PE + dumpbin /disasm hard gate).
+$accelSpecs = @(
+    @{ Path = "positron_accel\bin\$Configuration\positron_accel_armv5te.dll"; Kind = "armv5te"; Required = (-not $AccelOnly) },
+    @{ Path = "positron_accel\bin\$Configuration\positron_accel_armv6.dll";   Kind = "armv6";   Required = $AccelOnly },
+    @{ Path = "positron_accel\bin\$Configuration\positron_accel_armv7.dll";   Kind = "armv7";   Required = $AccelOnly }
+)
+$accelChecked = 0
+foreach ($a in $accelSpecs) {
+    $full = Join-Path $repoRoot $a.Path
+    if (-not (Test-Path $full)) {
+        if ($a.Required) {
+            $failures += "Missing required accel plugin: $($a.Path)"
+        }
+        continue
+    }
+    $accelChecked++
+    $leaf = Split-Path $full -Leaf
+    $hdr = (& $dumpbin /headers $full | Out-String)
+    $imp = (& $dumpbin /imports $full | Out-String)
+    $dis = (& $dumpbin /disasm $full | Out-String)
+    $mach = ($hdr -split "`r?`n" | Select-String "machine \(" | Select-Object -First 1)
+    $subv = ($hdr -split "`r?`n" | Select-String "subsystem version" | Select-Object -First 1)
+    $subs = ($hdr -split "`r?`n" | Select-String "subsystem \(" | Select-Object -First 1)
+    $dlls = @($imp -split "`r?`n" | ForEach-Object {
+        if ($_ -match '^\s+([A-Za-z0-9_\-\.]+\.dll)\s*$') { $Matches[1] }
+    })
+
+    if (-not $mach -or $mach.ToString() -notmatch "1C2 machine \(Thumb\)") {
+        $failures += "${leaf}: expected 1C2 Thumb machine, got '$mach'"
+    }
+    if (-not $subv -or $subv.ToString() -notmatch "5\.00\s+subsystem version") {
+        $failures += "${leaf}: expected 5.00 subsystem version, got '$subv'"
+    }
+    if (-not $subs -or $subs.ToString() -notmatch "Windows CE GUI") {
+        $failures += "${leaf}: expected Windows CE GUI subsystem, got '$subs'"
+    }
+    # Forbid d16-d31 / q8-q15 across ALL plugins (WinCE 5.2 FPU context-switch red line!)
+    if ($dis -match '(?i)\b(d1[6-9]|d2[0-9]|d3[01]|q[89]|q1[0-5])\b') {
+        $failures += "${leaf}: FORBIDDEN d16-d31 / q8-q15 register usage detected in disasm!"
+    }
+
+    if ($a.Kind -eq "armv5te") {
+        if ($dlls.Count -ne 1 -or $dlls[0] -ine "COREDLL.dll") {
+            $failures += "${leaf}: armv5te plugin must import COREDLL.dll only, got: $($dlls -join ', ')"
+        }
+        if ($dis -notmatch '(?i)\bsmulbb\b' -or $dis -notmatch '(?i)\bumlal\b' -or $dis -notmatch '(?i)\bclz\b') {
+            $failures += "${leaf}: expected ARMv5TE instructions (smulbb/umlal/clz) in disasm"
+        }
+        if ($dis -match '(?i)\b(fmuls|fmuld|fadds|vmul\.f|vadd\.f)\b') {
+            $failures += "${leaf}: armv5te plugin must not contain VFP instructions"
+        }
+    } elseif ($a.Kind -eq "armv6" -or $a.Kind -eq "armv7") {
+        if ($dlls.Count -ne 0) {
+            $failures += "${leaf}: CeGCC plugin must have 0 external DLL imports, got: $($dlls -join ', ')"
+        }
+        $textBlock = [regex]::Match($hdr, 'SECTION HEADER #\d+\r?\n\s+\.text name[\s\S]*?(?=SECTION HEADER #|\z)').Value
+        if ([string]::IsNullOrEmpty($textBlock) -or $textBlock -match '(?m)^\s+Write\s*$') {
+            $failures += "${leaf}: .text section missing or writable (run fix_cegcc_pe.py)"
+        }
+        if ($dis -notmatch '(?i)\bumaal\b' -or $dis -notmatch '(?i)\brev\b' -or $dis -notmatch '(?i)\buxtb16\b' -or $dis -notmatch '(?i)\busad8\b') {
+            $failures += "${leaf}: expected ARMv6 SIMD instructions (umaal/rev/uxtb16/usad8) in disasm"
+        }
+        if ($a.Kind -eq "armv6") {
+            if ($dis -match '(?i)(\brbit\b|\bE6FF[0-9A-F]F3[0-9A-F]\b)') {
+                $failures += "${leaf}: armv6 plugin must NOT contain ARMv7 rbit instruction"
+            }
+            if ($dis -match '(?i)\b(fmuls|fmuld|fadds|flds|fsts|vmul\.f|vadd\.f|vcvt\.|vldr|vstr)\b') {
+                $failures += "${leaf}: armv6 plugin must be vfp=0 (no VFP instructions)"
+            }
+        } else {
+            if ($dis -notmatch '(?i)(\brbit\b|\bE6FF[0-9A-F]F3[0-9A-F]\b)') {
+                $failures += "${leaf}: armv7 plugin must contain ARMv7 rbit probe instruction"
+            }
+            if ($dis -notmatch '(?i)\b(fmuls|flds|vmul\.f|vldr)\b') {
+                $failures += "${leaf}: armv7 plugin expected VFPv3-D16 (d0-d15) instructions in disasm"
+            }
+        }
+    }
+}
 
 if ($failures.Count -gt 0) {
     foreach ($f in $failures) { Write-Error $f }
     throw "PE binary compliance gate FAILED ($($failures.Count) violation(s))."
 }
-Write-Host ("PE compliance gate OK [{0}]: {1} ARMV4I binaries verified." -f $Configuration, $targets.Count)
+if ($AccelOnly) {
+    Write-Host ("Accel PE & disasm gate OK [{0}]: {1} plugin(s) verified." -f $Configuration, $accelChecked)
+} else {
+    Write-Host ("PE compliance gate OK [{0}]: {1} ARMV4I binaries + {2} accel plugin(s) verified." -f $Configuration, $targets.Count, $accelChecked)
+}
 exit 0

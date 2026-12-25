@@ -53,7 +53,10 @@
 #include "positron_browser.h"
 #include "positron_script.h"
 #include "positron_http.h"
+#include "positron_accel_loader.h"
 #include "resource.h"
+
+static PositronAccelMode g_startup_accel_mode = POSITRON_ACCEL_MODE_AUTO;
 
 #ifndef WS_EX_CONTROLPARENT
 #define WS_EX_CONTROLPARENT 0x00010000L
@@ -2023,6 +2026,28 @@ static int app_parse_startup_arguments(LPWSTR command_line,
         }
         if (app_command_ascii_equal(argument, "--force-ce5-shell")) {
             AppShell_SetForceCe5(1);
+            continue;
+        }
+        value_result = app_command_copy_value(argument, "--accel", value,
+                sizeof(value) / sizeof(value[0]));
+        if (value_result != 0 ||
+                app_command_ascii_equal(argument, "--accel")) {
+            char mode_utf8[32];
+            PositronAccelMode parsed_mode;
+
+            if (value_result < 0) {
+                return 1;
+            }
+            if (value_result == 0 && app_command_line_next_arg(&cursor, value,
+                    sizeof(value) / sizeof(value[0])) != 1) {
+                return 1;
+            }
+            if (app_wide_buffer_to_utf8(value, lstrlenW(value), mode_utf8,
+                    sizeof(mode_utf8)) != 0 ||
+                    !PositronAccel_ParseMode(mode_utf8, &parsed_mode)) {
+                return 1;
+            }
+            g_startup_accel_mode = parsed_mode;
             continue;
         }
         if (app_command_ascii_equal(argument, "--headless") ||
@@ -12807,6 +12832,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous,
     g_startup_script_armed = 0;
     g_startup_click_armed = 0;
     g_startup_script_generation = 0;
+    PositronAccel_SelectMode(g_startup_accel_mode);
     AppHostContext_Init(&g_app);
     AppDebug_BeginSession();
     AppHostContext_SetInstance(&g_app, instance);
@@ -13114,5 +13140,6 @@ startup_ready:
         app_dispatch_ui_message(&message);
     }
     AppShell_Shutdown();
+    PositronAccel_Shutdown();
     return (int) message.wParam;
 }

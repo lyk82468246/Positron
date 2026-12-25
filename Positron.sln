@@ -124,6 +124,10 @@ Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "positron_db_file_probe", "d
 EndProject
 Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "positron_archive", "positron_archive\positron_archive.vcproj", "{623F10E2-6D82-4558-9DE3-0BB89D626D69}"
 EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "positron_accel_armv5te", "positron_accel\armv5te\positron_accel_armv5te.vcproj", "{7E9A1B2C-3D4E-4F50-A617-8B9C0D1E2F55}"
+EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "positron_accel_x86", "positron_accel\x86\positron_accel_x86.vcproj", "{8F1B2C3D-4E5F-4061-B728-9C0D1E2F3A66}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Windows Mobile 6 Professional SDK (ARMV4I) = Debug|Windows Mobile 6 Professional SDK (ARMV4I)
@@ -333,6 +337,14 @@ Global
 		{6D6E1A60-3E69-4A79-B2A1-9CE4A0E1F7C2}.Debug|Win32.Build.0 = Debug|Win32
 		{6D6E1A60-3E69-4A79-B2A1-9CE4A0E1F7C2}.Release|Win32.ActiveCfg = Release|Win32
 		{6D6E1A60-3E69-4A79-B2A1-9CE4A0E1F7C2}.Release|Win32.Build.0 = Release|Win32
+		{7E9A1B2C-3D4E-4F50-A617-8B9C0D1E2F55}.Debug|Windows Mobile 6 Professional SDK (ARMV4I).ActiveCfg = Debug|Windows Mobile 6 Professional SDK (ARMV4I)
+		{7E9A1B2C-3D4E-4F50-A617-8B9C0D1E2F55}.Debug|Windows Mobile 6 Professional SDK (ARMV4I).Build.0 = Debug|Windows Mobile 6 Professional SDK (ARMV4I)
+		{7E9A1B2C-3D4E-4F50-A617-8B9C0D1E2F55}.Release|Windows Mobile 6 Professional SDK (ARMV4I).ActiveCfg = Release|Windows Mobile 6 Professional SDK (ARMV4I)
+		{7E9A1B2C-3D4E-4F50-A617-8B9C0D1E2F55}.Release|Windows Mobile 6 Professional SDK (ARMV4I).Build.0 = Release|Windows Mobile 6 Professional SDK (ARMV4I)
+		{8F1B2C3D-4E5F-4061-B728-9C0D1E2F3A66}.Debug|Win32.ActiveCfg = Debug|Win32
+		{8F1B2C3D-4E5F-4061-B728-9C0D1E2F3A66}.Debug|Win32.Build.0 = Debug|Win32
+		{8F1B2C3D-4E5F-4061-B728-9C0D1E2F3A66}.Release|Win32.ActiveCfg = Release|Win32
+		{8F1B2C3D-4E5F-4061-B728-9C0D1E2F3A66}.Release|Win32.Build.0 = Release|Win32
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

@@ -243,6 +243,9 @@ extern BOOL test1346_core_text_input_height(void);
 extern const char *test1346_core_text_input_height_error(void);
 extern BOOL test1396_web_layout_compat(void);
 extern const char *test1396_web_layout_compat_error(void);
+extern BOOL test1397_accel_plugins(void);
+extern const char *test1397_accel_plugins_summary(void);
+extern const char *test1397_accel_plugins_error(void);
 
 static const unsigned char g_test_bmp_2x2[] = {
     0x42, 0x4d, 0x46, 0x00, 0x00, 0x00, 0x00, 0x00,
@@ -1531,7 +1534,7 @@ static BOOL test1395_image_arena_guarded(void)
     return ok;
 }
 
-#define TEST_MAX_NUMBER 1396
+#define TEST_MAX_NUMBER 1397
 #define TEST_COMPLETION_BEEP_NUMBER 999
 
 /* The Browser native-EDIT transaction stores input data in a bounded
@@ -118830,6 +118833,11 @@ static int run_configured_tests(const unsigned char *selected,
             ok = test1396_web_layout_compat();
             if (ok) { show_info(L"TEST 1396 OK", "Web layout compat (UA, floats, flow-root, presentational hints, <br>, entity merge, font_split, light-dark) passed."); }
             else { show_error(L"TEST 1396 FAIL", test1396_web_layout_compat_error()); }
+            break;
+        case 1397:
+            ok = test1397_accel_plugins();
+            if (ok) { show_info(L"TEST 1397 OK", test1397_accel_plugins_summary()); }
+            else { show_error(L"TEST 1397 FAIL", test1397_accel_plugins_error()); }
             break;
         case 1389:
             ok = test1389_media_contract_guarded();

@@ -1,0 +1,142 @@
+<?xml version="1.0" encoding="Windows-1252"?>
+<VisualStudioProject
+	ProjectType="Visual C++"
+	Version="9.00"
+	Name="positron_accel_armv5te"
+	ProjectGUID="{7E9A1B2C-3D4E-4F50-A617-8B9C0D1E2F55}"
+	RootNamespace="positron_accel_armv5te"
+	Keyword="Win32Proj"
+	TargetFrameworkVersion="131072"
+	>
+	<Platforms>
+		<Platform Name="Windows Mobile 6 Professional SDK (ARMV4I)" />
+	</Platforms>
+	<ToolFiles />
+	<Configurations>
+		<Configuration
+			Name="Debug|Windows Mobile 6 Professional SDK (ARMV4I)"
+			OutputDirectory="..\bin\$(ConfigurationName)"
+			IntermediateDirectory="obj\$(ConfigurationName)"
+			ConfigurationType="2"
+			CharacterSet="1"
+			>
+			<Tool Name="VCPreBuildEventTool" />
+			<Tool Name="VCCustomBuildTool" />
+			<Tool Name="VCXMLDataGeneratorTool" />
+			<Tool Name="VCWebServiceProxyGeneratorTool" />
+			<Tool Name="VCMIDLTool" />
+			<Tool
+				Name="VCCLCompilerTool"
+				ExecutionBucket="7"
+				AdditionalOptions=" /QRarch5t"
+				Optimization="0"
+				AdditionalIncludeDirectories="..\..\compat;..\common"
+				PreprocessorDefinitions="_DEBUG;_WIN32_WCE=$(CEVER);UNDER_CE;$(PLATFORMDEFINES);WINCE;_WINDOWS;_USRDLL;$(ARCHFAM);$(_ARCHFAM_);_UNICODE;UNICODE;_CRT_SECURE_NO_WARNINGS"
+				RuntimeLibrary="1"
+				UsePrecompiledHeader="0"
+				WarningLevel="3"
+				DebugInformationFormat="3"
+			/>
+			<Tool Name="VCManagedResourceCompilerTool" />
+			<Tool Name="VCResourceCompilerTool" />
+			<Tool Name="VCPreLinkEventTool" />
+			<Tool
+				Name="VCLinkerTool"
+				AdditionalDependencies="coredll.lib"
+				AdditionalOptions=" /subsystem:windowsce,5.00"
+				OutputFile="$(OutDir)\positron_accel_armv5te.dll"
+				LinkIncremental="1"
+				ModuleDefinitionFile="accel_armv5te.def"
+				DelayLoadDLLs="$(NOINHERIT)"
+				GenerateDebugInformation="true"
+				SubSystem="0"
+			/>
+			<Tool Name="VCALinkTool" />
+			<Tool Name="VCXDCMakeTool" />
+			<Tool Name="VCBscMakeTool" />
+			<Tool Name="VCFxCopTool" />
+			<Tool Name="VCCodeSignTool" />
+			<Tool Name="VCPostBuildEventTool" />
+			<DeploymentTool ForceDirty="-1" RemoteDirectory="" RegisterOutput="0" AdditionalFiles="" />
+			<DebuggerTool />
+		</Configuration>
+		<Configuration
+			Name="Release|Windows Mobile 6 Professional SDK (ARMV4I)"
+			OutputDirectory="..\bin\$(ConfigurationName)"
+			IntermediateDirectory="obj\$(ConfigurationName)"
+			ConfigurationType="2"
+			CharacterSet="1"
+			>
+			<Tool Name="VCPreBuildEventTool" />
+			<Tool Name="VCCustomBuildTool" />
+			<Tool Name="VCXMLDataGeneratorTool" />
+			<Tool Name="VCWebServiceProxyGeneratorTool" />
+			<Tool Name="VCMIDLTool" />
+			<Tool
+				Name="VCCLCompilerTool"
+				ExecutionBucket="7"
+				AdditionalOptions=" /QRarch5t"
+				Optimization="2"
+				FavorSizeOrSpeed="1"
+				AdditionalIncludeDirectories="..\..\compat;..\common"
+				PreprocessorDefinitions="NDEBUG;_WIN32_WCE=$(CEVER);UNDER_CE;$(PLATFORMDEFINES);WINCE;_WINDOWS;_USRDLL;$(ARCHFAM);$(_ARCHFAM_);_UNICODE;UNICODE;_CRT_SECURE_NO_WARNINGS"
+				RuntimeLibrary="0"
+				UsePrecompiledHeader="0"
+				WarningLevel="3"
+				DebugInformationFormat="3"
+			/>
+			<Tool Name="VCManagedResourceCompilerTool" />
+			<Tool Name="VCResourceCompilerTool" />
+			<Tool Name="VCPreLinkEventTool" />
+			<Tool
+				Name="VCLinkerTool"
+				AdditionalDependencies="coredll.lib"
+				AdditionalOptions=" /subsystem:windowsce,5.00"
+				OutputFile="$(OutDir)\positron_accel_armv5te.dll"
+				LinkIncremental="1"
+				ModuleDefinitionFile="accel_armv5te.def"
+				DelayLoadDLLs="$(NOINHERIT)"
+				GenerateDebugInformation="true"
+				SubSystem="0"
+				OptimizeReferences="2"
+				EnableCOMDATFolding="2"
+			/>
+			<Tool Name="VCALinkTool" />
+			<Tool Name="VCXDCMakeTool" />
+			<Tool Name="VCBscMakeTool" />
+			<Tool Name="VCFxCopTool" />
+			<Tool Name="VCCodeSignTool" />
+			<Tool Name="VCPostBuildEventTool" />
+			<DeploymentTool ForceDirty="-1" RemoteDirectory="" RegisterOutput="0" AdditionalFiles="" />
+			<DebuggerTool />
+		</Configuration>
+	</Configurations>
+	<References />
+	<Files>
+		<Filter Name="Sources">
+			<File RelativePath="..\..\compat\positron_accel_abi.h" />
+			<File RelativePath="..\common\accel_kernels_c.h" />
+			<File RelativePath="accel_armv5te.c" />
+			<File RelativePath="accel_armv5te.def" />
+			<File RelativePath="armv5te_kernels.asm">
+				<FileConfiguration Name="Debug|Windows Mobile 6 Professional SDK (ARMV4I)">
+					<Tool
+						Name="VCCustomBuildTool"
+						Description="Assembling armv5te_kernels.asm (XSCALE ARMv5TE)"
+						CommandLine="&quot;$(VCInstallDir)ce\bin\x86_arm\armasm.exe&quot; -CPU XSCALE -32 -o &quot;$(IntDir)\armv5te_kernels.obj&quot; &quot;$(InputPath)&quot;"
+						Outputs="$(IntDir)\armv5te_kernels.obj"
+					/>
+				</FileConfiguration>
+				<FileConfiguration Name="Release|Windows Mobile 6 Professional SDK (ARMV4I)">
+					<Tool
+						Name="VCCustomBuildTool"
+						Description="Assembling armv5te_kernels.asm (XSCALE ARMv5TE)"
+						CommandLine="&quot;$(VCInstallDir)ce\bin\x86_arm\armasm.exe&quot; -CPU XSCALE -32 -o &quot;$(IntDir)\armv5te_kernels.obj&quot; &quot;$(InputPath)&quot;"
+						Outputs="$(IntDir)\armv5te_kernels.obj"
+					/>
+				</FileConfiguration>
+			</File>
+		</Filter>
+	</Files>
+	<Globals />
+</VisualStudioProject>

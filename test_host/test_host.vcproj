@@ -389,6 +389,8 @@
 			<File RelativePath=".\script_arena_tests.c"></File>
 			<File RelativePath=".\image_arena_tests.c"></File>
 			<File RelativePath=".\http_probe_tests.c"></File>
+			<File RelativePath=".\accel_tests.c"></File>
+			<File RelativePath="..\compat\positron_accel_loader.c"></File>
 		</Filter>
 		<Filter
 			Name="Header Files"

@@ -32,6 +32,7 @@ static float pimage_acosf(float value) { return (float) acos((double) value); }
 
 #include "pimage_raster.h"
 #include "pimage_arena.h"
+#include "positron_accel_loader.h"
 
 #ifdef _WIN32_WCE
 typedef BOOL (WINAPI *pimage_alphablend_fn)(HDC, int, int, int, int,
@@ -125,12 +126,19 @@ static int pimage_software_alphablend_dib(HDC hdc, int dx, int dy,
             int buf_y;
             const unsigned char *srow;
             unsigned char *drow;
+            const PositronAccelVTable *vt;
             int rx;
             if (src_y < 0) src_y = 0;
             if (src_y >= src_total_h) src_y = src_total_h - 1;
             buf_y = src_bottom_up ? (src_total_h - 1 - src_y) : src_y;
             srow = src_bits + (size_t) buf_y * (size_t) src_stride;
             drow = tmp_bits + (size_t) ry * (size_t) dst_stride;
+            vt = PositronAccel_GetVTable();
+            if (vt != NULL && vt->blend_premul_bgra_over != NULL &&
+                    sw == dw && sx >= 0 && sx + dw <= src_total_w) {
+                vt->blend_premul_bgra_over(drow, srow + (size_t) sx * 4U, dw);
+                continue;
+            }
             for (rx = 0; rx < dw; rx++) {
                 int src_x = sx + (int) (((__int64) rx * (__int64) sw) /
                         (__int64) dw);
@@ -687,6 +695,17 @@ static void pimage_premultiply_rows(const unsigned char *rgba,
     int alpha;
     const unsigned char *source;
     unsigned char *target;
+    const PositronAccelVTable *vt;
+
+    vt = PositronAccel_GetVTable();
+    if (vt != NULL && vt->premultiply_rgba_to_bgra != NULL) {
+        for (r = 0; r < row_count; r++) {
+            source = rgba + (size_t) (row_start + r) * (size_t) stride;
+            target = dib_bits + (size_t) (row_count - 1 - r) * (size_t) stride;
+            vt->premultiply_rgba_to_bgra(target, source, raster_width);
+        }
+        return;
+    }
 
     /* Exact division-free premultiply: ((c * a + 128) + ((c * a + 128) >> 8)) >> 8
      * is bit-for-bit identical to (c * a + 127) / 255 for all 0..255 inputs. */

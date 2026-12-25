@@ -74,6 +74,7 @@
 
 #include <limits.h>
 #include <string.h>
+#include "positron_accel_loader.h"
 
 #if defined(MBEDTLS_PLATFORM_C)
 #include "mbedtls/platform.h"
@@ -1568,6 +1569,16 @@ __attribute__ ((noinline))
 void mpi_mul_hlp( size_t i, mbedtls_mpi_uint *s, mbedtls_mpi_uint *d, mbedtls_mpi_uint b )
 {
     mbedtls_mpi_uint c = 0, t = 0;
+
+    {
+        const PositronAccelVTable *vt = PositronAccel_GetVTable();
+        if( vt != NULL && vt->mpi_mul_hlp != NULL )
+        {
+            vt->mpi_mul_hlp( i, (const unsigned int *) s,
+                    (unsigned int *) d, (unsigned int) b );
+            return;
+        }
+    }
 
 #if defined(MULADDC_HUIT)
     for( ; i >= 8; i -= 8 )

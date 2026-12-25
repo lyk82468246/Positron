@@ -25,6 +25,9 @@
  **************************************************************************/
 
 #include "miniz.h"
+#ifdef POSITRON_USE_ACCEL
+#include "positron_accel_loader.h"
+#endif
 
 typedef unsigned char mz_validate_uint16[sizeof(mz_uint16) == 2 ? 1 : -1];
 typedef unsigned char mz_validate_uint32[sizeof(mz_uint32) == 4 ? 1 : -1];
@@ -43,6 +46,14 @@ extern "C"
         size_t block_len = buf_len % 5552;
         if (!ptr)
             return MZ_ADLER32_INIT;
+#ifdef POSITRON_USE_ACCEL
+        if (buf_len >= 64U)
+        {
+            const PositronAccelVTable *accel = PositronAccel_GetVTable();
+            if (accel != NULL && accel->adler32_update != NULL)
+                return (mz_ulong)accel->adler32_update((unsigned int)adler, ptr, buf_len);
+        }
+#endif
         while (buf_len)
         {
             for (i = 0; i + 7 < block_len; i += 8, ptr += 8)
@@ -136,6 +147,15 @@ mz_ulong mz_crc32(mz_ulong crc, const mz_uint8 *ptr, size_t buf_len)
 
     mz_uint32 crc32 = (mz_uint32)crc ^ 0xFFFFFFFF;
     const mz_uint8 *pByte_buf = (const mz_uint8 *)ptr;
+
+#ifdef POSITRON_USE_ACCEL
+    if (ptr != NULL && buf_len >= 64U)
+    {
+        const PositronAccelVTable *accel = PositronAccel_GetVTable();
+        if (accel != NULL && accel->crc32_update != NULL)
+            return (mz_ulong)accel->crc32_update((unsigned int)crc, ptr, buf_len);
+    }
+#endif
 
     while (buf_len >= 4)
     {

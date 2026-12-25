@@ -214,14 +214,14 @@ Browser 的默认页面 JS 预算维持 `1.5 MiB`，应用级/上限已借 `0x42
 
 #### Performance. 全栈性能改进纵切
 
-**状态：Waves 1–3、Phase 4–6、Core CSS 缓存（`TEST 1393`）、四大 `0x42000000+` 池、JS 6 MiB/加固、`WM_HIBERNATE`、CSS Grid、原生 WebP/懒图/超时、`object-fit`/`background-size`/SVG `fill`、`libdom` `class` 空白符、旧版 Flexbox、光栅 data-URI 与内联变量已落（新渲染批待设备门）。** 下一步继续实站渲染（`aspect-ratio`/`display:contents`、`border-radius`/`sr-only`）、设备门与 Release 验收，随后进 P3；见 [性能路线图](../docs/PERFORMANCE_PLAN.md) 与 [堵点审计](../docs/history/PERFORMANCE_BOTTLENECK_AUDIT.md)。
+**状态：Waves 1–3、Phase 4–6、Core CSS 缓存（`TEST 1393`）、四大 `0x42000000+` 池、JS 6 MiB/加固、`WM_HIBERNATE`、CSS Grid、原生 WebP/懒图/超时、`object-fit`/`background-size`/SVG `fill`、旧版 Flexbox 与内联变量已落（新渲染批待设备门）。** 下一步推进 `aspect-ratio`/`display:contents`、`border-radius`/`sr-only` 与设备门，见 [性能路线图](../docs/PERFORMANCE_PLAN.md) 与 [堵点审计](../docs/history/PERFORMANCE_BOTTLENECK_AUDIT.md)。
 
 #### Engineering. WM/CE 工程基建与 VS2008 Win32 双目标敏捷迭代
 
-**状态：方法论与 P0–P4 路线已沉淀至 [WM/CE 工程方法论与分步落地指南](../docs/WM_CE_ENGINEERING_PLAYBOOK.md)；P1（`dumpbin` 构建期 PE 门禁与 32 位 RAPI 自举）与 P2（全部 20 个工程：11 公共 DLL + 7 静态库 + `test_host.exe` + `positron.exe` 桌面壳的 VS2008 `Win32` Debug/Release 双目标构建、`scripts/run_win32_tests.ps1` 23 项宿主机回归及 `positron.exe --selftest-cookies` 实测）均已落地。**
+**状态：方法论与 P0–P4 路线见 [WM/CE 工程方法论与分步落地指南](../docs/WM_CE_ENGINEERING_PLAYBOOK.md)；P1（`dumpbin` PE/反汇编门禁与 32 位 RAPI 自举）、P2（21 工程 VS2008 `Win32` Debug/Release 双目标构建与 25 项宿主机回归）、P3B `--headless` 与 P3C（CE 5.0 / WM 5.0 单二进制 `5.00` 及动态壳/网络/选择器）均已落地。**
 
-- **P3（3B `--headless` 与 3C 已落；余 3A 与 CAB 门）**：3C（CE 5.0 / WM 5.0 单二进制 `5.00`、动态 `aygshell`/`wininet`/`toolhelp`/CE5 `COREDLL` 序数、纯 CE5 `CommandBar` / `--force-ce5-shell`、免 `commdlg` 选择器、`HI_RES_AWARE`、CAB `5.00` 与 PE 门禁）已落地并过 WM 5.0 实测；余 3A（下载/播放防休眠与写前 `GetDiskFreeSpaceExW`）及 3B `wceload.exe` CAB 升级留存门。
-- **P4（按测量立项）**：基于真机热点证据引入纯 C ABI + SEH 实测探针的 ARMv5TE/v6/v7 整数加速插件。
+- **P3 余项**：3A（下载/播放防休眠与写前 `GetDiskFreeSpaceExW`）及 3B `wceload.exe` CAB 升级留存门。
+- **P4（阶段 1–3 已落，待真机实测与阶段 4 扩展）**：纯 C89 ABI v1 + SEH 实测加载器（`compat/positron_accel_*`）、VS2008 `armv5te`/`x86` 与 CeGCC `armv6`/`armv7` 插件（`fix_cegcc_pe.py` + 反汇编门禁）、TLS/Image/Archive/Media 四域接线、`--accel=`、`about#system` 与 `TEST 1397` 已过四配置全编、Win32 25/25 及 ARM920T `seh_reject=3` 实测；待 AM3715/S3C6410/MSM7225 真机实测后再决定是否补 `vfpv2` 与 Media YUV→RGB565。
 
 #### Runtime. 纯资源应用与隔离存储
 

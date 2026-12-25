@@ -227,6 +227,7 @@
 		<File RelativePath=".\pimage_webp.c" />
 		<File RelativePath=".\positron_image.c" />
 		<File RelativePath=".\positron_image.h" />
+		<File RelativePath="..\compat\positron_accel_loader.c" />
 		<Filter Name="libwebp">
 			<File RelativePath="..\third_party\libwebp\src\dec\alpha_dec.c" />
 			<File RelativePath="..\third_party\libwebp\src\dec\buffer_dec.c" />

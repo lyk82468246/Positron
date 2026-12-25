@@ -13,6 +13,7 @@
 #include "app_debug.h"
 #include "app_version.h"
 #include "app_url_router.h"
+#include "positron_accel_loader.h"
 #ifdef _DEBUG
 #include "resource.h"
 #endif
@@ -502,6 +503,41 @@ done:
     return result;
 }
 
+static void app_internal_format_isa_mask(unsigned int mask, char *out,
+        size_t cap)
+{
+    size_t pos = 0U;
+    static const struct {
+        unsigned int bit;
+        const char *label;
+    } flags[] = {
+        { POSITRON_CPU_FEAT_ARMV5TE, "ARMv5TE" },
+        { POSITRON_CPU_FEAT_ARMV6, "ARMv6" },
+        { POSITRON_CPU_FEAT_ARMV7, "ARMv7" },
+        { POSITRON_CPU_FEAT_VFPV2, "VFPv2" },
+        { POSITRON_CPU_FEAT_VFPV3_D16, "VFPv3-D16" },
+        { POSITRON_CPU_FEAT_X86_SSE2, "x86-SSE2" }
+    };
+    size_t i;
+
+    if (out == NULL || cap == 0U) return;
+    out[0] = '\0';
+    if (mask == 0U) {
+        _snprintf(out, cap - 1U, "baseline");
+        out[cap - 1U] = '\0';
+        return;
+    }
+    for (i = 0U; i < sizeof(flags) / sizeof(flags[0]); ++i) {
+        if ((mask & flags[i].bit) != 0U) {
+            int n = _snprintf(out + pos, cap - 1U - pos, "%s%s",
+                    pos > 0U ? ", " : "", flags[i].label);
+            if (n <= 0 || (size_t) n >= cap - 1U - pos) break;
+            pos += (size_t) n;
+        }
+    }
+    out[cap - 1U] = '\0';
+}
+
 static void app_internal_system(AppHtmlWriter *writer, int chinese)
 {
     OSVERSIONINFO version;
@@ -594,6 +630,32 @@ static void app_internal_system(AppHtmlWriter *writer, int chinese)
     if (component_result) strcpy(component, app_internal_system_status(component_result, chinese));
     app_html_row(writer, chinese ? "\347\263\273\347\273\237\345\244\226\345\243\263\347\273\204\344\273\266 (aygshell.dll)" :
             "OS shell component (aygshell.dll)", component);
+    {
+        PositronAccelStatus accel;
+        char accel_desc[192];
+        char isa_os[64];
+        char isa_seh[64];
+        char isa_desc[192];
+
+        PositronAccel_GetStatus(&accel);
+        _snprintf(accel_desc, sizeof(accel_desc) - 1U, "%s (%s; %s)",
+                accel.backend_name[0] ? accel.backend_name : "built-in",
+                accel.loaded_dll[0] ? accel.loaded_dll : "(built-in)",
+                accel.last_reason[0] ? accel.last_reason : "OK");
+        accel_desc[sizeof(accel_desc) - 1U] = '\0';
+        app_internal_format_isa_mask(accel.os_reported_mask, isa_os,
+                sizeof(isa_os));
+        app_internal_format_isa_mask(accel.seh_verified_mask, isa_seh,
+                sizeof(isa_seh));
+        _snprintf(isa_desc, sizeof(isa_desc) - 1U,
+                "OS=[%s] SEH=[%s] Active=0x%02X",
+                isa_os, isa_seh, accel.active_features);
+        isa_desc[sizeof(isa_desc) - 1U] = '\0';
+        app_html_row(writer, chinese ? "CPU \345\212\240\351\200\237\345\220\216\347\253\257" :
+                "CPU acceleration backend", accel_desc);
+        app_html_row(writer, chinese ? "CPU \346\214\207\344\273\244\351\233\206\346\216\242\346\265\213" :
+                "CPU ISA detection", isa_desc);
+    }
 #ifdef _DEBUG
     _snprintf(message, sizeof(message) - 1,
             "positron system-component aygshell=%s\r\n", component);

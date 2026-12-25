@@ -5,7 +5,7 @@
 param(
     [ValidateSet("Debug", "Release")]
     [string]$Configuration = "Release",
-    [string]$Tests = "8,80,81,82,86,1314,1315,1316,1317,1318,1319,1325,1326,1327,1336,1342,1350,1388,1390,1391,1392,1393,1396,999",
+    [string]$Tests = "8,80,81,82,86,1314,1315,1316,1317,1318,1319,1325,1326,1327,1336,1342,1350,1388,1390,1391,1392,1393,1396,1397,999",
     [switch]$SkipBuild
 )
 
@@ -28,6 +28,10 @@ $dlls = @(
 )
 foreach ($d in $dlls) {
     Copy-Item -Force (Join-Path $repoRoot "$d\bin\Win32\$Configuration\$d.dll") $stage
+}
+$accelDll = Join-Path $repoRoot "positron_accel\bin\Win32\$Configuration\positron_accel_x86.dll"
+if (Test-Path -LiteralPath $accelDll) {
+    Copy-Item -Force $accelDll $stage
 }
 Copy-Item -Force (Join-Path $repoRoot "test_host\bin\Win32\$Configuration\test_host.exe") $stage
 Copy-Item -Force (Join-Path $repoRoot "assets\fonts\*.ttf") "$stage\fonts"

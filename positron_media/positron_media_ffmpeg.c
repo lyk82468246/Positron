@@ -7,6 +7,7 @@
  */
 
 #include "positron_media_ffmpeg.h"
+#include "positron_accel_loader.h"
 
 #ifndef inline
 #define inline __inline
@@ -1279,6 +1280,16 @@ static int pm_ff_convert_audio(pmedia_ffmpeg *context, int *out_bytes)
         }
         break;
     case AV_SAMPLE_FMT_FLTP:
+        {
+            const PositronAccelVTable *vt = PositronAccel_GetVTable();
+            if (vt != NULL && vt->pcm_fltp_to_s16le != NULL) {
+                vt->pcm_fltp_to_s16le(destination,
+                        (const float *)context->frame->extended_data[0],
+                        channels == 2 ? (const float *)context->frame->extended_data[1] : NULL,
+                        samples, channels);
+                break;
+            }
+        }
         if (channels == 1) {
             float_plane = (float *)context->frame->extended_data[0];
             for (i = 0; i < samples; i++) {

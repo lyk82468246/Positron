@@ -256,7 +256,7 @@ $allArmTests = ((Convert-TestNumbersToSelection $testNumbers.ToArray()) +
         @("7b", [string] $completionBeepNumber)) -join ","
 $manualOnlyNumbers.Sort()
 $manualOnlyTests = (Convert-TestNumbersToSelection $manualOnlyNumbers.ToArray()) -join ","
-$win32DefaultTests = "8,80-82,86,1314-1319,1325-1327,1336,1342,1350,1388,1390-1393,1396,999"
+$win32DefaultTests = "8,80-82,86,1314-1319,1325-1327,1336,1342,1350,1388,1390-1393,1396-1397,999"
 
 $targetPlatforms = @("Armv4i", "Win32")
 if ($Platform -eq "Armv4i") {
@@ -326,12 +326,26 @@ foreach ($targetPlatform in $targetPlatforms) {
                     $targetPlatform, $resolvedConfig, $sourcePath)
         }
     }
+    $optionalAccel = @()
+    if ($targetPlatform -eq "Armv4i") {
+        foreach ($accelName in @("positron_accel_armv5te.dll", "positron_accel_armv6.dll", "positron_accel_armv7.dll")) {
+            $relAccel = ("positron_accel\bin\{0}\{1}" -f $resolvedConfig, $accelName)
+            if (Test-Path -LiteralPath (Join-Path $repoRoot $relAccel) -PathType Leaf) {
+                $optionalAccel += @{ Relative = $relAccel; Archive = $accelName }
+            }
+        }
+    } elseif ($targetPlatform -eq "Win32") {
+        $relAccel = ("positron_accel\bin\Win32\{0}\positron_accel_x86.dll" -f $resolvedConfig)
+        if (Test-Path -LiteralPath (Join-Path $repoRoot $relAccel) -PathType Leaf) {
+            $optionalAccel += @{ Relative = $relAccel; Archive = "positron_accel_x86.dll" }
+        }
+    }
     $platformPlans += [pscustomobject]@{
         Platform = $targetPlatform
         Configuration = $resolvedConfig
         ArchiveName = (Get-PlatformArchiveName $targetPlatform)
         DisplayName = (Get-PlatformDisplayName $targetPlatform)
-        ArtifactSpecs = $specs
+        ArtifactSpecs = ($specs + $optionalAccel)
     }
 }
 

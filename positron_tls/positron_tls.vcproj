@@ -693,6 +693,10 @@
 					>
 				</File>
 			</Filter>
+			<File
+				RelativePath="..\compat\positron_accel_loader.c"
+				>
+			</File>
 		</Filter>
 		<Filter
 			Name="Header Files"

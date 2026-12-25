@@ -1,0 +1,3 @@
+LIBRARY positron_accel_x86
+EXPORTS
+    positron_accel_query

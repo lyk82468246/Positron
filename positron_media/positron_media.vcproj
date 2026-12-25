@@ -93,6 +93,7 @@
 			<FileConfiguration Name="Release|Win32"><Tool Name="VCCLCompilerTool" CompileAs="2" /></FileConfiguration>
 		</File>
 		<File RelativePath=".\positron_media.h" />
+		<File RelativePath="..\compat\positron_accel_loader.c" />
 	</Files>
 	<Globals />
 </VisualStudioProject>

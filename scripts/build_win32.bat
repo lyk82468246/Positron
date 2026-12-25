@@ -62,6 +62,7 @@ for %%P in (
     positron_image
     positron_core
     positron_media
+    positron_accel_x86
     test_host
     positron_app
 ) do (
@@ -74,7 +75,7 @@ for %%P in (
 )
 
 echo.
-echo WIN32 BUILD SUCCEEDED (20 projects). See "%LOG%".
+echo WIN32 BUILD SUCCEEDED (21 projects). See "%LOG%".
 exit /b 0
 
 :usage

@@ -33,6 +33,9 @@ copy /Y "%ROOT%\positron_image\bin\%CFG%\positron_image.dll" "%STAGE%\" || goto 
 copy /Y "%ROOT%\positron_script\bin\%CFG%\positron_script.dll" "%STAGE%\" || goto :fail
 copy /Y "%ROOT%\positron_browser\bin\%CFG%\positron_browser.dll" "%STAGE%\" || goto :fail
 copy /Y "%ROOT%\positron_db\bin\%CFG%\positron_db.dll"       "%STAGE%\" || goto :fail
+if exist "%ROOT%\positron_accel\bin\%CFG%\positron_accel_armv5te.dll" copy /Y "%ROOT%\positron_accel\bin\%CFG%\positron_accel_armv5te.dll" "%STAGE%\" || goto :fail
+if exist "%ROOT%\positron_accel\bin\%CFG%\positron_accel_armv6.dll"   copy /Y "%ROOT%\positron_accel\bin\%CFG%\positron_accel_armv6.dll"   "%STAGE%\" || goto :fail
+if exist "%ROOT%\positron_accel\bin\%CFG%\positron_accel_armv7.dll"   copy /Y "%ROOT%\positron_accel\bin\%CFG%\positron_accel_armv7.dll"   "%STAGE%\" || goto :fail
 copy /Y "%ROOT%\positron_app\bin\%CFG%\positron.exe"         "%STAGE%\" || goto :fail
 copy /Y "%ROOT%\test_host\bin\%CFG%\test_host.exe"         "%STAGE%\" || goto :fail
 copy /Y "%ROOT%\device_tools\bin\%CFG%\positron_process_cleanup.exe" "%STAGE%\" || goto :fail

@@ -232,6 +232,7 @@
 	<File RelativePath=".\app_url_router.c" />
 	<File RelativePath=".\app_url_router.h" />
 	<File RelativePath=".\main.c" />
+		<File RelativePath="..\compat\positron_accel_loader.c" />
 		<File RelativePath=".\positron_app.rc" />
 		<File RelativePath=".\resource.h" />
 		<File RelativePath=".\resources\en-US\controls.html" />

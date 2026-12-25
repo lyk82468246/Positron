@@ -1,0 +1,3 @@
+LIBRARY positron_accel_armv5te
+EXPORTS
+    positron_accel_query
