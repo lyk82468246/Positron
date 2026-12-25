@@ -764,6 +764,46 @@ layout_minmax_line(struct box *first,
 					b->style,
 					&content->unit_len_ctx,
 					value, unit));
+		} else if (htype == CSS_HEIGHT_SET && unit == CSS_UNIT_PCT &&
+				b->object != NULL) {
+			struct box *anc;
+			css_fixed pct;
+			int depth;
+
+			height = AUTO;
+			pct = value;
+			depth = 0;
+			for (anc = b->parent; anc != NULL && depth < 8;
+					anc = anc->parent, depth++) {
+				uint8_t ahtype;
+				css_fixed aval;
+				css_unit aunit;
+
+				if (anc->type == BOX_INLINE_CONTAINER) {
+					continue;
+				}
+				if (anc->style == NULL) {
+					break;
+				}
+				ahtype = css_computed_height(anc->style,
+						&aval, &aunit);
+				if (ahtype == CSS_HEIGHT_SET) {
+					if (aunit != CSS_UNIT_PCT) {
+						int ah = FIXTOINT(
+							css_unit_len2device_px(
+							anc->style,
+							&content->unit_len_ctx,
+							aval, aunit));
+						height = FIXTOINT(FDIV(
+							FMUL(INTTOFIX(ah), pct),
+							F_100));
+						break;
+					}
+					pct = FDIV(FMUL(pct, aval), F_100);
+					continue;
+				}
+				break;
+			}
 		} else {
 			height = AUTO;
 		}
@@ -771,9 +811,20 @@ layout_minmax_line(struct box *first,
 		if (b->object || (b->flags & REPLACE_DIM)) {
 			if (b->object) {
 				int temp_height = height;
+				int obj_max_w = INT_MAX;
+				uint8_t mwtype = css_computed_max_width(
+						b->style, &value, &unit);
+				if (mwtype == CSS_MAX_WIDTH_SET &&
+						unit != CSS_UNIT_PCT) {
+					obj_max_w = FIXTOINT(
+						css_unit_len2device_px(
+						b->style,
+						&content->unit_len_ctx,
+						value, unit));
+				}
 				layout_get_object_dimensions(b,
 						&width, &temp_height,
-						INT_MIN, INT_MAX,
+						INT_MIN, obj_max_w,
 						INT_MIN, INT_MAX);
 			}
 

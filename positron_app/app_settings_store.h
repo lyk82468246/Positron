@@ -21,13 +21,16 @@ typedef enum AppSettingsLanguage {
     APP_SETTINGS_LANGUAGE_CHINESE
 } AppSettingsLanguage;
 
-/* Application policy, copied as a single atomic preference snapshot. */
+/* Application policy, copied as a single atomic preference snapshot.
+ * viewport_scale_pct: 0=Auto (min 360 CSS px on small screens), 100=1x,
+ * 125=1.25x, 150=1.5x, 200=2x declared CSS viewport resolution. */
 typedef struct AppSettingsValues {
     char startup_url[APP_VISITS_URL_MAX];
     AppSettingsLanguage language;
     int javascript_enabled;
     int sip_auto_enabled;
     int sip_avoid_enabled;
+    int viewport_scale_pct;
 } AppSettingsValues;
 
 typedef struct AppVisitRecord {

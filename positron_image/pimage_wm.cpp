@@ -392,6 +392,183 @@ extern "C" PIMAGE_API int PImage_BitmapGetInfo(PIMAGE_BITMAP handle,
     return PIMAGE_OK;
 }
 
+static HRESULT pimage_wm_draw_scaled_fallback(pimage_bitmap *bitmap, HDC hdc,
+        const RECT *dst, int width, int height)
+{
+    IImagingFactory *factory;
+    IBitmapImage *scaled_bmp;
+    IBitmapImage *full_bmp;
+    IBitmapImage *dst_bmp;
+    IImage *tmp_image;
+    BitmapData src_bits;
+    BitmapData dst_data;
+    RECT full_rect;
+    unsigned char *dst_pixels;
+    HRESULT hr;
+    int src_w;
+    int src_h;
+    int dx;
+    int dy;
+
+    if (bitmap == NULL || bitmap->image == NULL || hdc == NULL || dst == NULL ||
+            width <= 0 || height <= 0 || width > 4096 || height > 4096 ||
+            bitmap->width <= 0 || bitmap->height <= 0) {
+        return E_INVALIDARG;
+    }
+
+    factory = NULL;
+    hr = CoCreateInstance(PIMAGE_CLSID_ImagingFactory, NULL,
+            CLSCTX_INPROC_SERVER, PIMAGE_IID_IImagingFactory,
+            (void **) &factory);
+    if (FAILED(hr) || factory == NULL) {
+        return FAILED(hr) ? hr : E_FAIL;
+    }
+
+    /* Try direct factory-scaled bitmap first; some WM6 codecs reject
+     * IImage::Draw at large downscale ratios while CreateBitmapFromImage works. */
+    scaled_bmp = NULL;
+    hr = factory->CreateBitmapFromImage(bitmap->image, (UINT) width,
+            (UINT) height, PIXFMT_32BPP_ARGB, InterpolationHintDefault,
+            &scaled_bmp);
+    if (SUCCEEDED(hr) && scaled_bmp != NULL) {
+        tmp_image = NULL;
+        hr = scaled_bmp->QueryInterface(PIMAGE_IID_IImage,
+                (void **) &tmp_image);
+        scaled_bmp->Release();
+        if (SUCCEEDED(hr) && tmp_image != NULL) {
+            hr = tmp_image->Draw(hdc, dst, NULL);
+            tmp_image->Release();
+            if (SUCCEEDED(hr)) {
+                factory->Release();
+                return S_OK;
+            }
+        }
+    }
+
+    /* WinCE imaging.dll can also fail scaled CreateBitmapFromImage when the
+     * downscale factor exceeds ~4x (for example 550x176 PNG -> 91x29 at 2x
+     * QVGA viewport scale). Decode 1:1, area-average in C, and draw 1:1. */
+    full_bmp = NULL;
+    src_w = bitmap->width;
+    src_h = bitmap->height;
+    hr = factory->CreateBitmapFromImage(bitmap->image, (UINT) src_w,
+            (UINT) src_h, PIXFMT_32BPP_ARGB, InterpolationHintDefault,
+            &full_bmp);
+    if (FAILED(hr) || full_bmp == NULL) {
+        factory->Release();
+        return FAILED(hr) ? hr : E_FAIL;
+    }
+
+    full_rect.left = 0;
+    full_rect.top = 0;
+    full_rect.right = src_w;
+    full_rect.bottom = src_h;
+    memset(&src_bits, 0, sizeof(src_bits));
+    hr = full_bmp->LockBits(&full_rect, IMGLOCK_READ, PIXFMT_32BPP_ARGB,
+            &src_bits);
+    if (FAILED(hr) || src_bits.Scan0 == NULL || src_bits.Stride == 0) {
+        full_bmp->Release();
+        factory->Release();
+        return FAILED(hr) ? hr : E_FAIL;
+    }
+
+    dst_pixels = (unsigned char *) pimage_large_alloc(
+            (size_t) width * (size_t) height * 4U);
+    if (dst_pixels == NULL) {
+        full_bmp->UnlockBits(&src_bits);
+        full_bmp->Release();
+        factory->Release();
+        return E_OUTOFMEMORY;
+    }
+
+    for (dy = 0; dy < height; dy++) {
+        int sy0 = (dy * src_h) / height;
+        int sy1 = ((dy + 1) * src_h) / height;
+        unsigned char *dst_row = dst_pixels + (size_t) dy * (size_t) width * 4U;
+
+        if (sy1 <= sy0) {
+            sy1 = sy0 + 1;
+        }
+        if (sy1 > src_h) {
+            sy1 = src_h;
+        }
+        for (dx = 0; dx < width; dx++) {
+            int sx0 = (dx * src_w) / width;
+            int sx1 = ((dx + 1) * src_w) / width;
+            unsigned long sum_a = 0;
+            unsigned long sum_r = 0;
+            unsigned long sum_g = 0;
+            unsigned long sum_b = 0;
+            unsigned long count = 0;
+            int sy;
+            int sx;
+            unsigned char out_a;
+            unsigned char out_r;
+            unsigned char out_g;
+            unsigned char out_b;
+
+            if (sx1 <= sx0) {
+                sx1 = sx0 + 1;
+            }
+            if (sx1 > src_w) {
+                sx1 = src_w;
+            }
+            for (sy = sy0; sy < sy1; sy++) {
+                const unsigned char *src_row = (const unsigned char *) src_bits.Scan0 +
+                        (ptrdiff_t) sy * (ptrdiff_t) src_bits.Stride;
+                for (sx = sx0; sx < sx1; sx++) {
+                    const unsigned char *px = src_row + sx * 4;
+                    unsigned long a = (unsigned long) px[3];
+                    sum_a += a;
+                    sum_b += (unsigned long) px[0] * a;
+                    sum_g += (unsigned long) px[1] * a;
+                    sum_r += (unsigned long) px[2] * a;
+                    count++;
+                }
+            }
+            if (count > 0 && sum_a > 0) {
+                out_a = (unsigned char) ((sum_a + count / 2U) / count);
+                out_b = (unsigned char) ((sum_b + sum_a / 2U) / sum_a);
+                out_g = (unsigned char) ((sum_g + sum_a / 2U) / sum_a);
+                out_r = (unsigned char) ((sum_r + sum_a / 2U) / sum_a);
+            } else {
+                out_a = 0;
+                out_b = 0;
+                out_g = 0;
+                out_r = 0;
+            }
+            dst_row[dx * 4 + 0] = out_b;
+            dst_row[dx * 4 + 1] = out_g;
+            dst_row[dx * 4 + 2] = out_r;
+            dst_row[dx * 4 + 3] = out_a;
+        }
+    }
+
+    full_bmp->UnlockBits(&src_bits);
+    full_bmp->Release();
+
+    memset(&dst_data, 0, sizeof(dst_data));
+    dst_data.Width = (UINT) width;
+    dst_data.Height = (UINT) height;
+    dst_data.Stride = width * 4;
+    dst_data.PixelFormat = PIXFMT_32BPP_ARGB;
+    dst_data.Scan0 = dst_pixels;
+    dst_bmp = NULL;
+    hr = factory->CreateBitmapFromBuffer(&dst_data, &dst_bmp);
+    factory->Release();
+    if (SUCCEEDED(hr) && dst_bmp != NULL) {
+        tmp_image = NULL;
+        hr = dst_bmp->QueryInterface(PIMAGE_IID_IImage, (void **) &tmp_image);
+        dst_bmp->Release();
+        if (SUCCEEDED(hr) && tmp_image != NULL) {
+            hr = tmp_image->Draw(hdc, dst, NULL);
+            tmp_image->Release();
+        }
+    }
+    pimage_large_free(dst_pixels);
+    return hr;
+}
+
 extern "C" PIMAGE_API int PImage_DrawBitmap(PIMAGE_BITMAP handle, HDC hdc,
         int x, int y, int width, int height)
 {
@@ -424,6 +601,9 @@ extern "C" PIMAGE_API int PImage_DrawBitmap(PIMAGE_BITMAP handle, HDC hdc,
     dst.right = x + width;
     dst.bottom = y + height;
     hr = bitmap->image->Draw(hdc, &dst, NULL);
+    if (FAILED(hr)) {
+        hr = pimage_wm_draw_scaled_fallback(bitmap, hdc, &dst, width, height);
+    }
     if (FAILED(hr)) {
         pimage_bitmap_set_error(PIMAGE_BITMAP_STAGE_DRAW, hr);
         return PIMAGE_ERROR_DRAW;

@@ -249,6 +249,7 @@ static int g_headless_exit_code;
 static int g_headless_done;
 static WCHAR g_headless_screenshot_path[MAX_PATH];
 static WCHAR g_headless_metrics_path[MAX_PATH];
+static int g_viewport_scale_override = -1;
 static void app_headless_complete(HWND hwnd, int committed, int timed_out);
 static unsigned long g_tab_sequence;
 static AppSettingsStore *g_settings_store;
@@ -261,6 +262,49 @@ static int g_download_picker_open;
 static AppDownloadRecord g_download_preview[APP_DOWNLOAD_TASK_MAX];
 static AppSettingsStartPage g_settings_start_page = APP_SETTINGS_START_NEWTAB;
 static AppSettingsValues g_settings_values;
+
+static int app_effective_page_dpi(int is_web_page)
+{
+    int base_dpi;
+    int pct;
+    int css_width;
+    int effective_dpi;
+
+    base_dpi = (g_dpi > 0) ? g_dpi : 96;
+    if (!is_web_page) {
+        return base_dpi;
+    }
+    pct = (g_viewport_scale_override >= 0) ?
+            g_viewport_scale_override :
+            g_settings_values.viewport_scale_pct;
+    if (pct == 0) {
+        if (g_page_width > 0) {
+            css_width = MulDiv(g_page_width, 96, base_dpi);
+            if (css_width < 360) {
+                effective_dpi = MulDiv(g_page_width, 96, 360);
+                if (effective_dpi < 36) {
+                    effective_dpi = 36;
+                }
+                if (effective_dpi > base_dpi) {
+                    effective_dpi = base_dpi;
+                }
+                return effective_dpi;
+            }
+        }
+        return base_dpi;
+    }
+    if (pct != 100 && pct != 125 && pct != 150 && pct != 200) {
+        return base_dpi;
+    }
+    effective_dpi = MulDiv(base_dpi, 100, pct);
+    if (effective_dpi < 36) {
+        effective_dpi = 36;
+    }
+    if (effective_dpi > 384) {
+        effective_dpi = 384;
+    }
+    return effective_dpi;
+}
 static int g_settings_ready;
 static int g_settings_bootstrapping;
 static DWORD g_settings_bootstrap_started;
@@ -1339,12 +1383,16 @@ static int app_scroll_to_position(HWND hwnd, int target_x, int target_y)
 
 static void app_scroll_by(HWND hwnd, int dx, int dy)
 {
+    int effective_dpi;
+
     if (app_scroll_to_position(hwnd, g_scroll_x + dx,
             g_scroll_y + dy)) {
         if (g_script != NULL) {
+            effective_dpi = app_effective_page_dpi(
+                    g_page_kind == 0 && g_runtime_app == NULL);
             (void) AppScript_NotifyScroll(g_script,
-                    MulDiv(g_scroll_x, 96, g_dpi > 0 ? g_dpi : 96),
-                    MulDiv(g_scroll_y, 96, g_dpi > 0 ? g_dpi : 96));
+                    MulDiv(g_scroll_x, 96, effective_dpi),
+                    MulDiv(g_scroll_y, 96, effective_dpi));
         }
     }
 }
@@ -1374,10 +1422,14 @@ static void app_history_bind_page(void)
 
 static void app_history_notify_scroll(void)
 {
+    int effective_dpi;
+
     if (g_script != NULL) {
+        effective_dpi = app_effective_page_dpi(
+                g_page_kind == 0 && g_runtime_app == NULL);
         (void) AppScript_NotifyScroll(g_script,
-                MulDiv(g_scroll_x, 96, g_dpi > 0 ? g_dpi : 96),
-                MulDiv(g_scroll_y, 96, g_dpi > 0 ? g_dpi : 96));
+                MulDiv(g_scroll_x, 96, effective_dpi),
+                MulDiv(g_scroll_y, 96, effective_dpi));
     }
 }
 
@@ -1828,10 +1880,34 @@ static int app_command_space(WCHAR value)
             value == L'\n' || value == L'\f' || value == L'\v';
 }
 
+static int app_command_looks_like_path(const WCHAR *text, int length)
+{
+    const WCHAR *value;
+    int i;
+
+    value = text;
+    for (i = 0; i < length; ++i) {
+        if (text[i] == L'=') {
+            value = text + i + 1;
+            length -= i + 1;
+            break;
+        }
+    }
+    if (length >= 1 && value[0] == L'\\') {
+        return 1;
+    }
+    if (length >= 3 && ((value[0] >= L'A' && value[0] <= L'Z') ||
+            (value[0] >= L'a' && value[0] <= L'z')) &&
+            value[1] == L':' && value[2] == L'\\') {
+        return 1;
+    }
+    return 0;
+}
+
 /* Read one bounded Windows command-line argument without depending on
  * CommandLineToArgvW, which is not present on every WM6 image.  Backslash-
  * quote is accepted so a JavaScript string can be passed inside a quoted
- * --eval value. */
+ * --eval value, while trailing backslashes in quoted Windows paths are kept. */
 static int app_command_line_next_arg(const WCHAR **cursor, WCHAR *output,
         int output_capacity)
 {
@@ -1856,6 +1932,17 @@ static int app_command_line_next_arg(const WCHAR **cursor, WCHAR *output,
     quoted = 0;
     while (*current != L'\0') {
         if (*current == L'\\' && current[1] == L'"') {
+            if (quoted &&
+                    (current[2] == L'\0' || app_command_space(current[2])) &&
+                    app_command_looks_like_path(output, length)) {
+                if (length + 1 >= output_capacity) {
+                    return -1;
+                }
+                output[length++] = L'\\';
+                quoted = 0;
+                current += 2;
+                continue;
+            }
             if (length + 1 >= output_capacity) {
                 return -1;
             }
@@ -2083,6 +2170,47 @@ static int app_parse_headless_window_size(const WCHAR *text,
     return 0;
 }
 
+static int app_parse_viewport_scale(const WCHAR *text, int *out_pct)
+{
+    if (text == NULL || out_pct == NULL) {
+        return 1;
+    }
+    if (app_command_ascii_equal(text, "auto") ||
+            app_command_ascii_equal(text, "0")) {
+        *out_pct = 0;
+        return 0;
+    }
+    if (app_command_ascii_equal(text, "1") ||
+            app_command_ascii_equal(text, "1x") ||
+            app_command_ascii_equal(text, "100") ||
+            app_command_ascii_equal(text, "100%")) {
+        *out_pct = 100;
+        return 0;
+    }
+    if (app_command_ascii_equal(text, "1.25") ||
+            app_command_ascii_equal(text, "1.25x") ||
+            app_command_ascii_equal(text, "125") ||
+            app_command_ascii_equal(text, "125%")) {
+        *out_pct = 125;
+        return 0;
+    }
+    if (app_command_ascii_equal(text, "1.5") ||
+            app_command_ascii_equal(text, "1.5x") ||
+            app_command_ascii_equal(text, "150") ||
+            app_command_ascii_equal(text, "150%")) {
+        *out_pct = 150;
+        return 0;
+    }
+    if (app_command_ascii_equal(text, "2") ||
+            app_command_ascii_equal(text, "2x") ||
+            app_command_ascii_equal(text, "200") ||
+            app_command_ascii_equal(text, "200%")) {
+        *out_pct = 200;
+        return 0;
+    }
+    return 1;
+}
+
 static int app_parse_startup_arguments(LPWSTR command_line,
         char *out_reference, int reference_capacity, int *out_has_reference,
         char *out_script, int script_capacity, int *out_has_script,
@@ -2118,6 +2246,7 @@ static int app_parse_startup_arguments(LPWSTR command_line,
     g_headless_done = 0;
     g_headless_screenshot_path[0] = L'\0';
     g_headless_metrics_path[0] = L'\0';
+    g_viewport_scale_override = -1;
     out_script[0] = '\0';
     out_click_selector[0] = '\0';
     *out_has_reference = 0;
@@ -2261,6 +2390,25 @@ static int app_parse_startup_arguments(LPWSTR command_line,
                 return 1;
             }
             g_headless_timeout_ms = timeout_ms;
+            continue;
+        }
+        value_result = app_command_copy_value(argument, "--viewport-scale",
+                value, sizeof(value) / sizeof(value[0]));
+        if (value_result != 0 ||
+                app_command_ascii_equal(argument, "--viewport-scale")) {
+            int scale_pct;
+
+            if (value_result < 0) {
+                return 1;
+            }
+            if (value_result == 0 && app_command_line_next_arg(&cursor, value,
+                    sizeof(value) / sizeof(value[0])) != 1) {
+                return 1;
+            }
+            if (app_parse_viewport_scale(value, &scale_pct) != 0) {
+                return 1;
+            }
+            g_viewport_scale_override = scale_pct;
             continue;
         }
         value_result=app_command_copy_value(argument,"--install",value,sizeof(value)/sizeof(value[0]));
@@ -3898,7 +4046,8 @@ static int app_relayout(void)
 #endif
         old_page_width = g_page_width;
         old_page_height = g_page_height;
-        PCore_SetDeviceViewport(g_page_width, g_page_height, g_dpi);
+        PCore_SetDeviceViewport(g_page_width, g_page_height,
+                app_effective_page_dpi(g_page_kind == 0 && g_runtime_app == NULL));
         if (g_page_kind == 0) {
             if (g_current_url[0] == '\0' ||
                     PCore_StyleDocumentEx2(g_document, NULL, g_current_url,
@@ -7213,7 +7362,8 @@ static int app_navigation_advance(HWND hwnd, AppNavigationRequest *request)
                 request->script_candidate = AppScript_CreatePending(
                         request->document_candidate, request->url,
                         history_length, history_index, 1, history_state,
-                        g_page_width, g_page_height, g_dpi,
+                        g_page_width, g_page_height,
+                        app_effective_page_dpi(request->runtime_app == NULL),
                         &script_callbacks, request->generation);
                 if (request->script_candidate != NULL) {
                     if (AppScript_BindRuntime(request->script_candidate,
@@ -7237,7 +7387,8 @@ static int app_navigation_advance(HWND hwnd, AppNavigationRequest *request)
              * a frozen bootstrap; refresh its viewport once it is usable. */
             if (request->commit_stage == APP_NAV_COMMIT_SCRIPT_EXECUTE &&
                     AppScript_NotifyResize(request->script_candidate,
-                    g_page_width, g_page_height, g_dpi) != 0) {
+                    g_page_width, g_page_height,
+                    app_effective_page_dpi(request->runtime_app == NULL)) != 0) {
                 result = -1;
             } else {
                 result = request->commit_stage == APP_NAV_COMMIT_SCRIPT_INIT ?
@@ -7276,7 +7427,8 @@ static int app_navigation_advance(HWND hwnd, AppNavigationRequest *request)
              * otherwise a freshly navigated WM6 page is styled with the
              * previous/default viewport and responsive assets (for example
              * IANA's 128px header SVG) remain on the desktop branch. */
-            PCore_SetDeviceViewport(g_page_width, g_page_height, g_dpi);
+            PCore_SetDeviceViewport(g_page_width, g_page_height,
+                    app_effective_page_dpi(request->runtime_app == NULL));
             request->resource_policy = (request->runtime_app != NULL) ?
                     PBROWSER_NAVIGATION_RESOURCE_REQUIRED :
                     PBROWSER_NAVIGATION_RESOURCE_OPTIONAL;
@@ -7341,7 +7493,8 @@ static int app_navigation_advance(HWND hwnd, AppNavigationRequest *request)
             return -1;
         }
         app_navigation_loading_phase(request, APP_LOADING_LAYOUT);
-        PCore_SetDeviceViewport(g_page_width, g_page_height, g_dpi);
+        PCore_SetDeviceViewport(g_page_width, g_page_height,
+                app_effective_page_dpi(request->runtime_app == NULL));
         if (PCore_LayoutDocument(request->document_candidate, g_page_width,
                 g_page_height) != 0) {
             return -1;
@@ -8141,9 +8294,18 @@ static int app_script_scheduling_debug_check(HWND viewport)
             g_navigation_request != request || g_document != document ||
             PCore_NodeTextContentById(request->document_candidate, "result", title,
             sizeof(title), NULL) != 0 || strcmp(title, "first")) goto done;
-    _snprintf(message, sizeof(message) - 1,
-            "if(innerWidth!==%d||innerHeight!==%d)throw 1;",
-            g_page_width, g_page_height);
+    {
+        int effective_dpi;
+        int expected_w;
+        int expected_h;
+
+        effective_dpi = app_effective_page_dpi(1);
+        expected_w = MulDiv(g_page_width, 96, effective_dpi);
+        expected_h = MulDiv(g_page_height, 96, effective_dpi);
+        _snprintf(message, sizeof(message) - 1,
+                "if(Math.abs(innerWidth-%d)>1||Math.abs(innerHeight-%d)>1)throw 1;",
+                expected_w, expected_h);
+    }
     message[sizeof(message) - 1] = '\0';
     if (AppScript_Evaluate(request->script_candidate, message,
             (int) strlen(message)) != PSCRIPT_OK) goto done;
@@ -9564,9 +9726,16 @@ static void app_headless_write_metrics(int committed, int timed_out,
 {
     char buffer[2048];
     int length;
+    int effective_dpi;
+    int css_width;
+    int css_height;
     HANDLE file;
     DWORD written;
 
+    effective_dpi = app_effective_page_dpi(
+            g_page_kind == 0 && g_runtime_app == NULL);
+    css_width = MulDiv(g_page_width, 96, effective_dpi);
+    css_height = MulDiv(g_page_height, 96, effective_dpi);
     length = _snprintf(buffer, sizeof(buffer) - 1,
             "committed=%d\r\n"
             "timed_out=%d\r\n"
@@ -9574,10 +9743,14 @@ static void app_headless_write_metrics(int committed, int timed_out,
             "url=%s\r\n"
             "viewport_width=%d\r\n"
             "viewport_height=%d\r\n"
+            "effective_dpi=%d\r\n"
+            "css_viewport_width=%d\r\n"
+            "css_viewport_height=%d\r\n"
             "document_width=%d\r\n"
             "document_height=%d\r\n",
             committed ? 1 : 0, timed_out ? 1 : 0, screenshot_rc,
             g_current_url, g_page_width, g_page_height,
+            effective_dpi, css_width, css_height,
             g_document_width, g_document_height);
     if (length < 0) {
         length = (int) sizeof(buffer) - 1;
@@ -10412,7 +10585,9 @@ static LRESULT CALLBACK app_page_window_proc(HWND hwnd, UINT message,
             }
             if (g_script != NULL) {
                 (void) AppScript_NotifyResize(g_script, g_page_width,
-                        g_page_height, g_dpi);
+                        g_page_height,
+                        app_effective_page_dpi(
+                                g_page_kind == 0 && g_runtime_app == NULL));
             }
             app_page_ensure_focus_visible(hwnd);
             InvalidateRect(hwnd, NULL, TRUE);

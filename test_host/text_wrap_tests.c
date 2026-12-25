@@ -483,6 +483,7 @@ BOOL test1396_web_layout_compat(void)
     HANDLE doc10 = NULL;
     HANDLE doc11 = NULL;
     HANDLE doc12 = NULL;
+    HANDLE doc13 = NULL;
     HDC screen = NULL;
     HDC dc = NULL;
     HBITMAP bmp = NULL;
@@ -605,10 +606,23 @@ BOOL test1396_web_layout_compat(void)
         goto done;
     }
 
-    /* 8. Pixel check: light-dark(#eeeeee,#222222) and bgcolor='#ff6600' */
+    /* 8. Pixel check: light-dark(#eeeeee,#222222) and bgcolor='#ff6600'
+     * Use a 32-bit DIB section instead of CreateCompatibleBitmap(480,640) so
+     * QVGA (240x320) WM6 devices do not fail allocating an oversize DDB. */
     screen = GetDC(NULL);
     dc = CreateCompatibleDC(screen);
-    bmp = CreateCompatibleBitmap(screen, 480, 640);
+    if (dc != NULL) {
+        BITMAPINFO bmi;
+        void *bits = NULL;
+        memset(&bmi, 0, sizeof(bmi));
+        bmi.bmiHeader.biSize = sizeof(bmi.bmiHeader);
+        bmi.bmiHeader.biWidth = 480;
+        bmi.bmiHeader.biHeight = -640;
+        bmi.bmiHeader.biPlanes = 1;
+        bmi.bmiHeader.biBitCount = 32;
+        bmi.bmiHeader.biCompression = BI_RGB;
+        bmp = CreateDIBSection(dc, &bmi, DIB_RGB_COLORS, &bits, NULL, 0);
+    }
     if (screen == NULL || dc == NULL || bmp == NULL) {
         strcpy(g_compat1396_error, "GDI surface creation failed");
         goto done;
@@ -1971,6 +1985,167 @@ BOOL test1396_web_layout_compat(void)
         }
     }
 
+    /* 20. Batch A real-site & small-screen invariants:
+     *     - LibCSS flex shorthand: flex: 0 0 54px and flex: 1 0 auto parsed
+     *       properly (shrink before basis when grow is already parsed)
+     *     - Replaced <img> with height:100% inside flex item resolves ancestor
+     *       definite height so flex centering does not shift logo off-center
+     *     - Low effective DPI viewport scaling (240x242 @ 48 DPI => 480x484
+     *       CSS viewport) triggers @media (min-width: 400px) and scales 0.5x */
+    {
+        static const char k_html13[] =
+            "<!doctype html><html><head><style>"
+            "html,body{margin:0;padding:0;background:#ffffff;}"
+            "#fbar{display:flex;width:240px;height:40px;}"
+            "#flogo{flex:0 0 54px;width:54px;height:40px;background:#ffd200;}"
+            "#finp{flex:1 0 auto;min-width:0;height:40px;background:#eeeeee;}"
+            "#fbtn{flex:0 0 60px;width:60px;height:40px;background:#4e6ef2;}"
+            "#clogo{display:flex;width:240px;height:40px;justify-content:center;}"
+            "#clogo a{display:block;height:100%;}"
+            "#clogo img{height:100%;max-width:200px;}"
+            "#mqscale{width:240px;height:20px;background:#0080ff;}"
+            "@media (min-width:400px){#mqscale{height:40px;}}"
+            "</style></head><body>"
+            "<div id='fbar'><div id='flogo'></div><div id='finp'></div><div id='fbtn'></div></div>"
+            "<div id='clogo'><a id='clink' href='#'><img id='cimg' src='http://test.local/rect8x2.bmp'></a></div>"
+            "<div id='mqscale'></div>"
+            "</body></html>";
+
+        doc13 = PCore_ParseHTML(k_html13, (unsigned int) strlen(k_html13));
+        if (doc13 == NULL) {
+            strcpy(g_compat1396_error, "doc13 parse failed");
+            goto done;
+        }
+        /* First pass: 240x242 @ 96 DPI (1x native QVGA) */
+        PCore_SetDeviceViewport(240, 242, 96);
+        if (PCore_StyleDocument(doc13, NULL) != 0 ||
+                PCore_FetchImageResources(doc13, compat1396_webp_fetch,
+                        compat1396_webp_free, NULL, NULL, NULL) != 0 ||
+                PCore_LayoutDocument(doc13, 240, 242) != 0) {
+            strcpy(g_compat1396_error, "doc13 1x layout failed");
+            goto done;
+        }
+        if (!compat1396_rect(doc13, "flogo", &x1, &y1, &w1, &h1) ||
+                !compat1396_rect(doc13, "finp", &x2, &y2, &w2, &h2) ||
+                w1 < 50 || w1 > 58 || w2 < 120 || x2 < 50) {
+            _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                    "doc13 flex:0 0 54px / 1 0 auto failed: flogo=%dx%d finp=(%d,%d %dx%d)",
+                    w1, h1, x2, y2, w2, h2);
+            goto done;
+        }
+        /* 4:1 bitmap (16x4) with height:100% of 40px => width 160px centered in 240px => x~40 */
+        if (!compat1396_rect(doc13, "cimg", &x1, &y1, &w1, &h1) ||
+                w1 < 150 || w1 > 170 || x1 < 30 || x1 > 50) {
+            _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                    "doc13 flex height:100%% img centering failed: cimg=(%d,%d %dx%d)",
+                    x1, y1, w1, h1);
+            goto done;
+        }
+        if (!compat1396_rect(doc13, "mqscale", &x1, &y1, &w1, &h1) || h1 != 20) {
+            _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                    "doc13 1x mqscale expected h=20, got %d", h1);
+            goto done;
+        }
+        /* Second pass: 240x242 @ 48 DPI (2x declared viewport => 480x484 CSS px).
+         * compat1396_rect reports CSS px (240x40 matching @media min-width:400px),
+         * while rendered device pixels scale 0.5x to ~120x20 on the 240px canvas. */
+        PCore_SetDeviceViewport(240, 242, 48);
+        if (PCore_StyleDocument(doc13, NULL) != 0 ||
+                PCore_LayoutDocument(doc13, 240, 242) != 0) {
+            strcpy(g_compat1396_error, "doc13 2x scaled layout failed");
+            goto done;
+        }
+        if (!compat1396_rect(doc13, "mqscale", &x1, &y1, &w1, &h1) ||
+                w1 < 236 || w1 > 244 || h1 < 38 || h1 > 42) {
+            _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                    "doc13 2x viewport CSSOM failed: mqscale=%dx%d (expected ~240x40 CSS px)",
+                    w1, h1);
+            goto done;
+        }
+        {
+            RECT fill13;
+            int py_mid;
+            COLORREF px_in;
+            COLORREF px_out;
+
+            fill13.left = 0; fill13.top = 0; fill13.right = 480; fill13.bottom = 640;
+            FillRect(dc, &fill13, (HBRUSH) GetStockObject(WHITE_BRUSH));
+            PCore_PaintDocument(doc13, dc, 0, 0);
+            py_mid = MulDiv(y1 + h1 / 2, 48, 96);
+            px_in = GetPixel(dc, 60, py_mid);
+            px_out = GetPixel(dc, 140, py_mid);
+            if (GetRValue(px_in) > 32 || GetBValue(px_in) < 200 ||
+                    GetRValue(px_out) < 240 || GetGValue(px_out) < 240 ||
+                    GetBValue(px_out) < 240) {
+                _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                        "doc13 2x rendered pixel scale failed at y=%d: in=0x%06lx out=0x%06lx",
+                        py_mid, (unsigned long) px_in, (unsigned long) px_out);
+                goto done;
+            }
+        }
+        PCore_SetDeviceViewport(480, 640, 96);
+
+        /* Step 20b: Verify >4x PNG downscale (512x128 RGBA PNG -> 80x20, 6.4x)
+         * succeeds cleanly on WM6 imaging.dll (m.baidu.com logo at Auto/2x). */
+        {
+            unsigned char *rgba;
+            PIMAGE_BITMAP src_bmp;
+            PIMAGE_BITMAP png_bmp;
+            unsigned char *png_data;
+            int png_len;
+            int i;
+            RECT clear_rc;
+            COLORREF px_logo;
+
+            rgba = (unsigned char *) malloc(512U * 128U * 4U);
+            src_bmp = NULL;
+            png_bmp = NULL;
+            png_data = NULL;
+            png_len = 0;
+            if (rgba == NULL) {
+                strcpy(g_compat1396_error, "doc13 png alloc failed");
+                goto done;
+            }
+            for (i = 0; i < 512 * 128; i++) {
+                rgba[i * 4 + 0] = 220; /* B */
+                rgba[i * 4 + 1] = 40;  /* G */
+                rgba[i * 4 + 2] = 20;  /* R */
+                rgba[i * 4 + 3] = 255; /* A */
+            }
+            if (PImage_CreateBitmapFromPixels(rgba, 512 * 128 * 4, 512, 128,
+                    512 * 4, PIMAGE_PIXEL_BGRA32, &src_bmp) != PIMAGE_OK ||
+                    PImage_EncodeBitmap(src_bmp, PIMAGE_ENCODE_PNG,
+                            &png_data, &png_len) != PIMAGE_OK ||
+                    PImage_CreateBitmapFromMemory((const char *) png_data,
+                            png_len, &png_bmp) != PIMAGE_OK) {
+                free(rgba);
+                if (png_data != NULL) { PImage_FreeBuffer(png_data); }
+                if (src_bmp != NULL) { PImage_FreeBitmap(src_bmp); }
+                if (png_bmp != NULL) { PImage_FreeBitmap(png_bmp); }
+                strcpy(g_compat1396_error, "doc13 512x128 PNG encode/decode failed");
+                goto done;
+            }
+            free(rgba);
+            PImage_FreeBuffer(png_data);
+            PImage_FreeBitmap(src_bmp);
+            clear_rc.left = 0; clear_rc.top = 0; clear_rc.right = 120; clear_rc.bottom = 40;
+            FillRect(dc, &clear_rc, (HBRUSH) GetStockObject(WHITE_BRUSH));
+            if (PImage_DrawBitmap(png_bmp, dc, 10, 10, 80, 20) != PIMAGE_OK) {
+                PImage_FreeBitmap(png_bmp);
+                strcpy(g_compat1396_error, "doc13 >4x PNG downscale PImage_DrawBitmap failed");
+                goto done;
+            }
+            px_logo = GetPixel(dc, 50, 20);
+            PImage_FreeBitmap(png_bmp);
+            if (GetBValue(px_logo) < 160 || GetRValue(px_logo) > 80) {
+                _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                        "doc13 >4x PNG downscale pixel mismatch: 0x%06lx",
+                        (unsigned long) px_logo);
+                goto done;
+            }
+        }
+    }
+
     ok = 1;
 
 done:
@@ -1978,6 +2153,7 @@ done:
     if (bmp != NULL) { DeleteObject(bmp); }
     if (dc != NULL) { DeleteDC(dc); }
     if (screen != NULL) { ReleaseDC(NULL, screen); }
+    if (doc13 != NULL) { PCore_FreeDocument(doc13); }
     if (doc12 != NULL) { PCore_FreeDocument(doc12); }
     if (doc11 != NULL) { PCore_FreeDocument(doc11); }
     if (doc10 != NULL) { PCore_FreeDocument(doc10); }

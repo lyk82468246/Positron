@@ -22,13 +22,18 @@ static int app_settings_services_json(const AppSettingsValues *values,
     AppSettingsValues normalized;
     const unsigned char *cursor;
     const char *language;
+    const char *vscale;
     unsigned int byte;
     unsigned long length;
 
-    if (capacity < 192 || AppSettingsValues_Normalize(values, &normalized) !=
+    if (capacity < 224 || AppSettingsValues_Normalize(values, &normalized) !=
             APP_SETTINGS_OK) return 0;
     language = normalized.language == APP_SETTINGS_LANGUAGE_CHINESE ? "zh-CN" :
             (normalized.language == APP_SETTINGS_LANGUAGE_ENGLISH ? "en-US" : "system");
+    vscale = normalized.viewport_scale_pct == 100 ? "100" :
+            (normalized.viewport_scale_pct == 125 ? "125" :
+            (normalized.viewport_scale_pct == 150 ? "150" :
+            (normalized.viewport_scale_pct == 200 ? "200" : "auto")));
     strcpy(output, "{\"startupPage\":\"");
     length = (unsigned long) strlen(output);
     cursor = (const unsigned char *) normalized.startup_url;
@@ -36,7 +41,7 @@ static int app_settings_services_json(const AppSettingsValues *values,
         byte = *cursor++;
         /* Reserve the entire fixed suffix before admitting any byte. A
          * write that cannot return its snapshot must fail BEFORE enqueue. */
-        if (length + 6 + 192 >= capacity) return 0;
+        if (length + 6 + 224 >= capacity) return 0;
         if (byte < 0x20 || byte == '\\' || byte == '"') {
             _snprintf(output + length, capacity - length, "\\u%04x", byte);
             length += 6;
@@ -44,10 +49,12 @@ static int app_settings_services_json(const AppSettingsValues *values,
     }
     _snprintf(output + length, capacity - length,
             "\",\"language\":\"%s\",\"javascriptEnabled\":%s,"
-            "\"sipAutoEnabled\":%s,\"sipAvoidEnabled\":%s}", language,
+            "\"sipAutoEnabled\":%s,\"sipAvoidEnabled\":%s,"
+            "\"viewportScale\":\"%s\"}", language,
             normalized.javascript_enabled ? "true" : "false",
             normalized.sip_auto_enabled ? "true" : "false",
-            normalized.sip_avoid_enabled ? "true" : "false");
+            normalized.sip_avoid_enabled ? "true" : "false",
+            vscale);
     output[capacity - 1] = '\0';
     return 1;
 }
@@ -102,23 +109,41 @@ static int app_settings_services_params(const PBrowserServiceRequest *request,
                 }
             }
         } else if (strcmp(request->method, "settings.write") == 0 &&
-                (PJson_GetObjectSize(root) == 3 || PJson_GetObjectSize(root) == 5)) {
+                (PJson_GetObjectSize(root) == 3 ||
+                 PJson_GetObjectSize(root) == 5 ||
+                 PJson_GetObjectSize(root) == 6)) {
             int sip_auto;
             int sip_avoid;
             int has_sip;
+            int has_vscale;
+            const char *vscale_str;
+            int vscale_pct;
+            int obj_size = PJson_GetObjectSize(root);
 
             value = PJson_GetString(root, "startupPage");
             url = PJson_GetString(root, "language");
             index = PJson_GetBool(root, "javascriptEnabled");
-            has_sip = PJson_GetObjectSize(root) == 5;
+            has_sip = (obj_size == 5 || obj_size == 6);
+            has_vscale = (obj_size == 6);
             sip_auto = has_sip ? PJson_GetBool(root, "sipAutoEnabled") : 1;
             sip_avoid = has_sip ? PJson_GetBool(root, "sipAvoidEnabled") : 1;
+            vscale_str = has_vscale ? PJson_GetString(root, "viewportScale") : "auto";
+            vscale_pct = -1;
+            if (vscale_str != NULL) {
+                if (!strcmp(vscale_str, "auto")) vscale_pct = 0;
+                else if (!strcmp(vscale_str, "100")) vscale_pct = 100;
+                else if (!strcmp(vscale_str, "125")) vscale_pct = 125;
+                else if (!strcmp(vscale_str, "150")) vscale_pct = 150;
+                else if (!strcmp(vscale_str, "200")) vscale_pct = 200;
+            }
             if (value != NULL && strlen(value) < APP_HOST_URL_MAX &&
-                    url != NULL && index >= 0 && sip_auto >= 0 && sip_avoid >= 0) {
+                    url != NULL && index >= 0 && sip_auto >= 0 &&
+                    sip_avoid >= 0 && vscale_pct >= 0) {
                 strcpy(values->startup_url, value);
                 values->javascript_enabled = index;
                 values->sip_auto_enabled = sip_auto;
                 values->sip_avoid_enabled = sip_avoid;
+                values->viewport_scale_pct = vscale_pct;
                 if (!strcmp(url, "system")) values->language = APP_SETTINGS_LANGUAGE_SYSTEM;
                 else if (!strcmp(url, "en-US")) values->language = APP_SETTINGS_LANGUAGE_ENGLISH;
                 else if (!strcmp(url, "zh-CN")) values->language = APP_SETTINGS_LANGUAGE_CHINESE;

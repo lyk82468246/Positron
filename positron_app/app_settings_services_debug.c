@@ -140,7 +140,8 @@ int AppSettingsServices_DebugCheck(void)
     APP_SERVICES_CHECK(AppSettingsServices_Pump(&a, &delivered) ==
             APP_SETTINGS_SERVICES_OK && delivered == 1 &&
             app_services_debug_js(session_a, "calls.length===1&&calls[0][0]&&"
-            "calls[0][1].startupPage==='positron://newtab'"));
+            "calls[0][1].startupPage==='positron://newtab'&&"
+            "calls[0][1].viewportScale==='auto'"));
     phase = 2;
     APP_SERVICES_CHECK(app_services_debug_js(session_a,
             "var bad=[['sql',{}],['settings.read',null],['settings.read',{sql:'SELECT 1'}],"

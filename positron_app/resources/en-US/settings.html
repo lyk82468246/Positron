@@ -14,6 +14,11 @@
 <div class="field-hint">Language changes take effect after restart.</div>
 </div>
 <div class="field">
+<label class="field-label" for="settings-viewport-scale">Web viewport scale</label>
+<select id="settings-viewport-scale" class="full-ctl" disabled><option id="settings-vscale-auto" value="auto">Auto (min 360px)</option><option id="settings-vscale-100" value="100">1x (Native)</option><option id="settings-vscale-125" value="125">1.25x</option><option id="settings-vscale-150" value="150">1.5x</option><option id="settings-vscale-200" value="200">2x</option></select>
+<div class="field-hint">Declares a wider CSS viewport to web pages (for example 2x = 480px on a 240px screen) and scales them to fit.</div>
+</div>
+<div class="field">
 <div class="check-row"><input id="settings-javascript" type="checkbox" disabled><label for="settings-javascript">Enable JavaScript on web pages</label></div>
 <div class="check-row"><input id="settings-sip-auto" type="checkbox" disabled><label for="settings-sip-auto">Auto-show/hide on-screen keyboard (SIP)</label></div>
 <div class="check-row"><input id="settings-sip-avoid" type="checkbox" disabled><label for="settings-sip-avoid">Scroll focused input above keyboard</label></div>
@@ -39,15 +44,20 @@
     var choice = document.getElementById('settings-startup');
     var button = document.getElementById('settings-save');
     var language = document.getElementById('settings-language');
+    var vscale = document.getElementById('settings-viewport-scale');
     var javascript = document.getElementById('settings-javascript');
     var sipAuto = document.getElementById('settings-sip-auto');
     var sipAvoid = document.getElementById('settings-sip-avoid');
     var status = document.getElementById('settings-status');
     var busy = true;
+    function vscaleIndex(v) {
+        return v === '100' ? 1 : (v === '125' ? 2 : (v === '150' ? 3 : (v === '200' ? 4 : 0)));
+    }
     function enable() {
         busy = false;
         choice.removeAttribute('disabled');
         language.removeAttribute('disabled');
+        vscale.removeAttribute('disabled');
         javascript.removeAttribute('disabled');
         sipAuto.removeAttribute('disabled');
         sipAvoid.removeAttribute('disabled');
@@ -58,19 +68,21 @@
         busy = true;
         choice.setAttribute('disabled', '');
         language.setAttribute('disabled', '');
+        vscale.setAttribute('disabled', '');
         javascript.setAttribute('disabled', '');
         sipAuto.setAttribute('disabled', '');
         sipAvoid.setAttribute('disabled', '');
         button.setAttribute('disabled', '');
         status.textContent = 'Saving...';
         try {
-            PositronServices.request('settings.write', {startupPage: choice.value, language: language.value, javascriptEnabled: javascript.checked, sipAutoEnabled: sipAuto.checked, sipAvoidEnabled: sipAvoid.checked}, function (ok, value) {
+            PositronServices.request('settings.write', {startupPage: choice.value, language: language.value, javascriptEnabled: javascript.checked, sipAutoEnabled: sipAuto.checked, sipAvoidEnabled: sipAvoid.checked, viewportScale: vscale.value}, function (ok, value) {
                 if (ok) {
                     choice.value = value.startupPage;
+                    vscale.selectedIndex = vscaleIndex(value.viewportScale);
                     sipAuto.checked = value.sipAutoEnabled;
                     sipAvoid.checked = value.sipAvoidEnabled;
                 }
-                status.textContent = ok ? 'Saved. Home and keyboard options apply now; language after restart; JavaScript on later web navigations.' : 'Save failed. Previous preferences retained.';
+                status.textContent = ok ? 'Saved. Home, viewport scale and keyboard options apply now; language after restart; JavaScript on later web navigations.' : 'Save failed. Previous preferences retained.';
                 enable();
             });
         } catch (error) { status.textContent = 'Invalid settings or storage unavailable. Previous preferences retained.'; enable(); }
@@ -80,6 +92,7 @@
             if (!ok) { status.textContent = 'Cannot read preferences. Existing file retained.'; return; }
             choice.value = value.startupPage;
             language.selectedIndex = value.language === 'zh-CN' ? 2 : (value.language === 'en-US' ? 1 : 0);
+            vscale.selectedIndex = vscaleIndex(value.viewportScale);
             javascript.checked = value.javascriptEnabled;
             sipAuto.checked = value.sipAutoEnabled;
             sipAvoid.checked = value.sipAvoidEnabled;

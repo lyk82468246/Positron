@@ -110,6 +110,15 @@ static const char g_preferences_ui_read_sql[] =
 static const char g_preferences_ui_write_sql[] =
     "UPDATE app_preferences_ui SET sip_auto_enabled=?1,sip_avoid_enabled=?2 WHERE id=1";
 
+static const char g_preferences_viewport_schema[] =
+    "CREATE TABLE app_preferences_viewport (id INTEGER PRIMARY KEY CHECK(id=1),"
+    "viewport_scale_pct INTEGER NOT NULL CHECK(viewport_scale_pct IN (0,100,125,150,200)));"
+    "INSERT INTO app_preferences_viewport VALUES(1,0);";
+static const char g_preferences_viewport_read_sql[] =
+    "SELECT viewport_scale_pct FROM app_preferences_viewport WHERE id=1";
+static const char g_preferences_viewport_write_sql[] =
+    "UPDATE app_preferences_viewport SET viewport_scale_pct=?1 WHERE id=1";
+
 static const char g_visits_exists_sql[] =
     "SELECT count(*) FROM sqlite_master WHERE type='table' "
     "AND name='app_visits'";
@@ -225,6 +234,12 @@ void AppSettingsValues_Default(AppSettingsValues *values)
     values->javascript_enabled = 1;
     values->sip_auto_enabled = 1;
     values->sip_avoid_enabled = 1;
+    values->viewport_scale_pct = 0;
+}
+
+static int app_settings_viewport_scale_valid(int pct)
+{
+    return pct == 0 || pct == 100 || pct == 125 || pct == 150 || pct == 200;
 }
 
 int AppSettingsValues_Normalize(const AppSettingsValues *input,
@@ -242,6 +257,7 @@ int AppSettingsValues_Normalize(const AppSettingsValues *input,
             (input->javascript_enabled != 0 && input->javascript_enabled != 1) ||
             (input->sip_auto_enabled != 0 && input->sip_auto_enabled != 1) ||
             (input->sip_avoid_enabled != 0 && input->sip_avoid_enabled != 1) ||
+            !app_settings_viewport_scale_valid(input->viewport_scale_pct) ||
             !app_visits_input(input->startup_url, APP_VISITS_URL_MAX, 1))
         return APP_SETTINGS_INVALID;
     normalized = *input;
@@ -402,6 +418,7 @@ static void app_settings_read(AppSettingsDbApi *api, PDbHandle db,
     __int64 javascript;
     __int64 sip_auto;
     __int64 sip_avoid;
+    __int64 viewport_scale;
     int bytes;
     int rc;
 
@@ -461,6 +478,29 @@ static void app_settings_read(AppSettingsDbApi *api, PDbHandle db,
     } else {
         values.sip_auto_enabled = (int) sip_auto;
         values.sip_avoid_enabled = (int) sip_avoid;
+    }
+    if (result->result == APP_SETTINGS_OK) {
+        rc = api->step(statement);
+        if (rc == PDB_STEP_ROW) result->result = APP_SETTINGS_BAD_DATA;
+        else if (rc != PDB_STEP_DONE) app_settings_db_failure(api, db, rc, result);
+    }
+    app_settings_finish_statement(api, db, statement, result);
+    if (result->result != APP_SETTINGS_OK) return;
+    statement = NULL;
+    rc = api->prepare(db, g_preferences_viewport_read_sql, &statement);
+    if (rc == PDB_OK) rc = api->step(statement);
+    if (rc != PDB_STEP_ROW) {
+        if (rc == PDB_STEP_DONE) result->result = APP_SETTINGS_BAD_DATA;
+        else app_settings_db_failure(api, db, rc, result);
+        app_settings_finish_statement(api, db, statement, result);
+        return;
+    }
+    viewport_scale = api->column_int(statement, 0);
+    if (api->column_type(statement, 0) != PDB_VALUE_INTEGER ||
+            !app_settings_viewport_scale_valid((int) viewport_scale)) {
+        result->result = APP_SETTINGS_BAD_DATA;
+    } else {
+        values.viewport_scale_pct = (int) viewport_scale;
         if (AppSettingsValues_Normalize(&values, &normalized) != APP_SETTINGS_OK ||
                 strcmp(values.startup_url, normalized.startup_url))
             result->result = APP_SETTINGS_BAD_DATA;
@@ -481,7 +521,7 @@ static unsigned int app_settings_probe_tables(AppSettingsDbApi *api, PDbHandle d
         "SELECT name FROM sqlite_master WHERE type='table' AND name IN ("
         "'app_settings','app_visits','app_preferences','app_downloads',"
         "'app_installs','app_update_attempts','app_update_revisions',"
-        "'app_preferences_ui')";
+        "'app_preferences_ui','app_preferences_viewport')";
     PDbStmtHandle statement;
     unsigned int mask;
     int rc;
@@ -518,6 +558,7 @@ static unsigned int app_settings_probe_tables(AppSettingsDbApi *api, PDbHandle d
             else if (bytes == 19 && !memcmp(name, "app_update_attempts", 19)) mask |= 32U;
             else if (bytes == 20 && !memcmp(name, "app_update_revisions", 20)) mask |= 64U;
             else if (bytes == 18 && !memcmp(name, "app_preferences_ui", 18)) mask |= 128U;
+            else if (bytes == 24 && !memcmp(name, "app_preferences_viewport", 24)) mask |= 256U;
         }
     } else {
         app_settings_db_failure(api, db, rc, result);
@@ -539,6 +580,7 @@ static void app_settings_initialize(AppSettingsDbApi *api, PDbHandle db,
     int attempts_exist;
     int revisions_exist;
     int preferences_ui_exist;
+    int preferences_viewport_exist;
     int rc;
 
     (void) g_settings_exists_sql;
@@ -555,6 +597,7 @@ static void app_settings_initialize(AppSettingsDbApi *api, PDbHandle db,
     attempts_exist = (tables & 32U) != 0;
     revisions_exist = (tables & 64U) != 0;
     preferences_ui_exist = (tables & 128U) != 0;
+    preferences_viewport_exist = (tables & 256U) != 0;
     if (attempts_exist != revisions_exist || (attempts_exist && !installs_exist)) {
         result->result=APP_SETTINGS_BAD_DATA; return;
     }
@@ -562,12 +605,14 @@ static void app_settings_initialize(AppSettingsDbApi *api, PDbHandle db,
             (downloads_exist && (!exists || !visits_exist || !preferences_exist)) ||
             (installs_exist && (!exists || !visits_exist || !preferences_exist || !downloads_exist)) ||
             (preferences_ui_exist && (!exists || !visits_exist || !preferences_exist ||
-             !downloads_exist || !installs_exist || !attempts_exist))) {
+             !downloads_exist || !installs_exist || !attempts_exist)) ||
+            (preferences_viewport_exist && !preferences_ui_exist)) {
         result->result = APP_SETTINGS_BAD_DATA;
         return;
     }
     /* One migration sequence, no private DB metadata access. Legacy row and
-     * visits remain intact; v3 adds the atomic preference snapshot; v7 adds UI SIP prefs. */
+     * visits remain intact; v3 adds the atomic preference snapshot; v7 adds UI SIP prefs;
+     * v8 adds web viewport resolution scale. */
     if (exists) {
         app_settings_read_legacy(api, db, result);
         if (result->result != APP_SETTINGS_OK) return;
@@ -595,14 +640,21 @@ static void app_settings_initialize(AppSettingsDbApi *api, PDbHandle db,
         }
         strcat(script,g_preferences_ui_schema);
     }
-    rc = api->migration(db, 7, script);
+    if (!preferences_viewport_exist) {
+        if (strlen(script)+strlen(g_preferences_viewport_schema)>=sizeof(script)) {
+            result->result=APP_SETTINGS_BAD_DATA; return;
+        }
+        strcat(script,g_preferences_viewport_schema);
+    }
+    rc = api->migration(db, 8, script);
     if (rc != PDB_OK) {
         app_settings_db_failure(api, db, rc, result);
         return;
     }
     tables = app_settings_probe_tables(api, db, result);
     if (result->result != APP_SETTINGS_OK) return;
-    if ((tables & (16U | 32U | 64U | 128U)) != (16U | 32U | 64U | 128U)) {
+    if ((tables & (16U | 32U | 64U | 128U | 256U)) !=
+            (16U | 32U | 64U | 128U | 256U)) {
         result->result = APP_SETTINGS_BAD_DATA;
         return;
     }
@@ -933,6 +985,14 @@ static void app_settings_save(AppSettingsDbApi *api, PDbHandle db,
         app_settings_finish_statement(api, db, statement, result);
         statement = NULL;
     }
+    if (result->result == APP_SETTINGS_OK && job->full_values) {
+        rc = api->prepare(db, g_preferences_viewport_write_sql, &statement);
+        if (rc == PDB_OK) rc = api->bind_int(statement, 1, job->values.viewport_scale_pct);
+        if (rc == PDB_OK) rc = api->step(statement);
+        if (rc != PDB_STEP_DONE) app_settings_db_failure(api, db, rc, result);
+        app_settings_finish_statement(api, db, statement, result);
+        statement = NULL;
+    }
     if (result->result == APP_SETTINGS_OK) {
         /* Detect a missing/malformed row or a no-op UPDATE before COMMIT. */
         app_settings_read(api, db, result);
@@ -942,7 +1002,8 @@ static void app_settings_save(AppSettingsDbApi *api, PDbHandle db,
                 (result->values.language != job->values.language ||
                  result->values.javascript_enabled != job->values.javascript_enabled ||
                  result->values.sip_auto_enabled != job->values.sip_auto_enabled ||
-                 result->values.sip_avoid_enabled != job->values.sip_avoid_enabled)) ||
+                 result->values.sip_avoid_enabled != job->values.sip_avoid_enabled ||
+                 result->values.viewport_scale_pct != job->values.viewport_scale_pct)) ||
                 (!job->full_values && result->start_page != job->start_page)))
             result->result = APP_SETTINGS_BAD_DATA;
     }
