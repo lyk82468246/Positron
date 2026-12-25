@@ -67,7 +67,8 @@ static PositronAccelMode g_startup_accel_mode = POSITRON_ACCEL_MODE_AUTO;
 #define APP_FOCUS_ID_MAX        APP_HOST_FOCUS_ID_MAX
 #define APP_FOCUS_MAX           APP_HOST_FOCUS_MAX
 #define APP_PAGE_CLASS_NAME     L"PositronBrowserPage"
-#define APP_CORE_FOCUS_FLAGS    PCORE_FOCUS_FLAG_INCLUDE_FILE
+#define APP_CORE_FOCUS_FLAGS \
+        (PCORE_FOCUS_FLAG_INCLUDE_FILE | PCORE_FOCUS_FLAG_VISUAL_BOX)
 
 #define APP_ADDRESS_PADDING      2
 #define APP_COMMAND_FALLBACK_HEIGHT 26
@@ -510,16 +511,145 @@ static LRESULT CALLBACK app_page_window_proc(HWND hwnd, UINT message,
 #endif
 
 static const char g_app_css[] =
-        "body{margin:12px;font-family:sans-serif;font-size:14px;"
-        "color:#202020;background:#ffffff}"
-        "h1{font-size:22px;color:#173b64;margin:0 0 8px 0}"
-        "h2{font-size:17px;color:#28527a;margin:14px 0 6px 0}"
+        "body{margin:0;padding:0 0 12px 0;font-family:sans-serif;font-size:13px;"
+        "line-height:1.45;color:#172331;background:#eef2f6}"
         "p{margin:0 0 8px 0}"
-        "a{color:#0000ee;text-decoration:underline}"
-        "a:focus{color:#000080;background-color:#cce8ff}"
-        "a:hover{color:#800000}"
-        "body.internal a{display:block}"
-        "body.internal .history-entry{overflow-wrap:break-word;margin:0 0 8px 0}";
+        "strong{color:#102338}"
+        "a{color:#1a5fb4;text-decoration:none}"
+        "a:hover{color:#0f3f7a;text-decoration:underline}"
+        "a:focus{color:#0b2d56;background-color:#d8e9fc}"
+        ".hero{background:#162d47;color:#ffffff;padding:10px 10px 9px 10px;"
+        "border-bottom:3px solid #2e77c7;margin:0 0 8px 0}"
+        ".hero-row{display:flex;align-items:center;gap:8px;margin:0 0 3px 0}"
+        ".hero-title{font-size:18px;font-weight:bold;color:#ffffff;margin:0;"
+        "line-height:1.2}"
+        ".hero-sub{font-size:12px;color:#c3d8ee;margin:0;line-height:1.35}"
+        ".hero-nav{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0 0 0}"
+        ".hero-nav a{display:block;flex:1;text-align:center;padding:6px 8px;"
+        "background:#224267;color:#ffffff;border:1px solid #416d9e;"
+        "font-size:12px;font-weight:bold;text-decoration:none}"
+        ".hero-nav a:hover{background:#2c5482;color:#ffffff;text-decoration:none}"
+        ".hero-nav a:focus{background:#ffffff;color:#162d47;"
+        "border-color:#8ec0f5;text-decoration:none}"
+        ".page-head{background:#ffffff;padding:8px 10px;"
+        "border-bottom:1px solid #cfd9e4;border-left:4px solid #1a5fb4;"
+        "margin:0 0 8px 0}"
+        ".page-kicker{font-size:10px;font-weight:bold;color:#1a5fb4;"
+        "margin:0 0 1px 0;line-height:1.2}"
+        ".page-head h1{font-size:17px;font-weight:bold;color:#13263d;"
+        "margin:0;line-height:1.25}"
+        ".page-lead{font-size:12px;color:#526478;margin:3px 0 0 0;line-height:1.35}"
+        ".wrap{padding:0 8px}"
+        "h1{font-size:18px;font-weight:bold;color:#13263d;margin:0 0 6px 0}"
+        "h2{font-size:12px;font-weight:bold;color:#465b73;margin:10px 0 5px 0;"
+        "padding:0 0 3px 0;border-bottom:1px solid #d5dfe9}"
+        ".card{background:#ffffff;border:1px solid #d3dde8;padding:8px 9px;"
+        "margin:0 0 8px 0}"
+        ".card p:last-child{margin-bottom:0}"
+        ".tip-card{background:#f2f6fb;border:1px solid #c9daec;"
+        "border-left:3px solid #1a5fb4;padding:7px 9px;margin:0 0 8px 0;"
+        "font-size:12px;color:#273b52;line-height:1.4}"
+        ".tip-card p:last-child{margin-bottom:0}"
+        ".note-card{background:#f7f9fc;border:1px solid #d8e0ea;"
+        "padding:7px 9px;margin:0 0 8px 0;font-size:11px;color:#526478;"
+        "line-height:1.4}"
+        ".note-card p{margin:0 0 5px 0}"
+        ".note-card p:last-child{margin-bottom:0}"
+        ".status-box{background:#f2f6fb;border:1px solid #ccdbed;"
+        "padding:6px 8px;margin:6px 0 0 0;font-size:12px;color:#1f3d5e;"
+        "line-height:1.35;overflow-wrap:break-word}"
+        ".err-box{background:#fdf4f4;border:1px solid #e4bcbc;"
+        "padding:6px 8px;margin:0 0 8px 0;font-size:12px;color:#8e1e1e;"
+        "line-height:1.35}"
+        ".card .err-box{margin:6px 0 0 0}"
+        ".status-empty{margin:0;padding:0}"
+        ".empty-box{background:#ffffff;border:1px solid #d3dde8;"
+        "padding:11px 9px;margin:0 0 8px 0;font-size:12px;color:#5b6d80;"
+        "text-align:center}"
+        ".kv-card{background:#ffffff;border:1px solid #d3dde8;margin:0 0 8px 0}"
+        ".kv-row{padding:6px 9px;border-bottom:1px solid #e7edf3;"
+        "font-size:12px;line-height:1.35;overflow-wrap:break-word}"
+        ".kv-row:last-child{border-bottom:0}"
+        ".kv-k{color:#5a6c80;font-weight:bold}"
+        ".kv-v{color:#162230}"
+        ".kv-note{padding:6px 9px;background:#f7f9fc;"
+        "border-bottom:1px solid #e7edf3;font-size:11px;color:#5a6c80;"
+        "line-height:1.35}"
+        ".btn-row{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 0 0}"
+        "a.btn,button.btn{display:block;padding:6px 6px;font-size:12px;"
+        "font-weight:bold;text-align:center;text-decoration:none;"
+        "border:1px solid #bfd0e2;background:#f3f7fb;color:#183a63;"
+        "line-height:1.3;box-sizing:border-box}"
+        ".btn-row a.btn,.btn-row button.btn{flex:1}"
+        "a.btn:hover{background:#e5effa;color:#0f3460;border-color:#98b7da;"
+        "text-decoration:none}"
+        "a.btn:focus{background:#d4e7fc;color:#0a2a52;border-color:#1a5fb4;"
+        "text-decoration:none}"
+        "a.btn-primary,button.btn-primary{background:#1a5fb4;color:#ffffff;"
+        "border:1px solid #144a8e}"
+        "a.btn-primary:hover{background:#154f96;color:#ffffff;"
+        "border-color:#0f3b73;text-decoration:none}"
+        "a.btn-primary:focus{background:#0e3d78;color:#ffffff;"
+        "border-color:#072347;text-decoration:none}"
+        "a.btn-danger{background:#fdf4f4;color:#a32424;border:1px solid #e4bcbc}"
+        "a.btn-danger:hover{background:#fbe6e6;color:#821919;"
+        "border-color:#d49898;text-decoration:none}"
+        "a.btn-danger:focus{background:#f8d4d4;color:#6e1111;"
+        "border-color:#a32424;text-decoration:none}"
+        ".btn-full{width:100%;margin:6px 0 0 0}"
+        ".nav-grid{display:flex;flex-wrap:wrap;justify-content:space-between;"
+        "gap:6px;margin:0 0 8px 0}"
+        ".nav-grid a{display:block;width:48%;box-sizing:border-box;"
+        "padding:7px 8px;background:#ffffff;border:1px solid #cfdbe7;"
+        "border-left:3px solid #2e77c7;color:#16314f;font-size:12px;"
+        "font-weight:bold;text-decoration:none;line-height:1.25}"
+        ".nav-grid a:hover{background:#eef5fd;border-color:#9cbce0;"
+        "border-left-color:#1a5fb4;color:#0d2c52;text-decoration:none}"
+        ".nav-grid a:focus{background:#d8e9fc;border-color:#1a5fb4;"
+        "border-left-color:#0d3b75;color:#082242;text-decoration:none}"
+        ".nav-grid a.nav-cur{background:#e9f1fb;border-color:#9abae0;"
+        "border-left-color:#162d47;color:#162d47}"
+        ".field{margin:0 0 8px 0}"
+        ".field:last-child{margin-bottom:0}"
+        ".field-label{display:block;font-size:12px;font-weight:bold;"
+        "color:#273b52;margin:0 0 3px 0}"
+        ".field-hint{font-size:11px;color:#5c6e82;margin:4px 0 0 0;"
+        "line-height:1.35}"
+        ".check-row{padding:6px 0;border-top:1px solid #e8eef4;"
+        "font-size:12px;color:#172331;line-height:1.35}"
+        ".check-row:first-child{border-top:0;padding-top:2px}"
+        ".check-row label{margin-left:4px}"
+        ".full-ctl{width:100%;box-sizing:border-box}"
+        ".input-ctl{border:1px solid #b5c4d6;background:#ffffff;color:#172331}"
+        ".editor-box{border:1px solid #b9c9da;background:#fafcfe;"
+        "padding:6px 8px;margin:4px 0 6px 0}"
+        "body.internal .history-entry{overflow-wrap:break-word;"
+        "background:#ffffff;border:1px solid #d3dde8;padding:7px 9px;"
+        "margin:0 0 7px 0}"
+        ".rec-title{font-size:13px;font-weight:bold;color:#162230;"
+        "margin:0 0 2px 0;line-height:1.3}"
+        ".rec-title a{display:block;color:#144d94;text-decoration:none;"
+        "padding:2px 0}"
+        ".rec-title a:hover{color:#0c3569;text-decoration:underline}"
+        ".rec-title a:focus{background:#d8e9fc;color:#082242;text-decoration:none}"
+        ".rec-url{font-size:11px;color:#53667a;margin:0 0 2px 0;"
+        "line-height:1.3;overflow-wrap:break-word}"
+        ".rec-time{font-size:11px;color:#6c7d90;margin:0 0 3px 0;"
+        "line-height:1.25}"
+        ".rec-status{font-size:11px;color:#2c4663;background:#f3f6fa;"
+        "border:1px solid #dce4ee;padding:3px 6px;margin:3px 0 0 0;"
+        "line-height:1.3}"
+        ".rec-temp{font-size:11px;color:#6a5218;background:#fdf8ea;"
+        "border:1px solid #e6d5a3;padding:3px 6px;margin:3px 0 0 0;"
+        "line-height:1.3}"
+        ".rec-actions{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 0 0}"
+        ".rec-actions a{flex:1}"
+        ".session-item{display:block;padding:6px 9px;background:#ffffff;"
+        "border:1px solid #d3dde8;margin:0 0 6px 0;font-size:12px;"
+        "overflow-wrap:break-word;color:#2c4259}"
+        ".session-item a{display:block;color:#144d94;font-weight:bold;"
+        "text-decoration:none}"
+        ".session-item a:focus{background:#d8e9fc;color:#082242}";
 
 static void app_copy_text(char *target, int target_capacity,
         const char *source)
@@ -9184,30 +9314,52 @@ static void app_paint_page_contents(HDC dc, const RECT *client,
             draw_focus = 1;
         }
         if (draw_focus) {
-            focus_rect.left = focus_info.x - g_scroll_x - 2;
-            focus_rect.top = focus_info.y - g_scroll_y - 2;
-            focus_rect.right = focus_info.x + focus_info.width -
-                    g_scroll_x + 2;
-            focus_rect.bottom = focus_info.y + focus_info.height -
-                    g_scroll_y + 2;
-            {
-                HPEN pen;
-                HGDIOBJ old_pen;
-                HGDIOBJ old_brush;
+            int outset;
+            int thickness;
+            HBRUSH brush;
+            RECT edge;
 
-                pen = CreatePen(PS_SOLID, 1, app_focus_ring_color());
-                if (pen != NULL) {
-                    old_pen = SelectObject(dc, pen);
-                    old_brush = SelectObject(dc,
-                            GetStockObject(HOLLOW_BRUSH));
-                    Rectangle(dc, focus_rect.left, focus_rect.top,
-                            focus_rect.right, focus_rect.bottom);
-                    SelectObject(dc, old_brush);
-                    SelectObject(dc, old_pen);
-                    DeleteObject(pen);
-                } else {
-                    DrawFocusRect(dc, &focus_rect);
+            outset = app_scale_dpi(1);
+            thickness = app_scale_dpi(2);
+            focus_rect.left = focus_info.x - g_scroll_x - outset;
+            focus_rect.top = focus_info.y - g_scroll_y - outset;
+            focus_rect.right = focus_info.x + focus_info.width -
+                    g_scroll_x + outset;
+            focus_rect.bottom = focus_info.y + focus_info.height -
+                    g_scroll_y + outset;
+            brush = CreateSolidBrush(app_focus_ring_color());
+            if (brush != NULL) {
+                edge.left = focus_rect.left;
+                edge.top = focus_rect.top;
+                edge.right = focus_rect.right;
+                edge.bottom = focus_rect.top + thickness;
+                FillRect(dc, &edge, brush);
+
+                edge.left = focus_rect.left;
+                edge.top = focus_rect.bottom - thickness;
+                edge.right = focus_rect.right;
+                edge.bottom = focus_rect.bottom;
+                FillRect(dc, &edge, brush);
+
+                edge.left = focus_rect.left;
+                edge.top = focus_rect.top + thickness;
+                edge.right = focus_rect.left + thickness;
+                edge.bottom = focus_rect.bottom - thickness;
+                if (edge.bottom > edge.top) {
+                    FillRect(dc, &edge, brush);
                 }
+
+                edge.left = focus_rect.right - thickness;
+                edge.top = focus_rect.top + thickness;
+                edge.right = focus_rect.right;
+                edge.bottom = focus_rect.bottom - thickness;
+                if (edge.bottom > edge.top) {
+                    FillRect(dc, &edge, brush);
+                }
+
+                DeleteObject(brush);
+            } else {
+                DrawFocusRect(dc, &focus_rect);
             }
         }
     }

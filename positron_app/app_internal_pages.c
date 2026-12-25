@@ -170,11 +170,11 @@ static void app_html_escape(AppHtmlWriter *writer, const char *text)
 static void app_html_row(AppHtmlWriter *writer, const char *label,
         const char *value)
 {
-    app_html_append(writer, "<p>");
+    app_html_append(writer, "<div class=\"kv-row\"><span class=\"kv-k\">");
     app_html_escape(writer, label);
-    app_html_append(writer, ": ");
+    app_html_append(writer, ": </span><span class=\"kv-v\">");
     app_html_escape(writer, value);
-    app_html_append(writer, "</p>");
+    app_html_append(writer, "</span></div>");
 }
 
 static void app_internal_dll_version(AppHtmlWriter *writer,
@@ -607,8 +607,8 @@ static void app_internal_system(AppHtmlWriter *writer, int chinese)
     if (details[0] != '\0') app_html_row(writer, chinese ?
             "\345\206\205\346\240\270\346\211\251\345\261\225\344\277\241\346\201\257" : "Kernel additional information", details);
     app_html_append(writer, chinese ?
-            "<p>\344\272\247\345\223\201\345\222\214\345\217\221\350\241\214\347\211\210\346\234\254\344\273\205\346\230\276\347\244\272\347\263\273\347\273\237\346\217\220\344\276\233\347\232\204\345\205\203\346\225\260\346\215\256\357\274\214AKU \344\270\215\346\230\257 OS \345\217\221\350\241\214\347\211\210\346\234\254\343\200\202</p>" :
-            "<p>Product/release names require system metadata; AKU is not an OS release.</p>");
+            "<div class=\"kv-note\">\344\272\247\345\223\201\345\222\214\345\217\221\350\241\214\347\211\210\346\234\254\344\273\205\346\230\276\347\244\272\347\263\273\347\273\237\346\217\220\344\276\233\347\232\204\345\205\203\346\225\260\346\215\256\357\274\214AKU \344\270\215\346\230\257 OS \345\217\221\350\241\214\347\211\210\346\234\254\343\200\202</div>" :
+            "<div class=\"kv-note\">Product/release names require system metadata; AKU is not an OS release.</div>");
     component_result = app_internal_component_version(L"\\Windows\\coredll.dll",
             component, sizeof(component), chinese);
     if (component_result) strcpy(component, app_internal_system_status(component_result, chinese));
@@ -670,8 +670,8 @@ static void app_internal_about(AppHtmlWriter *writer,
     MEMORYSTATUS memory;
     char value[128];
 
-    app_html_append(writer, chinese ? "<h2 id=\"version\">\347\211\210\346\234\254</h2>" :
-            "<h2 id=\"version\">Version</h2>");
+    app_html_append(writer, chinese ? "<h2 id=\"version\">\347\211\210\346\234\254</h2><div class=\"kv-card\">" :
+            "<h2 id=\"version\">Version</h2><div class=\"kv-card\">");
     app_html_row(writer, chinese ? "\345\272\224\347\224\250\347\211\210\346\234\254" : "Application version",
             AppVersion_Get(value, sizeof(value)) == 0 ? value :
             (chinese ? "\346\234\252\346\217\220\344\276\233" : "Not provided"));
@@ -694,8 +694,8 @@ static void app_internal_about(AppHtmlWriter *writer,
             L"PTls_GetAbiVersion", "positron_tls.dll ABI", chinese, 0);
     app_html_row(writer, chinese ? "\345\205\266\344\273\226 DLL \347\211\210\346\234\254" : "Other DLL versions",
             chinese ? "\346\234\252\346\217\220\344\276\233" : "Not provided");
-    app_html_append(writer, chinese ? "<h2 id=\"system\">\347\263\273\347\273\237</h2>" :
-            "<h2 id=\"system\">System</h2>");
+    app_html_append(writer, chinese ? "</div><h2 id=\"system\">\347\263\273\347\273\237</h2><div class=\"kv-card\">" :
+            "</div><h2 id=\"system\">System</h2><div class=\"kv-card\">");
     app_internal_system(writer, chinese);
     app_html_row(writer, chinese ? "\347\233\256\346\240\207\346\236\266\346\236\204" : "Target architecture",
             "ARMV4I");
@@ -718,6 +718,7 @@ static void app_internal_about(AppHtmlWriter *writer,
     }
     app_html_row(writer, chinese ? "\345\217\257\347\224\250 / \346\200\273\347\211\251\347\220\206\345\206\205\345\255\230" :
             "Available / total physical memory", value);
+    app_html_append(writer, "</div>");
 }
 
 static void app_internal_history(AppHtmlWriter *writer, HANDLE history,
@@ -746,7 +747,7 @@ static void app_internal_history(AppHtmlWriter *writer, HANDLE history,
                 strncmp(url, "http://", 7) == 0) {
             clickable = 1;
         }
-        app_html_append(writer, "<p class=\"history-entry\">");
+        app_html_append(writer, "<div class=\"history-entry session-item\">");
         if (clickable) {
             _snprintf(link_id, sizeof(link_id) - 1, "history-%d", i);
             link_id[sizeof(link_id) - 1] = '\0';
@@ -758,13 +759,13 @@ static void app_internal_history(AppHtmlWriter *writer, HANDLE history,
         }
         app_html_escape(writer, url);
         if (clickable) app_html_append(writer, "</a>");
-        app_html_append(writer, "</p>");
+        app_html_append(writer, "</div>");
         shown++;
     }
     if (shown == 0) {
         app_html_append(writer, chinese ?
-                "<p>\345\275\223\345\211\215\346\262\241\346\234\211\345\217\257\346\230\276\347\244\272\347\232\204\345\257\274\350\210\252\350\256\260\345\275\225\343\200\202</p>" :
-                "<p>No navigation entries to display.</p>");
+                "<div class=\"empty-box\">\345\275\223\345\211\215\346\262\241\346\234\211\345\217\257\346\230\276\347\244\272\347\232\204\345\257\274\350\210\252\350\256\260\345\275\225\343\200\202</div>" :
+                "<div class=\"empty-box\">No navigation entries to display.</div>");
     }
 }
 
@@ -865,12 +866,16 @@ static void app_internal_visit_time(AppHtmlWriter *writer, __int64 utc,
 /* One retained Core record-list component for both visit and download data.
  * Routing/actions remain typed; no server text is treated as markup. */
 static void app_internal_record_field(AppHtmlWriter *writer, const char *id,
-        const char *field)
+        const char *field, const char *css_class)
 {
     app_html_append(writer, "<div id=\"");
     app_html_escape(writer, id);
     app_html_append(writer, "-");
     app_html_escape(writer, field);
+    if (css_class != NULL && css_class[0] != '\0') {
+        app_html_append(writer, "\" class=\"");
+        app_html_append(writer, css_class);
+    }
     app_html_append(writer, "\">");
 }
 
@@ -878,7 +883,7 @@ static void app_internal_record_header(AppHtmlWriter *writer, const char *link_i
         const char *href, const char *title, const char *url, __int64 utc, int chinese)
 {
     app_html_append(writer, "<div class=\"history-entry\">");
-    app_internal_record_field(writer, link_id, "title");
+    app_internal_record_field(writer, link_id, "title", "rec-title");
     if (href != NULL) {
         app_html_append(writer, "<a id=\"");
         app_html_escape(writer, link_id);
@@ -889,10 +894,10 @@ static void app_internal_record_header(AppHtmlWriter *writer, const char *link_i
     app_html_escape(writer, title[0] != 0 ? title : url);
     if (href != NULL) app_html_append(writer, "</a>");
     app_html_append(writer, "</div>");
-    app_internal_record_field(writer, link_id, "url");
+    app_internal_record_field(writer, link_id, "url", "rec-url");
     app_html_escape(writer, url);
     app_html_append(writer, "</div>");
-    app_internal_record_field(writer, link_id, "time");
+    app_internal_record_field(writer, link_id, "time", "rec-time");
     app_internal_visit_time(writer, utc, chinese);
     app_html_append(writer, "</div>");
 }
@@ -908,15 +913,16 @@ static void app_internal_downloads(AppHtmlWriter *writer,
     int prepare_state;
     int i;
 
-    app_html_append(writer, chinese ? "<p>\344\270\213\350\275\275\345\234\260\345\235\200</p>" : "<p>Download URL</p>");
-    app_html_append(writer, "<p><input id=\"download-url\" size=\"18\" maxlength=\"1023\" "
+    app_html_append(writer, "<div class=\"card\"><div class=\"field\"><div class=\"field-label\">");
+    app_html_append(writer, chinese ? "\344\270\213\350\275\275\345\234\260\345\235\200" : "Download URL");
+    app_html_append(writer, "</div><input class=\"input-ctl\" id=\"download-url\" size=\"18\" maxlength=\"1023\" "
             "style=\"font-size:inherit;line-height:normal;padding:2px 0.3em;width:100%;box-sizing:border-box\" value=\"");
     app_html_escape(writer, data->download_url);
-    app_html_append(writer, "\"></p><p><a id=\"download-start\" href=\"#app-download-start\">");
+    app_html_append(writer, "\"></div><div class=\"btn-row\"><a class=\"btn btn-primary\" id=\"download-start\" href=\"#app-download-start\">");
     app_html_escape(writer, chinese ? "\344\270\213\350\275\275" : "Download");
-    app_html_append(writer, "</a></p><p><a id=\"download-probe-cancel\" href=\"#app-download-probe-cancel\">");
-    app_html_escape(writer, chinese ? "\345\217\226\346\266\210\350\247\243\346\236\220" : "Cancel preparation");
-    app_html_append(writer, "</a></p><p id=\"download-prepare-status\">");
+    app_html_append(writer, "</a><a class=\"btn\" id=\"download-probe-cancel\" href=\"#app-download-probe-cancel\">");
+    app_html_escape(writer, chinese ? "\345\217\226\346\266\210\350\247\243\346\236\220" : "Cancel");
+    app_html_append(writer, "</a></div><div class=\"status-box\" id=\"download-prepare-status\">");
     prepare_state = AppDownloadPrepare_State(data->download_prepare);
     app_html_escape(writer, AppDownloadPrepare_StateText(prepare_state, chinese));
     if (AppDownloadPrepare_Error(data->download_prepare) != 0) {
@@ -927,12 +933,12 @@ static void app_internal_downloads(AppHtmlWriter *writer,
         detail[sizeof(detail) - 1] = 0;
         app_html_escape(writer, detail);
     }
-    app_html_append(writer, "</p>");
+    app_html_append(writer, "</div>");
     checked = AppDownloadPrepare_Result(data->download_prepare);
     if (checked != NULL) {
-        app_html_append(writer, "<p class=\"history-entry\">");
+        app_html_append(writer, "<div class=\"rec-url\" style=\"margin-top:6px\">");
         app_html_escape(writer, checked->metadata.final_url);
-        app_html_append(writer, "</p><p>");
+        app_html_append(writer, "</div><div class=\"rec-status\">");
         app_html_escape(writer, checked->metadata.content_type);
         if (checked->metadata.total < 0)
             app_html_escape(writer, chinese ? " | \345\244\247\345\260\217\346\234\252\347\237\245" : " | Size unknown");
@@ -941,41 +947,46 @@ static void app_internal_downloads(AppHtmlWriter *writer,
             detail[sizeof(detail) - 1] = 0;
             app_html_escape(writer, detail);
         }
-        app_html_append(writer, "</p><p>");
+        app_html_append(writer, "</div><div class=\"field\" style=\"margin-top:6px\"><div class=\"field-label\">");
         app_html_escape(writer, chinese ? "\346\226\207\344\273\266\345\220\215" : "File name");
-        app_html_append(writer, "</p><p><input id=\"download-name\" maxlength=\"255\" "
+        app_html_append(writer, "</div><input class=\"input-ctl\" id=\"download-name\" maxlength=\"255\" "
                 "style=\"font-size:inherit;line-height:normal;padding:2px 0.3em;width:100%;box-sizing:border-box\" value=\"");
         app_html_escape(writer, AppDownloadPrepare_Name(data->download_prepare));
-        app_html_append(writer, "\"></p>");
+        app_html_append(writer, "\"></div>");
     }
-    app_html_append(writer, "<p id=\"download-progress\">");
-    app_html_escape(writer, data->download_message);
-    app_html_append(writer, "</p><p><a id=\"download-cancel-0\" href=\"#app-download-cancel-0\">");
+    if (data->download_message != NULL && data->download_message[0] != '\0') {
+        app_html_append(writer, "</div><div class=\"card\"><div class=\"status-box\" style=\"margin-top:0\" id=\"download-progress\">");
+        app_html_escape(writer, data->download_message);
+        app_html_append(writer, "</div><div class=\"btn-row\"><a class=\"btn\" id=\"download-cancel-0\" href=\"#app-download-cancel-0\">");
+    } else {
+        app_html_append(writer, "</div><div class=\"card\"><div class=\"status-empty\" id=\"download-progress\"></div><div class=\"btn-row\" style=\"margin-top:0\"><a class=\"btn\" id=\"download-cancel-0\" href=\"#app-download-cancel-0\">");
+    }
     app_html_escape(writer, chinese ? "\345\217\226\346\266\210\344\273\273\345\212\241 1" : "Cancel task 1");
-    app_html_append(writer, "</a> | <a id=\"download-cancel-1\" href=\"#app-download-cancel-1\">");
+    app_html_append(writer, "</a><a class=\"btn\" id=\"download-cancel-1\" href=\"#app-download-cancel-1\">");
     app_html_escape(writer, chinese ? "\345\217\226\346\266\210\344\273\273\345\212\241 2" : "Cancel task 2");
-    app_html_append(writer, "</a></p><p><a id=\"downloads-latest\" href=\"#app-download-latest\">");
-    app_html_escape(writer, chinese ? "\351\207\215\346\226\260\350\257\273\345\217\226\346\234\200\346\226\260\350\256\260\345\275\225" : "Reload newest records");
-    app_html_append(writer, "</a> | <a id=\"downloads-clear\" href=\"#app-download-clear\">");
-    app_html_escape(writer, chinese ? "\346\270\205\351\231\244\345\267\262\347\273\223\346\235\237\350\256\260\345\275\225\357\274\210\344\270\215\345\210\240\351\231\244\346\226\207\344\273\266\357\274\211" : "Clear finished records (keep files)");
-    app_html_append(writer, "</a></p>");
+    app_html_append(writer, "</a></div><div class=\"btn-row\"><a class=\"btn\" id=\"downloads-latest\" href=\"#app-download-latest\">");
+    app_html_escape(writer, chinese ? "\351\207\215\346\226\260\350\257\273\345\217\226" : "Reload");
+    app_html_append(writer, "</a><a class=\"btn btn-danger\" id=\"downloads-clear\" href=\"#app-download-clear\">");
+    app_html_escape(writer, chinese ? "\346\270\205\351\231\244\345\267\262\347\273\223\346\235\237" : "Clear finished");
+    app_html_append(writer, "</a></div></div>");
+    app_html_append(writer, chinese ? "<h2>\344\270\213\350\275\275\350\256\260\345\275\225</h2>" : "<h2>Download records</h2>");
     if (data->downloads_status == 1) {
-        app_html_append(writer, chinese ? "<p>\346\255\243\345\234\250\350\257\273\345\217\226\344\270\213\350\275\275\350\256\260\345\275\225\342\200\246</p>" : "<p>Loading download records...</p>");
+        app_html_append(writer, chinese ? "<div class=\"empty-box\">\346\255\243\345\234\250\350\257\273\345\217\226\344\270\213\350\275\275\350\256\260\345\275\225\342\200\246</div>" : "<div class=\"empty-box\">Loading download records...</div>");
         return;
     }
     if (data->downloads_status != 2 || data->downloads == NULL ||
             data->downloads->count < 0 || data->downloads->count > APP_DOWNLOAD_PAGE_MAX) {
-        app_html_append(writer, chinese ? "<p>\345\255\230\345\202\250\344\270\215\345\217\257\347\224\250\346\210\226\350\257\273\345\217\226\345\244\261\350\264\245\357\274\214\344\270\215\344\273\243\350\241\250\350\256\260\345\275\225\344\270\272\347\251\272\343\200\202</p>" :
-                "<p>Storage unavailable or read failed; this does not mean the records are empty.</p>");
+        app_html_append(writer, chinese ? "<div class=\"err-box\">\345\255\230\345\202\250\344\270\215\345\217\257\347\224\250\346\210\226\350\257\273\345\217\226\345\244\261\350\264\245\357\274\214\344\270\215\344\273\243\350\241\250\350\256\260\345\275\225\344\270\272\347\251\272\343\200\202</div>" :
+                "<div class=\"err-box\">Storage unavailable or read failed; this does not mean the records are empty.</div>");
         return;
     }
     if (data->downloads->has_more) {
-        app_html_append(writer, "<p><a id=\"downloads-older\" href=\"#app-download-older\">");
+        app_html_append(writer, "<div class=\"btn-row\" style=\"margin:0 0 8px 0\"><a class=\"btn\" id=\"downloads-older\" href=\"#app-download-older\">");
         app_html_escape(writer, chinese ? "\346\233\264\346\227\251\347\232\204\350\256\260\345\275\225" : "Older records");
-        app_html_append(writer, "</a></p>");
+        app_html_append(writer, "</a></div>");
     }
     if (data->downloads->count == 0)
-        app_html_append(writer, chinese ? "<p>\346\234\254\351\241\265\346\262\241\346\234\211\344\270\213\350\275\275\350\256\260\345\275\225\343\200\202</p>" : "<p>No download records on this page.</p>");
+        app_html_append(writer, chinese ? "<div class=\"empty-box\">\346\234\254\351\241\265\346\262\241\346\234\211\344\270\213\350\275\275\350\256\260\345\275\225\343\200\202</div>" : "<div class=\"empty-box\">No download records on this page.</div>");
     for (i = 0; i < data->downloads->count; ++i) {
         record = &data->downloads->entries[i];
         if (record->id <= 0 || record->state < 0 || record->state > 6 ||
@@ -997,7 +1008,7 @@ static void app_internal_downloads(AppHtmlWriter *writer,
                 chinese ? " | %I64d / %I64d \345\255\227\350\212\202" : " | %I64d / %I64d bytes",
                 record->received, record->total);
         detail[sizeof(detail) - 1] = 0;
-        app_internal_record_field(writer, link_id, "status");
+        app_internal_record_field(writer, link_id, "status", "rec-status");
         app_html_escape(writer, AppDownloads_StateText(record->state, chinese));
         app_html_escape(writer, detail);
         if (record->state == APP_DOWNLOAD_FAILED && record->http_status != 0 &&
@@ -1032,7 +1043,7 @@ static void app_internal_downloads(AppHtmlWriter *writer,
             else app_html_escape(writer, chinese ? " | \346\234\200\347\273\210\346\226\207\344\273\266\344\270\215\345\217\257\347\224\250" : " | Final file unavailable");
             if (record->temporary[0] != 0) {
                 app_html_append(writer, "</div>");
-                app_internal_record_field(writer, link_id, "temporary");
+                app_internal_record_field(writer, link_id, "temporary", "rec-temp");
                 app_html_escape(writer, chinese ? "\344\270\264\346\227\266\350\267\257\345\276\204\357\274\232" : "Temporary path: ");
                 app_html_escape(writer, record->temporary);
                 if (MultiByteToWideChar(CP_UTF8, 0, record->temporary, -1, path, APP_DOWNLOAD_PATH_MAX) &&
@@ -1044,16 +1055,16 @@ static void app_internal_downloads(AppHtmlWriter *writer,
         app_html_append(writer, "</div>");
         if (record->state >= APP_DOWNLOAD_COMPLETE) {
             _snprintf(detail, sizeof(detail) - 1,
-                    "<p><a id=\"download-retry-%d\" href=\"#app-download-retry-%I64d\">", i, record->id);
+                    "<div class=\"rec-actions\"><a class=\"btn\" id=\"download-retry-%d\" href=\"#app-download-retry-%I64d\">", i, record->id);
             detail[sizeof(detail) - 1] = 0;
             app_html_append(writer, detail);
             app_html_escape(writer, chinese ? "\351\207\215\346\226\260\344\270\213\350\275\275" : "Download again");
             _snprintf(detail, sizeof(detail) - 1,
-                    "</a> | <a id=\"download-delete-%d\" href=\"#app-download-delete-%I64d\">", i, record->id);
+                    "</a><a class=\"btn btn-danger\" id=\"download-delete-%d\" href=\"#app-download-delete-%I64d\">", i, record->id);
             detail[sizeof(detail) - 1] = 0;
             app_html_append(writer, detail);
             app_html_escape(writer, chinese ? "\345\210\240\351\231\244\350\256\260\345\275\225" : "Delete record");
-            app_html_append(writer, "</a></p>");
+            app_html_append(writer, "</a></div>");
         }
         app_html_append(writer, "</div>");
     }
@@ -1075,44 +1086,46 @@ static void app_internal_visits(AppHtmlWriter *writer,
     int i;
 
     visits = data->visits;
-    app_html_append(writer, chinese ? "<p>\346\220\234\347\264\242\346\240\207\351\242\230\346\210\226\347\275\221\345\235\200</p>" : "<p>Search title or URL</p>");
-    app_html_append(writer, "<p><input id=\"visits-query\" maxlength=\"128\" size=\"18\" "
+    app_html_append(writer, "<div class=\"card\"><div class=\"field\"><div class=\"field-label\">");
+    app_html_append(writer, chinese ? "\346\220\234\347\264\242\346\240\207\351\242\230\346\210\226\347\275\221\345\235\200" : "Search title or URL");
+    app_html_append(writer, "</div><input class=\"input-ctl\" id=\"visits-query\" maxlength=\"128\" size=\"18\" "
             "style=\"font-size:inherit;line-height:normal;padding:2px 0.3em;width:100%;box-sizing:border-box\" value=\"");
     app_html_escape(writer, data->visits_input);
-    app_html_append(writer, "\"></p><p><a id=\"visits-search\" href=\"#app-visits-search\">");
+    app_html_append(writer, "\"></div><div class=\"btn-row\"><a class=\"btn btn-primary\" id=\"visits-search\" href=\"#app-visits-search\">");
     app_html_append(writer, chinese ? "\346\220\234\347\264\242" : "Search");
-    app_html_append(writer, "</a></p><p><a id=\"visits-reset\" href=\"#app-visits-reset\">");
+    app_html_append(writer, "</a><a class=\"btn\" id=\"visits-reset\" href=\"#app-visits-reset\">");
     app_html_append(writer, chinese ? "\346\230\276\347\244\272\345\205\250\351\203\250" : "Show all");
-    app_html_append(writer, "</a></p>");
+    app_html_append(writer, "</a></div>");
     if (data->visits_search_error) app_html_append(writer, chinese ?
-            "<p>\346\220\234\347\264\242\345\244\261\350\264\245\343\200\202\350\257\267\344\275\277\347\224\250\344\270\215\350\266\205\350\277\207128\344\270\252UTF-8\345\255\227\350\212\202\347\232\204\346\226\207\345\255\227\345\271\266\351\207\215\350\257\225\343\200\202</p>" :
-            "<p>Search could not start. Use at most 128 UTF-8 bytes and retry.</p>");
+            "<div class=\"err-box\">\346\220\234\347\264\242\345\244\261\350\264\245\343\200\202\350\257\267\344\275\277\347\224\250\344\270\215\350\266\205\350\277\207128\344\270\252UTF-8\345\255\227\350\212\202\347\232\204\346\226\207\345\255\227\345\271\266\351\207\215\350\257\225\343\200\202</div>" :
+            "<div class=\"err-box\">Search could not start. Use at most 128 UTF-8 bytes and retry.</div>");
     if (data->visits_query != NULL && data->visits_query[0]) {
-        app_html_append(writer, chinese ? "<p class=\"history-entry\">\345\275\223\345\211\215\346\220\234\347\264\242\357\274\232" : "<p class=\"history-entry\">Current search: ");
+        app_html_append(writer, chinese ? "<div class=\"status-box\">\345\275\223\345\211\215\346\220\234\347\264\242\357\274\232" : "<div class=\"status-box\">Current search: ");
         app_html_escape(writer, data->visits_query);
-        app_html_append(writer, "</p>");
+        app_html_append(writer, "</div>");
     }
     app_html_append(writer, chinese ?
-            "<p><a id=\"visits-latest\" href=\"#app-visits-latest\">\351\207\215\346\226\260\345\212\240\350\275\275\346\234\200\346\226\260\350\256\260\345\275\225</a></p><p><a id=\"visits-clear\" href=\"#app-visits-clear\">\346\270\205\351\231\244\350\256\277\351\227\256\345\216\206\345\217\262</a></p>" :
-            "<p><a id=\"visits-latest\" href=\"#app-visits-latest\">Reload newest</a></p><p><a id=\"visits-clear\" href=\"#app-visits-clear\">Clear visit history</a></p>");
+            "<div class=\"btn-row\"><a class=\"btn\" id=\"visits-latest\" href=\"#app-visits-latest\">\351\207\215\346\226\260\345\212\240\350\275\275</a><a class=\"btn btn-danger\" id=\"visits-clear\" href=\"#app-visits-clear\">\346\270\205\351\231\244\345\216\206\345\217\262</a></div>" :
+            "<div class=\"btn-row\"><a class=\"btn\" id=\"visits-latest\" href=\"#app-visits-latest\">Reload</a><a class=\"btn btn-danger\" id=\"visits-clear\" href=\"#app-visits-clear\">Clear history</a></div>");
     if (data->visits_status == 2 && app_internal_visits_valid(visits) &&
             visits->has_more) {
         app_html_append(writer, chinese ?
-                "<p><a id=\"visits-older\" href=\"#app-visits-older\">\346\233\264\346\227\251\347\232\204\350\256\260\345\275\225</a></p>" :
-                "<p><a id=\"visits-older\" href=\"#app-visits-older\">Older records</a></p>");
+                "<div class=\"btn-row\"><a class=\"btn\" id=\"visits-older\" href=\"#app-visits-older\">\346\233\264\346\227\251\347\232\204\350\256\260\345\275\225</a></div>" :
+                "<div class=\"btn-row\"><a class=\"btn\" id=\"visits-older\" href=\"#app-visits-older\">Older records</a></div>");
     }
+    app_html_append(writer, "</div>");
     app_html_append(writer, chinese ?
                 "<h2>\345\267\262\344\277\235\345\255\230\347\232\204\350\256\277\351\227\256\350\256\260\345\275\225</h2>" :
                 "<h2>Saved visits</h2>");
     if (data->visits_status == 1) {
         app_html_append(writer, chinese ?
-                "<p>\346\255\243\345\234\250\345\212\240\350\275\275\345\267\262\344\277\235\345\255\230\347\232\204\350\256\277\351\227\256\345\216\206\345\217\262\342\200\246\342\200\246</p>" :
-                "<p>Loading saved visit history...</p>");
+                "<div class=\"empty-box\">\346\255\243\345\234\250\345\212\240\350\275\275\345\267\262\344\277\235\345\255\230\347\232\204\350\256\277\351\227\256\345\216\206\345\217\262\342\200\246\342\200\246</div>" :
+                "<div class=\"empty-box\">Loading saved visit history...</div>");
     } else if (data->visits_status != 2 ||
             !app_internal_visits_valid(visits)) {
         app_html_append(writer, chinese ?
-                "<p>\350\256\277\351\227\256\350\256\260\345\275\225\345\255\230\345\202\250\344\270\215\345\217\257\347\224\250\346\210\226\350\257\273\345\217\226\345\244\261\350\264\245\343\200\202\350\277\231\344\270\215\350\241\250\347\244\272\345\267\262\344\277\235\345\255\230\347\232\204\345\216\206\345\217\262\344\270\272\347\251\272\343\200\202\350\257\267\347\224\250\342\200\234\351\207\215\346\226\260\345\212\240\350\275\275\346\234\200\346\226\260\350\256\260\345\275\225\342\200\235\351\207\215\350\257\225\343\200\202</p>" :
-                "<p>Visit storage is unavailable or could not be read. This does not mean the saved history is empty. Use Reload newest to retry.</p>");
+                "<div class=\"err-box\">\350\256\277\351\227\256\350\256\260\345\275\225\345\255\230\345\202\250\344\270\215\345\217\257\347\224\250\346\210\226\350\257\273\345\217\226\345\244\261\350\264\245\343\200\202\350\277\231\344\270\215\350\241\250\347\244\272\345\267\262\344\277\235\345\255\230\347\232\204\345\216\206\345\217\262\344\270\272\347\251\272\343\200\202\350\257\267\347\224\250\342\200\234\351\207\215\346\226\260\345\212\240\350\275\275\342\200\235\351\207\215\350\257\225\343\200\202</div>" :
+                "<div class=\"err-box\">Visit storage is unavailable or could not be read. This does not mean the saved history is empty. Use Reload newest to retry.</div>");
     } else {
         for (i = 0; i < visits->count; i++) {
             record = &visits->entries[i];
@@ -1126,38 +1139,38 @@ static void app_internal_visits(AppHtmlWriter *writer,
             app_internal_record_header(writer, link_id, clickable ? record->url : NULL,
                     record->title, record->url, record->visited_utc, chinese);
             _snprintf(action, sizeof(action) - 1,
-                    "<p><a id=\"visit-delete-%d\" href=\"#app-visits-delete-%I64d\">",
+                    "<div class=\"rec-actions\"><a class=\"btn btn-danger\" id=\"visit-delete-%d\" href=\"#app-visits-delete-%I64d\">",
                     i, record->id);
             action[sizeof(action) - 1] = 0;
             app_html_append(writer, action);
             app_html_append(writer, chinese ? "\345\210\240\351\231\244\350\256\260\345\275\225" : "Delete record");
-            app_html_append(writer, "</a></p>");
+            app_html_append(writer, "</a></div>");
             app_html_append(writer, "</div>");
         }
         if (visits->count == 0) {
             app_html_append(writer, chinese ?
-                "<p>\346\234\254\351\241\265\346\262\241\346\234\211\345\267\262\344\277\235\345\255\230\347\232\204\350\256\277\351\227\256\350\256\260\345\275\225\343\200\202</p>" :
-                "<p>No saved visits on this page.</p>");
+                "<div class=\"empty-box\">\346\234\254\351\241\265\346\262\241\346\234\211\345\267\262\344\277\235\345\255\230\347\232\204\350\256\277\351\227\256\350\256\260\345\275\225\343\200\202</div>" :
+                "<div class=\"empty-box\">No saved visits on this page.</div>");
         }
     }
     app_html_append(writer, chinese ?
-                "<h2>\344\274\232\350\257\235\345\257\274\350\210\252\346\240\210</h2><p>\345\275\223\345\211\215\346\240\207\347\255\276\351\241\265\347\232\204\345\257\274\350\210\252\346\240\210\345\214\205\345\220\253\345\211\215\350\277\233\350\256\260\345\275\225\357\274\214\344\270\215\344\274\232\346\214\201\344\271\205\344\277\235\345\255\230\343\200\202\345\205\263\351\227\255\346\240\207\347\255\276\351\241\265\346\210\226\351\200\200\345\207\272\345\272\224\347\224\250\345\220\216\346\266\210\345\244\261\357\274\233\344\277\235\345\255\230\347\232\204\350\256\277\351\227\256\350\256\260\345\275\225\344\270\215\344\274\232\346\201\242\345\244\215\345\257\274\350\210\252\346\240\210\343\200\202</p>" :
-                "<h2>Session navigation stack</h2><p>This current-tab stack includes forward entries and is not persistent. It disappears on tab close or application exit; saved visits do not restore it.</p>");
+                "<h2>\344\274\232\350\257\235\345\257\274\350\210\252\346\240\210</h2><div class=\"note-card\">\345\275\223\345\211\215\346\240\207\347\255\276\351\241\265\347\232\204\345\257\274\350\210\252\346\240\210\345\214\205\345\220\253\345\211\215\350\277\233\350\256\260\345\275\225\357\274\214\344\270\215\344\274\232\346\214\201\344\271\205\344\277\235\345\255\230\343\200\202\345\205\263\351\227\255\346\240\207\347\255\276\351\241\265\346\210\226\351\200\200\345\207\272\345\272\224\347\224\250\345\220\216\346\266\210\345\244\261\357\274\233\344\277\235\345\255\230\347\232\204\350\256\277\351\227\256\350\256\260\345\275\225\344\270\215\344\274\232\346\201\242\345\244\215\345\257\274\350\210\252\346\240\210\343\200\202</div>" :
+                "<h2>Session navigation stack</h2><div class=\"note-card\">This current-tab stack includes forward entries and is not persistent. It disappears on tab close or application exit; saved visits do not restore it.</div>");
     count = data->history == NULL ? 0 : PBrowser_HistoryCount(data->history);
     if (count > PBROWSER_HISTORY_MAX) count = PBROWSER_HISTORY_MAX;
     shown = 0;
     for (i = count - 1; i >= 0; i--) {
         url = PBrowser_HistoryEntryUrl(data->history, i);
         if (url == NULL) continue;
-        app_html_append(writer, "<p class=\"history-entry\">");
+        app_html_append(writer, "<div class=\"history-entry session-item\">");
         app_html_escape(writer, url);
-        app_html_append(writer, "</p>");
+        app_html_append(writer, "</div>");
         shown++;
     }
     if (shown == 0) {
         app_html_append(writer, chinese ?
-                "<p>\345\275\223\345\211\215\346\262\241\346\234\211\345\217\257\346\230\276\347\244\272\347\232\204\345\257\274\350\210\252\350\256\260\345\275\225\343\200\202</p>" :
-                "<p>No navigation entries to display.</p>");
+                "<div class=\"empty-box\">\345\275\223\345\211\215\346\262\241\346\234\211\345\217\257\346\230\276\347\244\272\347\232\204\345\257\274\350\210\252\350\256\260\345\275\225\343\200\202</div>" :
+                "<div class=\"empty-box\">No navigation entries to display.</div>");
     }
 }
 
@@ -1211,43 +1224,46 @@ int AppInternalPages_Build(int page_kind, const AppInternalPageData *data,
         char version[32];
         if (!data->installed)
             app_html_append(&writer, data->installed_loading ?
-                    (chinese ? "<p>正在读取…</p>" : "<p>Loading…</p>") :
-                    (chinese ? "<p>无法读取安装记录。</p>" : "<p>Installed applications are unavailable.</p>"));
+                    (chinese ? "<div class=\"empty-box\">\346\255\243\345\234\250\350\257\273\345\217\226\342\200\246</div>" : "<div class=\"empty-box\">Loading...</div>") :
+                    (chinese ? "<div class=\"err-box\">\346\227\240\346\263\225\350\257\273\345\217\226\345\256\211\350\243\205\350\256\260\345\275\225\343\200\202</div>" : "<div class=\"err-box\">Installed applications are unavailable.</div>"));
         else if (!data->installed->count)
-            app_html_append(&writer, chinese ? "<p>尚未安装应用。</p>" : "<p>No installed applications.</p>");
+            app_html_append(&writer, chinese ? "<div class=\"empty-box\">\345\260\232\346\234\252\345\256\211\350\243\205\345\272\224\347\224\250\343\200\202</div>" : "<div class=\"empty-box\">No installed applications.</div>");
         else {
-            for (i=0;i<data->installed->count;++i) {
-                app_html_append(&writer,"<p class=\"history-entry\"><a id=\"");
-                sprintf(version,"installed-%d",i);
-                app_html_append(&writer,version);
-                app_html_append(&writer,"\" href=\"#app-open-");
-                app_html_escape(&writer,data->installed->rows[i].id);
-                app_html_append(&writer,"\">");
-                app_html_append(&writer,chinese ? "打开 " : "Open ");
-                app_html_escape(&writer,data->installed->rows[i].id);
-                sprintf(version," v%u",data->installed->rows[i].version);
-                app_html_append(&writer,version);
-                app_html_append(&writer,"</a> <a id=\"");
-                sprintf(version,"uninstall-%d",i);
-                app_html_append(&writer,version);
-                app_html_append(&writer,"\" href=\"#app-uninstall-");
-                app_html_escape(&writer,data->installed->rows[i].id);
-                app_html_append(&writer,chinese ? "\">卸载</a></p>" : "\">Uninstall</a></p>");
+            for (i = 0; i < data->installed->count; ++i) {
+                app_html_append(&writer, "<div class=\"history-entry\"><div class=\"rec-title\">");
+                app_html_escape(&writer, data->installed->rows[i].id);
+                sprintf(version, " v%u", data->installed->rows[i].version);
+                app_html_append(&writer, version);
+                app_html_append(&writer, "</div><div class=\"rec-actions\"><a class=\"btn btn-primary\" id=\"");
+                sprintf(version, "installed-%d", i);
+                app_html_append(&writer, version);
+                app_html_append(&writer, "\" href=\"#app-open-");
+                app_html_escape(&writer, data->installed->rows[i].id);
+                app_html_append(&writer, "\">");
+                app_html_append(&writer, chinese ? "\346\211\223\345\274\200" : "Open");
+                app_html_append(&writer, "</a><a class=\"btn btn-danger\" id=\"");
+                sprintf(version, "uninstall-%d", i);
+                app_html_append(&writer, version);
+                app_html_append(&writer, "\" href=\"#app-uninstall-");
+                app_html_escape(&writer, data->installed->rows[i].id);
+                app_html_append(&writer, chinese ? "\">\345\215\270\350\275\275</a></div></div>" : "\">Uninstall</a></div></div>");
             }
             if (data->installed->more)
-                app_html_append(&writer,chinese ? "<p>仅显示前 16 项。</p>" : "<p>Showing the first 16 applications.</p>");
+                app_html_append(&writer, chinese ? "<div class=\"note-card\">\344\273\205\346\230\276\347\244\272\345\211\215 16 \351\241\271\343\200\202</div>" : "<div class=\"note-card\">Showing the first 16 applications.</div>");
         }
         if (data->installed) {
             app_html_append(&writer, chinese ?
-                    "<p><a id=\"apps-reclaim\" href=\"#app-reclaim\">\346\270\205\347\220\206\346\234\252\344\275\277\347\224\250\347\232\204\345\272\224\347\224\250\350\265\204\346\272\220</a></p>" :
-                    "<p><a id=\"apps-reclaim\" href=\"#app-reclaim\">Reclaim unused resources</a></p>");
+                    "<div class=\"card\"><div class=\"btn-row\" style=\"margin-top:0\"><a class=\"btn\" id=\"apps-reclaim\" href=\"#app-reclaim\">\346\270\205\347\220\206\346\234\252\344\275\277\347\224\250\347\232\204\345\272\224\347\224\250\350\265\204\346\272\220</a></div></div>" :
+                    "<div class=\"card\"><div class=\"btn-row\" style=\"margin-top:0\"><a class=\"btn\" id=\"apps-reclaim\" href=\"#app-reclaim\">Reclaim unused resources</a></div></div>");
         }
     } else if (page_kind == APP_I18N_PAGE_SETTINGS) {
+        app_html_append(&writer, "<div class=\"kv-card\">");
         app_html_row(&writer, chinese ? "\347\225\214\351\235\242\350\257\255\350\250\200" : "UI language",
                 chinese ? "\347\256\200\344\275\223\344\270\255\346\226\207 (zh-CN)" : "English (en-US)");
         app_html_row(&writer, "JavaScript", chinese ?
                 "\347\275\221\351\241\265\347\255\226\347\225\245\347\224\250\344\272\216\345\220\216\347\273\255\345\257\274\350\210\252\357\274\233\350\256\276\347\275\256\351\241\265\344\273\215\346\211\247\350\241\214\345\206\205\345\265\214\350\204\232\346\234\254\343\200\202" :
                 "Web policy applies to later navigations; Settings always permits its embedded code.");
+        app_html_append(&writer, "</div>");
     }
     if (page_kind == APP_I18N_PAGE_HISTORY)
         app_internal_history_template(&writer,

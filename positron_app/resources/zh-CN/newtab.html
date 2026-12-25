@@ -1,13 +1,17 @@
 <!doctype html><html lang="zh-CN"><head><title>起始页</title></head>
 <body class="internal">
-<h1>Positron</h1><p>在地址栏输入网页地址，按 Enter 打开。</p><p><strong>方向键与返回键：</strong>非输入文字时，按<strong>返回键</strong>切换<strong>焦点 / 滚动</strong>模式（地址栏右侧实时显示当前模式）；连按 <strong>3 次返回键</strong>退出程序。</p><p>以下内部页面无需联网即可使用。</p>
+<div class="hero"><div class="hero-row"><svg width="22" height="22" viewBox="0 0 22 22"><rect x="1" y="1" width="20" height="20" fill="#234b76" stroke="#6aa6e8" stroke-width="1.5"/><circle cx="11" cy="11" r="6" fill="none" stroke="#9ec9f5" stroke-width="1.5"/><circle cx="11" cy="11" r="2.2" fill="#ffffff"/><circle cx="16.5" cy="7" r="1.6" fill="#63c5ff"/></svg><h1 class="hero-title">Positron</h1></div><p class="hero-sub">在上方地址栏输入网址并按回车开始浏览。</p></div>
+<div class="wrap">
 <h2>内部页面</h2>
-<p><a id="nav-newtab" href="positron://newtab">起始页</a></p>
-<p><a id="nav-about" href="positron://about">关于 Positron</a></p>
-<p><a id="nav-history" href="positron://history">会话记录</a></p>
-<p><a id="nav-downloads" href="positron://downloads">下载</a></p>
-<p><a id="nav-settings" href="positron://settings">设置</a></p>
-<p><a id="nav-welcome" href="positron://welcome">欢迎页</a></p>
-<p><a id="nav-controls" href="positron://controls">控件</a></p>
-<p><a id="nav-apps" href="positron://apps">已安装应用</a></p>
+<div class="nav-grid">
+<a id="nav-newtab" class="nav-cur" href="positron://newtab">起始页</a>
+<a id="nav-about" href="positron://about">关于</a>
+<a id="nav-history" href="positron://history">历史</a>
+<a id="nav-downloads" href="positron://downloads">下载</a>
+<a id="nav-settings" href="positron://settings">设置</a>
+<a id="nav-welcome" href="positron://welcome">欢迎页</a>
+<a id="nav-controls" href="positron://controls">控件</a>
+</div>
+<div class="tip-card"><p><strong>方向键与返回键：</strong>非输入状态下按 <strong>返回键</strong> 切换 <strong>聚焦 / 滚动</strong> 模式（地址栏右侧可见状态）；快速连按 <strong>3 次返回键</strong> 退出应用。</p><p>以上内部页面均支持离线访问。</p></div>
+</div>
 </body></html>

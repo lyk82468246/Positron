@@ -1,24 +1,39 @@
 <!doctype html><html lang="en-US"><head><title>Settings</title></head>
 <body class="internal">
-<h1>Settings</h1><p>Preferences are saved in positron.db beside this application. Language changes take effect after restart. JavaScript changes affect later web navigations.</p><!--APP_CONTENT-->
-<p><label for="settings-startup">Startup page / Home</label></p>
-<p><input id="settings-startup" type="text" size="18" maxlength="1023" style="font-size:inherit; line-height:normal; padding:2px 0.3em" disabled></p>
-<p>Enter an HTTP(S) URL or positron://newtab, positron://welcome, positron://controls.</p>
-<p><label for="settings-language">UI language</label></p>
-<p><select id="settings-language" disabled><option id="settings-language-system" value="system">Follow system</option><option id="settings-language-en" value="en-US">English</option><option id="settings-language-zh" value="zh-CN">Simplified Chinese</option></select></p>
-<p><input id="settings-javascript" type="checkbox" disabled><label for="settings-javascript">Enable JavaScript on web pages</label></p>
-<p><input id="settings-sip-auto" type="checkbox" disabled><label for="settings-sip-auto">Auto-show/hide on-screen keyboard (SIP)</label></p>
-<p><input id="settings-sip-avoid" type="checkbox" disabled><label for="settings-sip-avoid">Scroll focused input above keyboard</label></p>
-<p><button id="settings-save" type="button" disabled>Save</button></p>
-<p id="settings-status">Storage unavailable. No preferences will be saved.</p>
+<div class="page-head"><div class="page-kicker">POSITRON</div><h1>Settings</h1><p class="page-lead">Preferences are saved in positron.db beside this application.</p></div>
+<div class="wrap">
+<div class="card">
+<div class="field">
+<label class="field-label" for="settings-startup">Startup page / Home</label>
+<input id="settings-startup" type="text" size="18" maxlength="1023" style="font-size:inherit; line-height:normal; padding:2px 0.3em; width:100%; box-sizing:border-box" disabled>
+<div class="field-hint">HTTP(S) URL or positron://newtab, positron://welcome, positron://controls.</div>
+</div>
+<div class="field">
+<label class="field-label" for="settings-language">UI language</label>
+<select id="settings-language" class="full-ctl" disabled><option id="settings-language-system" value="system">Follow system</option><option id="settings-language-en" value="en-US">English</option><option id="settings-language-zh" value="zh-CN">Simplified Chinese</option></select>
+<div class="field-hint">Language changes take effect after restart.</div>
+</div>
+<div class="field">
+<div class="check-row"><input id="settings-javascript" type="checkbox" disabled><label for="settings-javascript">Enable JavaScript on web pages</label></div>
+<div class="check-row"><input id="settings-sip-auto" type="checkbox" disabled><label for="settings-sip-auto">Auto-show/hide on-screen keyboard (SIP)</label></div>
+<div class="check-row"><input id="settings-sip-avoid" type="checkbox" disabled><label for="settings-sip-avoid">Scroll focused input above keyboard</label></div>
+</div>
+<button id="settings-save" type="button" disabled class="btn btn-primary btn-full">Save</button>
+<div id="settings-status" class="status-box">Storage unavailable. No preferences will be saved.</div>
+</div>
+<h2>Current policy</h2>
+<!--APP_CONTENT-->
 <h2>Internal pages</h2>
-<p><a id="nav-newtab" href="positron://newtab">New page</a></p>
-<p><a id="nav-about" href="positron://about">About Positron</a></p>
-<p><a id="nav-history" href="positron://history">Session history</a></p>
-<p><a id="nav-downloads" href="positron://downloads">Downloads</a></p>
-<p><a id="nav-settings" href="positron://settings">Settings</a></p>
-<p><a id="nav-welcome" href="positron://welcome">Welcome</a></p>
-<p><a id="nav-controls" href="positron://controls">Controls</a></p>
+<div class="nav-grid">
+<a id="nav-newtab" href="positron://newtab">New page</a>
+<a id="nav-about" href="positron://about">About</a>
+<a id="nav-history" href="positron://history">History</a>
+<a id="nav-downloads" href="positron://downloads">Downloads</a>
+<a id="nav-settings" class="nav-cur" href="positron://settings">Settings</a>
+<a id="nav-welcome" href="positron://welcome">Welcome</a>
+<a id="nav-controls" href="positron://controls">Controls</a>
+</div>
+</div>
 <script>
 (function () {
     var choice = document.getElementById('settings-startup');

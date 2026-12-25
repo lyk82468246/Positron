@@ -1193,6 +1193,10 @@ PCORE_API int PCore_FormControlInfoById(HANDLE hDoc, const char *element_id,
 #define PCORE_FOCUS_TARGET_GENERIC    13
 #define PCORE_FOCUS_TARGET_CONTENTEDITABLE 14
 #define PCORE_FOCUS_FLAG_INCLUDE_FILE 0x01u
+/* Return full device-pixel visual border-box geometry (including border and
+ * padding, and first-line inline union for BOX_INLINE links) instead of the
+ * legacy content-box size. */
+#define PCORE_FOCUS_FLAG_VISUAL_BOX   0x02u
 typedef struct PCoreFocusTargetInfo {
     int x;
     int y;

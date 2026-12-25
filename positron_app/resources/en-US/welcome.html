@@ -1,30 +1,24 @@
 <!doctype html><html lang="en-US"><head><title>Positron</title></head>
-<body><h1>Positron</h1>
-<p>This is the first independent Positron browser shell.</p>
-<p>The page below is rendered by positron_core.dll.</p>
-<p><a id="controls" tabindex="0"
-href="positron://controls">
-Open the keyboard and focus page</a></p>
-<p><a id="reload" tabindex="0"
-href="positron://welcome">
-Open this welcome page again</a></p>
+<body>
+<div class="hero"><div class="hero-row"><svg width="22" height="22" viewBox="0 0 22 22"><rect x="1" y="1" width="20" height="20" fill="#234b76" stroke="#6aa6e8" stroke-width="1.5"/><circle cx="11" cy="11" r="6" fill="none" stroke="#9ec9f5" stroke-width="1.5"/><circle cx="11" cy="11" r="2.2" fill="#ffffff"/><circle cx="16.5" cy="7" r="1.6" fill="#63c5ff"/></svg><h1 class="hero-title">Positron</h1></div><p class="hero-sub">Independent browser shell rendered by positron_core.dll.</p></div>
+<div class="wrap">
+<div class="card">
+<p>This is the first independent Positron browser shell. The page below is rendered by positron_core.dll.</p>
+<div class="btn-row"><a id="controls" class="btn btn-primary" tabindex="0" href="positron://controls">Controls</a><a id="reload" class="btn" tabindex="0" href="positron://welcome">Reload</a></div>
+</div>
 <h2>Phase A checks</h2>
-<p>Use the address bar, the command bar, a stylus or the hardware
-arrow keys. Press Back (when not typing) to toggle Focus and 4-way Scroll mode,
-or press Back 3 times quickly to exit. The page has a real Core layout and a
-real scroll range.</p>
+<div class="tip-card">
+<p>Use the address bar, the command bar, a stylus or the hardware arrow keys. Press <strong>Back</strong> (when not typing) to toggle <strong>Focus</strong> and 4-way <strong>Scroll</strong> mode, or press <strong>Back 3&times;</strong> quickly to exit. The page has a real Core layout and a real scroll range.</p>
+</div>
+<div class="card">
 <p>Clicking empty page space is intentionally a no-op.</p>
-<p>More content is kept below the fold so the device scrollbar can be
-exercised without a network connection.</p>
-<p>Positron keeps the current document visible while a network page is
-being prepared, and swaps it only after the new document is ready.</p>
+<p>More content is kept below the fold so the device scrollbar can be exercised without a network connection.</p>
+<p>Positron keeps the current document visible while a network page is being prepared, and swaps it only after the new document is ready.</p>
 <p>Public DLL boundaries remain independent of this application shell.</p>
 <p>The browser history handle is supplied by positron_browser.dll.</p>
-<p>Resize and rotation cause Core layout to run again against the new
-page viewport.</p>
-<p>Scroll down to the final link, then use the Back softkey or Home in
-the Menu to return here.</p>
-<p><a id="final" tabindex="0"
-href="positron://controls">
-Continue to controls</a></p>
+<p>Resize and rotation cause Core layout to run again against the new page viewport.</p>
+<p>Scroll down to the final link, then use the Back softkey or Home in the Menu to return here.</p>
+<div class="btn-row"><a id="final" class="btn btn-primary" tabindex="0" href="positron://controls">Continue to controls</a></div>
+</div>
+</div>
 </body></html>

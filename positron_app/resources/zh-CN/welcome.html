@@ -1,24 +1,24 @@
-<!doctype html><html lang="zh-CN"><head><title>Positron</title></head>
-<body><h1>Positron</h1>
-<p>这是第一个独立的 Positron 浏览器外壳。</p>
-<p>下面的页面由 positron_core.dll 渲染。</p>
-<p><a id="controls" tabindex="0"
-href="positron://controls">
-打开键盘与焦点页面</a></p>
-<p><a id="reload" tabindex="0"
-href="positron://welcome">
-再次打开此欢迎页面</a></p>
-<h2>A 阶段检查</h2>
-<p>使用地址栏、命令栏、触控笔或硬件方向键。非输入文字时按返回键可切换焦点与四向滚动模式，连按 3 次返回键退出。此页面由真实的 Core
-布局，并具有真实的滚动范围。</p>
-<p>点击页面空白区域不会执行任何操作。</p>
-<p>折叠线下方保留了更多内容，可以在没有网络连接的情况下测试设备滚动条。</p>
-<p>准备网络页面时，Positron 会保持当前文档可见，只有新文档准备好后才会替换当前页面。</p>
-<p>公共 DLL 边界与此应用外壳保持独立。</p>
-<p>浏览器历史记录句柄由 positron_browser.dll 提供。</p>
-<p>调整大小和旋转会让 Core 针对新的页面视口再次布局。</p>
-<p>滚动到最后一个链接，然后使用 Back softkey 或菜单中的主页返回此处。</p>
-<p><a id="final" tabindex="0"
-href="positron://controls">
-继续前往键盘和焦点页面</a></p>
+<!doctype html><html lang="zh-CN"><head><title>Positron 欢迎页</title></head>
+<body>
+<div class="hero"><div class="hero-row"><svg width="22" height="22" viewBox="0 0 22 22"><rect x="1" y="1" width="20" height="20" fill="#234b76" stroke="#6aa6e8" stroke-width="1.5"/><circle cx="11" cy="11" r="6" fill="none" stroke="#9ec9f5" stroke-width="1.5"/><circle cx="11" cy="11" r="2.2" fill="#ffffff"/><circle cx="16.5" cy="7" r="1.6" fill="#63c5ff"/></svg><h1 class="hero-title">Positron</h1></div><p class="hero-sub">独立浏览器外壳，由 positron_core.dll 负责渲染。</p></div>
+<div class="wrap">
+<div class="card">
+<p>这是首个独立的 Positron 浏览器外壳。页面内容由 positron_core.dll 排版与绘制。</p>
+<div class="btn-row"><a id="controls" class="btn btn-primary" tabindex="0" href="positron://controls">键盘与焦点页</a><a id="reload" class="btn" tabindex="0" href="positron://welcome">重新加载</a></div>
+</div>
+<h2>阶段 A 检查项</h2>
+<div class="tip-card">
+<p>可使用地址栏、菜单命令栏、触控笔或硬件方向键操作。非输入状态下按 <strong>返回键</strong> 可在 <strong>聚焦</strong> 与 <strong>四向滚动</strong> 模式间切换；快速连按 <strong>3 次返回键</strong> 退出应用。本页具备真实的 Core 排版与滚动范围。</p>
+</div>
+<div class="card">
+<p>点击页面空白区域默认不触发任何操作。</p>
+<p>首屏以下保留了更多内容，方便离线验证滚动条与滑动体验。</p>
+<p>加载网络页面期间会继续保留当前文档可见，待新文档就绪后再切换。</p>
+<p>公共 DLL 边界独立于当前应用外壳。</p>
+<p>浏览历史句柄由 positron_browser.dll 提供。</p>
+<p>窗口缩放或旋转屏幕时，Core 会按新视口重新排版。</p>
+<p>滚动到底部链接后，可使用底部返回软键或菜单中的主页返回这里。</p>
+<div class="btn-row"><a id="final" class="btn btn-primary" tabindex="0" href="positron://controls">继续前往控件页</a></div>
+</div>
+</div>
 </body></html>

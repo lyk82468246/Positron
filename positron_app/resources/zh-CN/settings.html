@@ -1,24 +1,39 @@
 <!doctype html><html lang="zh-CN"><head><title>设置</title></head>
 <body class="internal">
-<h1>设置</h1><p>偏好保存在应用程序同目录的 positron.db 中。语言重启生效，JavaScript 开关仅影响随后加载的网页。</p><!--APP_CONTENT-->
-<p><label for="settings-startup">启动页 / 主页</label></p>
-<p><input id="settings-startup" type="text" size="18" maxlength="1023" style="font-size:inherit; line-height:normal; padding:2px 0.3em" disabled></p>
-<p>输入 HTTP(S) 地址或 positron://newtab、positron://welcome、positron://controls。</p>
-<p><label for="settings-language">界面语言</label></p>
-<p><select id="settings-language" disabled><option id="settings-language-system" value="system">跟随系统</option><option id="settings-language-en" value="en-US">英语</option><option id="settings-language-zh" value="zh-CN">简体中文</option></select></p>
-<p><input id="settings-javascript" type="checkbox" disabled><label for="settings-javascript">网页启用 JavaScript</label></p>
-<p><input id="settings-sip-auto" type="checkbox" disabled><label for="settings-sip-auto">自动弹出/收起屏幕键盘 (SIP)</label></p>
-<p><input id="settings-sip-avoid" type="checkbox" disabled><label for="settings-sip-avoid">输入时自动滚动避让键盘</label></p>
-<p><button id="settings-save" type="button" disabled>保存</button></p>
-<p id="settings-status">存储不可用，不会保存偏好。</p>
+<div class="page-head"><div class="page-kicker">POSITRON</div><h1>设置</h1><p class="page-lead">偏好保存在应用程序同目录的 positron.db 中。</p></div>
+<div class="wrap">
+<div class="card">
+<div class="field">
+<label class="field-label" for="settings-startup">启动页 / 主页</label>
+<input id="settings-startup" type="text" size="18" maxlength="1023" style="font-size:inherit; line-height:normal; padding:2px 0.3em; width:100%; box-sizing:border-box" disabled>
+<div class="field-hint">输入 HTTP(S) 地址或 positron://newtab、positron://welcome、positron://controls。</div>
+</div>
+<div class="field">
+<label class="field-label" for="settings-language">界面语言</label>
+<select id="settings-language" class="full-ctl" disabled><option id="settings-language-system" value="system">跟随系统</option><option id="settings-language-en" value="en-US">英语</option><option id="settings-language-zh" value="zh-CN">简体中文</option></select>
+<div class="field-hint">语言修改将在重启应用后生效。</div>
+</div>
+<div class="field">
+<div class="check-row"><input id="settings-javascript" type="checkbox" disabled><label for="settings-javascript">网页启用 JavaScript</label></div>
+<div class="check-row"><input id="settings-sip-auto" type="checkbox" disabled><label for="settings-sip-auto">自动弹出/收起屏幕键盘 (SIP)</label></div>
+<div class="check-row"><input id="settings-sip-avoid" type="checkbox" disabled><label for="settings-sip-avoid">输入时自动滚动避让键盘</label></div>
+</div>
+<button id="settings-save" type="button" disabled class="btn btn-primary btn-full">保存</button>
+<div id="settings-status" class="status-box">存储不可用，不会保存偏好。</div>
+</div>
+<h2>当前策略</h2>
+<!--APP_CONTENT-->
 <h2>内部页面</h2>
-<p><a id="nav-newtab" href="positron://newtab">起始页</a></p>
-<p><a id="nav-about" href="positron://about">关于 Positron</a></p>
-<p><a id="nav-history" href="positron://history">会话记录</a></p>
-<p><a id="nav-downloads" href="positron://downloads">下载</a></p>
-<p><a id="nav-settings" href="positron://settings">设置</a></p>
-<p><a id="nav-welcome" href="positron://welcome">欢迎页</a></p>
-<p><a id="nav-controls" href="positron://controls">控件</a></p>
+<div class="nav-grid">
+<a id="nav-newtab" href="positron://newtab">起始页</a>
+<a id="nav-about" href="positron://about">关于</a>
+<a id="nav-history" href="positron://history">历史</a>
+<a id="nav-downloads" href="positron://downloads">下载</a>
+<a id="nav-settings" class="nav-cur" href="positron://settings">设置</a>
+<a id="nav-welcome" href="positron://welcome">欢迎页</a>
+<a id="nav-controls" href="positron://controls">控件</a>
+</div>
+</div>
 <script>
 (function () {
     var choice = document.getElementById('settings-startup');

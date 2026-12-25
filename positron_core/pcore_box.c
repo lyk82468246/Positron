@@ -6576,9 +6576,105 @@ static int pcore_focus_form_kind(struct form_control *gadget)
     return 0;
 }
 
+static int pcore_layout_piece_geometry(struct box *box, int *x, int *y,
+        int *w, int *h);
+
+#define PCORE_FOCUS_FLAGS_KNOWN \
+        (PCORE_FOCUS_FLAG_INCLUDE_FILE | PCORE_FOCUS_FLAG_VISUAL_BOX)
+
+static int pcore_focus_visual_box_geometry(struct box *box, int *out_x,
+        int *out_y, int *out_w, int *out_h)
+{
+    struct box *end;
+    struct box *boundary;
+    struct box *cursor;
+    int have_line;
+    int line_left;
+    int line_right;
+    int line_top;
+    int line_bottom;
+    int piece_x;
+    int piece_y;
+    int piece_w;
+    int piece_h;
+    unsigned int steps;
+
+    if (box == NULL || out_x == NULL || out_y == NULL ||
+            out_w == NULL || out_h == NULL) {
+        return 0;
+    }
+    *out_x = 0;
+    *out_y = 0;
+    *out_w = 0;
+    *out_h = 0;
+    if (pcore_box_is_visually_hidden(box)) {
+        return 0;
+    }
+    end = (box->type == BOX_INLINE) ? box->inline_end : NULL;
+    boundary = box;
+    if (end != NULL && box->parent != NULL && end->parent == box->parent) {
+        steps = 0U;
+        while (boundary != NULL && boundary != end && steps < 256U) {
+            boundary = boundary->next;
+            steps++;
+        }
+        if (boundary != end) {
+            boundary = NULL;
+        }
+    } else {
+        boundary = NULL;
+    }
+    if (end == NULL || boundary == NULL) {
+        pcore_contenteditable_box_geometry(box, out_x, out_y, out_w, out_h);
+        return (*out_w > 0 && *out_h > 0) ? 1 : 0;
+    }
+    have_line = 0;
+    line_left = 0;
+    line_right = 0;
+    line_top = 0;
+    line_bottom = 0;
+    steps = 0U;
+    for (cursor = box; cursor != NULL && steps < 256U;
+            cursor = cursor->next, steps++) {
+        if (pcore_layout_piece_geometry(cursor, &piece_x, &piece_y,
+                &piece_w, &piece_h) == 0 && piece_w > 0 && piece_h > 0) {
+            if (!have_line) {
+                line_left = piece_x;
+                line_right = piece_x + piece_w;
+                line_top = piece_y;
+                line_bottom = piece_y + piece_h;
+                have_line = 1;
+            } else if (piece_y >= line_bottom ||
+                    line_top >= piece_y + piece_h) {
+                break;
+            } else {
+                if (piece_x < line_left) { line_left = piece_x; }
+                if (piece_x + piece_w > line_right) {
+                    line_right = piece_x + piece_w;
+                }
+                if (piece_y < line_top) { line_top = piece_y; }
+                if (piece_y + piece_h > line_bottom) {
+                    line_bottom = piece_y + piece_h;
+                }
+            }
+        }
+        if (cursor == end) {
+            break;
+        }
+    }
+    if (!have_line || line_right <= line_left || line_bottom <= line_top) {
+        return 0;
+    }
+    *out_x = line_left;
+    *out_y = line_top;
+    *out_w = line_right - line_left;
+    *out_h = line_bottom - line_top;
+    return 1;
+}
+
 static int pcore_focus_generic_target(pcore_render *st, dom_node *node,
-        int tabindex_present, int tabindex_valid, int tabindex,
-        PCoreFocusTargetInfo *out_info, int *out_tabindex)
+        unsigned int flags, int tabindex_present, int tabindex_valid,
+        int tabindex, PCoreFocusTargetInfo *out_info, int *out_tabindex)
 {
     struct box *box;
     int ax;
@@ -6589,16 +6685,26 @@ static int pcore_focus_generic_target(pcore_render *st, dom_node *node,
         return 0;
     }
     box = pcore_box_for_any_node(st->root_box, node);
-    if (box == NULL || box->width <= 0 || box->height <= 0) {
+    if (box == NULL) {
         return 0;
     }
-    ax = 0;
-    ay = 0;
-    box_coords(box, &ax, &ay);
-    out_info->x = ax;
-    out_info->y = ay;
-    out_info->width = box->width;
-    out_info->height = box->height;
+    if ((flags & PCORE_FOCUS_FLAG_VISUAL_BOX) != 0U) {
+        if (!pcore_focus_visual_box_geometry(box, &out_info->x, &out_info->y,
+                &out_info->width, &out_info->height)) {
+            return 0;
+        }
+    } else {
+        if (box->width <= 0 || box->height <= 0) {
+            return 0;
+        }
+        ax = 0;
+        ay = 0;
+        box_coords(box, &ax, &ay);
+        out_info->x = ax;
+        out_info->y = ay;
+        out_info->width = box->width;
+        out_info->height = box->height;
+    }
     out_info->kind = PCORE_FOCUS_TARGET_GENERIC;
     if (out_tabindex != NULL) {
         *out_tabindex = tabindex;
@@ -6623,6 +6729,7 @@ static int pcore_focus_target_for_element_ex(pcore_render *st,
     int tabindex_valid;
     int contenteditable_mode;
     int include_file;
+    int visual_box;
 
     if (out_tabindex != NULL) {
         *out_tabindex = 0;
@@ -6633,6 +6740,7 @@ static int pcore_focus_target_for_element_ex(pcore_render *st,
         return 0;
     }
     include_file = (flags & PCORE_FOCUS_FLAG_INCLUDE_FILE) != 0U;
+    visual_box = (flags & PCORE_FOCUS_FLAG_VISUAL_BOX) != 0U;
     memset(out_info, 0, sizeof(*out_info));
     box = NULL;
     gadget = NULL;
@@ -6646,12 +6754,13 @@ static int pcore_focus_target_for_element_ex(pcore_render *st,
         }
         kind = pcore_focus_form_kind(gadget);
         if (kind == 0) {
-            return pcore_focus_generic_target(st, node, tabindex_present,
-                    tabindex_valid, tabindex, out_info, out_tabindex);
+            return pcore_focus_generic_target(st, node, flags,
+                    tabindex_present, tabindex_valid, tabindex, out_info,
+                    out_tabindex);
         }
         effective_disabled = (gadget != NULL) ? gadget->disabled : false;
         if (kind == 0 || (kind == 10 && !include_file) || box == NULL ||
-                box->width <= 0 || box->height <= 0 ||
+                (!visual_box && (box->width <= 0 || box->height <= 0)) ||
                 pcore_node_effectively_disabled(node, NULL,
                 &effective_disabled) != 0 || effective_disabled) {
             return 0;
@@ -6659,13 +6768,20 @@ static int pcore_focus_target_for_element_ex(pcore_render *st,
         if (tabindex_present && tabindex_valid && tabindex < 0) {
             return 0;
         }
-        ax = 0;
-        ay = 0;
-        box_coords(box, &ax, &ay);
-        out_info->x = ax;
-        out_info->y = ay;
-        out_info->width = box->width;
-        out_info->height = box->height;
+        if (visual_box) {
+            if (!pcore_focus_visual_box_geometry(box, &out_info->x,
+                    &out_info->y, &out_info->width, &out_info->height)) {
+                return 0;
+            }
+        } else {
+            ax = 0;
+            ay = 0;
+            box_coords(box, &ax, &ay);
+            out_info->x = ax;
+            out_info->y = ay;
+            out_info->width = box->width;
+            out_info->height = box->height;
+        }
         out_info->kind = kind;
         if (out_tabindex != NULL && tabindex_present && tabindex_valid) {
             *out_tabindex = tabindex;
@@ -6700,14 +6816,19 @@ static int pcore_focus_target_for_element_ex(pcore_render *st,
                 dom_string_byte_length(href) != 0) {
             if (!(tabindex_present && tabindex_valid && tabindex < 0)) {
                 box = pcore_box_for_any_node(st->root_box, node);
-                if (box != NULL && box->width > 0 && box->height > 0) {
-                    ax = 0;
-                    ay = 0;
-                    box_coords(box, &ax, &ay);
-                    out_info->x = ax;
-                    out_info->y = ay;
-                    out_info->width = box->width;
-                    out_info->height = box->height;
+                if (box != NULL && (visual_box ?
+                        pcore_focus_visual_box_geometry(box, &out_info->x,
+                        &out_info->y, &out_info->width, &out_info->height) :
+                        (box->width > 0 && box->height > 0))) {
+                    if (!visual_box) {
+                        ax = 0;
+                        ay = 0;
+                        box_coords(box, &ax, &ay);
+                        out_info->x = ax;
+                        out_info->y = ay;
+                        out_info->width = box->width;
+                        out_info->height = box->height;
+                    }
                     out_info->kind = PCORE_FOCUS_TARGET_LINK;
                     if (out_tabindex != NULL && tabindex_present &&
                             tabindex_valid) {
@@ -6721,7 +6842,7 @@ static int pcore_focus_target_for_element_ex(pcore_render *st,
         if (href != NULL) {
             dom_string_unref(href);
         }
-        return pcore_focus_generic_target(st, node, tabindex_present,
+        return pcore_focus_generic_target(st, node, flags, tabindex_present,
                 tabindex_valid, tabindex, out_info, out_tabindex);
     }
     if (pcore_node_name_is(node, "summary")) {
@@ -6736,6 +6857,11 @@ static int pcore_focus_target_for_element_ex(pcore_render *st,
             if (details != NULL) {
                 dom_node_unref((dom_node *) details);
             }
+            if (visual_box && !pcore_focus_visual_box_geometry(box,
+                    &out_info->x, &out_info->y, &out_info->width,
+                    &out_info->height)) {
+                return 0;
+            }
             out_info->kind = PCORE_FOCUS_TARGET_DISCLOSURE;
             if (out_tabindex != NULL && tabindex_present && tabindex_valid) {
                 *out_tabindex = tabindex;
@@ -6745,10 +6871,10 @@ static int pcore_focus_target_for_element_ex(pcore_render *st,
         if (details != NULL) {
             dom_node_unref((dom_node *) details);
         }
-        return pcore_focus_generic_target(st, node, tabindex_present,
+        return pcore_focus_generic_target(st, node, flags, tabindex_present,
                 tabindex_valid, tabindex, out_info, out_tabindex);
     }
-    return pcore_focus_generic_target(st, node, tabindex_present,
+    return pcore_focus_generic_target(st, node, flags, tabindex_present,
             tabindex_valid, tabindex, out_info, out_tabindex);
 }
 
@@ -7228,7 +7354,7 @@ PCORE_API int PCore_FocusTargetCountEx(HANDLE hDoc, unsigned int flags,
         return 1;
     }
     *out_count = 0;
-    if ((flags & ~PCORE_FOCUS_FLAG_INCLUDE_FILE) != 0U) {
+    if ((flags & ~PCORE_FOCUS_FLAGS_KNOWN) != 0U) {
         return 1;
     }
     doc = (dom_document *) hDoc;
@@ -7264,7 +7390,7 @@ PCORE_API int PCore_FocusTargetInfoEx(HANDLE hDoc, unsigned int index,
         return 1;
     }
     memset(out_info, 0, sizeof(*out_info));
-    if ((flags & ~PCORE_FOCUS_FLAG_INCLUDE_FILE) != 0U) {
+    if ((flags & ~PCORE_FOCUS_FLAGS_KNOWN) != 0U) {
         return 1;
     }
     doc = (dom_document *) hDoc;
@@ -7298,7 +7424,7 @@ PCORE_API int PCore_InteractionFocusTargetEx(HANDLE hDoc, unsigned int index,
     int result;
 
     doc = (dom_document *) hDoc;
-    if (doc == NULL || (flags & ~PCORE_FOCUS_FLAG_INCLUDE_FILE) != 0U) {
+    if (doc == NULL || (flags & ~PCORE_FOCUS_FLAGS_KNOWN) != 0U) {
         return -1;
     }
     st = pcore_get_render(doc);

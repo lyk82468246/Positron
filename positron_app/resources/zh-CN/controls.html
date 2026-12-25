@@ -1,59 +1,65 @@
-<!doctype html><html lang="zh-CN"><head><title>键盘和焦点</title></head>
-<body><h1>键盘和焦点</h1>
-<p>Tab 会在原生应用控件之间移动。在<strong>焦点</strong>模式下，向上和向下方向键会切换链接与控件，Enter 激活，左右键水平滚动；非输入文字时按<strong>返回键</strong>（或 Escape）可切换为<strong>滚动</strong>模式，使用四向方向键自由滑动浏览页面（当前模式显示在地址栏右侧）。返回键不会触发历史后退，连按 3 次返回键可退出程序。</p>
-<p><a id="welcome" tabindex="0"
-href="positron://welcome">返回欢迎页面</a></p>
-<p><a id="welcome2" tabindex="0"
-href="positron://welcome">使用第二个链接返回</a></p>
-<h2>输入约定</h2>
-<p>地址栏使用原生 EDIT 控件。Enter 提交地址，Escape 恢复最近一次提交的地址。Backspace 仍然是 EDIT 控件的删除键。</p>
+<!doctype html><html lang="zh-CN"><head><title>键盘与焦点</title></head>
+<body>
+<div class="page-head"><div class="page-kicker">POSITRON</div><h1>键盘与焦点</h1><p class="page-lead">离线测试方向键聚焦、原生控件、表单与文本编辑。</p></div>
+<div class="wrap">
+<div class="tip-card">
+<p>Tab 在原生应用控件间切换。<strong>聚焦</strong>模式下，上下方向键移动链接/控件焦点、回车激活、左右键横向滚动；非文本输入时按 <strong>返回键</strong>（或 Esc）可切换为 <strong>滚动</strong> 模式，用四向方向键平移页面（状态显示在地址栏右侧）。返回键不会触发网页后退，快速连按 <strong>3 次返回键</strong> 退出应用。</p>
+</div>
+<div class="card">
+<div class="btn-row" style="margin-top:0"><a id="welcome" class="btn btn-primary" tabindex="0" href="positron://welcome">返回欢迎页</a><a id="welcome2" class="btn" tabindex="0" href="positron://welcome">第二个返回链接</a></div>
+</div>
+<h2>输入契约</h2>
+<div class="card">
+<p>地址栏采用原生 EDIT 控件。按回车提交导航，按 Esc 恢复上一次已提交的地址；退格键保留为 EDIT 删除功能。</p>
+</div>
 <h2>原生文本控件</h2>
-<p>下面的文本框、密码框和多行文本框都是原生 EDIT 子窗口。它们的值、焦点以及 beforeinput/input/change 路径已经接入 Core 文档。</p>
-<p><label for="display-name">显示名称</label><br>
-<input id="display-name" type="text" value="WM6 用户"></p>
-<p><label for="secret">密码</label><br>
-<input id="secret" type="password" value="positron"></p>
-<p><label for="notes">备注</label><br>
-<textarea id="notes" rows="3">原生多行文本。</textarea></p>
+<div class="card">
+<p>以下文本、密码与多行输入框均采用原生 EDIT 子窗口，其值、焦点与 beforeinput/input/change 链路直连 Core 文档。</p>
+<div class="field"><label class="field-label" for="display-name">显示名称</label><input id="display-name" class="full-ctl" type="text" value="WM6 用户"></div>
+<div class="field"><label class="field-label" for="secret">密码</label><input id="secret" class="full-ctl" type="password" value="positron"></div>
+<div class="field"><label class="field-label" for="notes">备注</label><textarea id="notes" class="full-ctl" rows="3">原生多行文本。</textarea></div>
+</div>
 <h2>原生选择控件</h2>
-<p>单选和多选 SELECT 使用原生 COMBOBOX/LISTBOX 控件。选中状态会提交回 Core 文档，并接入 Browser 的 input/change 事件桥。</p>
-<p><label for="region">地区</label><br>
-<select id="region"><option value="cn" selected>中国大陆</option>
-<option value="sg">新加坡</option><option value="us">美国</option></select></p>
-<p><label for="topics">主题</label><br>
-<select id="topics" multiple size="3"><option value="core" selected>Core</option>
-<option value="browser">Browser</option><option value="wm6">WM6</option></select></p>
-<h2>原生开关控件</h2>
-<p>复选框和单选按钮使用原生 BUTTON 子窗口。勾选状态和单选组规则仍由 Core 管理，Browser 接收可信的 click、input 和 change 事件。</p>
-<p><input id="remember" type="checkbox" checked> 记住此设备</p>
-<p><input id="mode-fast" type="radio" name="mode" checked> 快速模式<br>
-<input id="mode-safe" type="radio" name="mode"> 安全模式</p>
+<div class="card">
+<p>单选与多选 SELECT 采用原生 COMBOBOX/LISTBOX，选项变更同步到 Core 文档与 Browser 事件桥。</p>
+<div class="field"><label class="field-label" for="region">地区</label><select id="region" class="full-ctl"><option value="cn" selected>中国</option><option value="us">美国</option><option value="uk">英国</option></select></div>
+<div class="field"><label class="field-label" for="topics">主题</label><select id="topics" class="full-ctl" multiple size="3"><option value="core" selected>Core</option><option value="browser">Browser</option><option value="wm6">WM6</option></select></div>
+</div>
+<h2>原生切换控件</h2>
+<div class="card">
+<p>复选框与单选框采用原生 BUTTON 子窗口，Core 维护选中状态与单选组规则，Browser 接收可信 click/input/change 事件。</p>
+<div class="check-row"><input id="remember" type="checkbox" checked><label for="remember">记住此设备</label></div>
+<div class="check-row"><input id="mode-fast" type="radio" name="mode" checked><label for="mode-fast">快速模式</label></div>
+<div class="check-row"><input id="mode-safe" type="radio" name="mode"><label for="mode-safe">安全模式</label></div>
+</div>
 <h2>普通按钮</h2>
-<p><button id="sample-button" type="button">点按后可按 Space 或 Enter</button></p>
-<p>此普通按钮会派发 click 事件，不会提交表单。</p>
-<h2>URL 编码的 GET 表单</h2>
-<p>提交有效表单会重新加载此离线页面。编码后的字段和提交按钮会显示在地址栏中；必填项为空时不得导航。</p>
+<div class="card">
+<button id="sample-button" class="btn btn-full" style="margin-top:0" type="button">点击后按空格或回车</button>
+<div class="field-hint">仅派发 click 事件，不提交表单。</div>
+</div>
+<h2>URL 编码 GET 表单</h2>
+<div class="card">
+<p>提交有效表单将重新加载本离线页；必填项为空时不会导航。</p>
 <form id="get-demo" method="get" action="positron://controls">
-<p><label for="get-query">搜索内容</label><br>
-<input id="get-query" name="q" type="text" required value="WM6 browser"></p>
-<p><label for="get-scope">范围</label><br>
-<select id="get-scope" name="scope"><option value="all" selected>全部</option>
-<option value="core">Core</option><option value="browser">Browser</option></select></p>
-<p><button id="get-submit" type="submit" name="mode" value="search">提交 GET</button></p>
+<div class="field"><label class="field-label" for="get-query">搜索文本</label><input id="get-query" class="full-ctl" name="q" type="text" required value="WM6 browser"></div>
+<div class="field"><label class="field-label" for="get-scope">范围</label><select id="get-scope" class="full-ctl" name="scope"><option value="all" selected>全部</option><option value="core">Core</option><option value="browser">Browser</option></select></div>
+<button id="get-submit" class="btn btn-primary btn-full" type="submit" name="mode" value="search">提交 GET</button>
 </form>
+</div>
 <h2>重置按钮事务</h2>
-<p>重置按钮会恢复表单中的文本、选项和开关初始值。勾选“取消重置事件”可阻止重置。</p>
+<div class="card">
+<p>重置按钮恢复表单初始文本、选项与开关状态；勾选下方取消选项可阻止 reset 事件。</p>
 <form id="reset-demo">
-<p><label for="reset-name">姓名</label><br>
-<input id="reset-name" type="text" value="初始值"></p>
-<p><label for="reset-region">初始地区：中国大陆</label><br>
-<select id="reset-region"><option value="cn" selected>中国大陆</option>
-<option value="us">美国</option></select></p>
-<p><input id="reset-checked" type="checkbox" checked> 初始为选中</p>
-<p><input id="cancel-reset" type="checkbox"> 取消重置事件</p>
-<p><button id="reset-button" type="reset">重置此表单</button></p>
+<div class="field"><label class="field-label" for="reset-name">名称</label><input id="reset-name" class="full-ctl" type="text" value="初始值"></div>
+<div class="field"><label class="field-label" for="reset-region">初始地区：中国</label><select id="reset-region" class="full-ctl"><option value="cn" selected>中国</option><option value="us">美国</option></select></div>
+<div class="field">
+<div class="check-row"><input id="reset-checked" type="checkbox" checked><label for="reset-checked">初始已勾选</label></div>
+<div class="check-row"><input id="cancel-reset" type="checkbox"><label for="cancel-reset">取消重置事件</label></div>
+</div>
+<button id="reset-button" class="btn btn-full" type="reset">重置表单</button>
 </form>
-<p id="reset-status">修改控件后，激活“重置此表单”。</p>
+<div id="reset-status" class="status-box">修改控件后激活“重置表单”。</div>
+</div>
 <script>
 (function () {
     var form = document.getElementById("reset-demo");
@@ -65,21 +71,20 @@ href="positron://welcome">使用第二个链接返回</a></p>
     form.addEventListener("reset", function (event) {
         if (cancel.checked) {
             event.preventDefault();
-            status.innerText = "重置已取消；已修改的值会保留。";
+            status.innerText = "已取消重置，保留当前修改值。";
         } else {
-            status.innerText = "重置事件已接受；初始值已恢复。";
+            status.innerText = "已接受重置事件，恢复初始值。";
         }
     });
 }());
 </script>
 <h2>纯文本编辑</h2>
-<p>此 contenteditable 区域使用原生多行 EDIT。输入感叹号会被 beforeinput
-取消。可拖动选择文字或使用 Shift+方向键，然后点击报告按钮查看逻辑 UTF-16
-偏移和方向。</p>
-<div id="plain-editor" contenteditable="plaintext-only">编辑此文本。</div>
-<p id="plain-editor-status">选择文字后可报告选区；输入后此处也会更新。</p>
-<p><button id="plain-editor-select" type="button">选中编辑区全部文字</button>
-<button id="plain-editor-report" type="button">报告当前选区</button></p>
+<div class="card">
+<p>此 contenteditable 区域使用原生多行 EDIT；输入英文感叹号 ! 会被 beforeinput 取消。</p>
+<div id="plain-editor" class="editor-box" contenteditable="plaintext-only">编辑这段文本。</div>
+<div id="plain-editor-status" class="status-box">选中文本后点击报告，输入也会更新状态。</div>
+<div class="btn-row"><button id="plain-editor-select" class="btn" type="button">全选文本</button><button id="plain-editor-report" class="btn" type="button">报告当前选区</button></div>
+</div>
 <script>
 (function () {
     var editor = document.getElementById("plain-editor");
@@ -88,9 +93,10 @@ href="positron://welcome">使用第二个链接返回</a></p>
     var reportButton = document.getElementById("plain-editor-report");
     var selectionEvents = 0;
     function updateStatus(prefix) {
-        status.innerText = prefix + "选区：" + editor.selectionStart +
-                "-" + editor.selectionEnd + "（" + editor.selectionDirection +
-                "）；selectionchange 事件数：" + selectionEvents + "。";
+        status.innerText = prefix + " 选区：" + editor.selectionStart +
+                "-" + editor.selectionEnd + " (" +
+                editor.selectionDirection + ")；selectionchange 次数：" +
+                selectionEvents + "。";
     }
     if (!editor || !status || !selectButton || !reportButton) {
         return;
@@ -101,21 +107,21 @@ href="positron://welcome">使用第二个链接返回</a></p>
         }
     });
     editor.addEventListener("input", function () {
-        updateStatus("已收到 input 事件。 ");
+        updateStatus("已收到 input 事件。");
     });
     editor.addEventListener("selectionchange", function () {
         selectionEvents++;
     });
     selectButton.addEventListener("click", function () {
         editor.setSelectionRange(0, editor.innerText.length, "forward");
-        updateStatus("脚本已设置选区。 ");
+        updateStatus("已由脚本设置选区。");
     });
     reportButton.addEventListener("click", function () {
-        updateStatus("当前选区。 ");
+        updateStatus("当前选区。");
     });
 }());
 </script>
-<p>富文本编辑、完整剪贴板事件、SIP/IME 和文件选择仍在后续输入批次中。</p>
-<p><a id="home" tabindex="0"
-href="positron://welcome">主页</a></p>
+<div class="note-card"><p>富文本编辑、完整剪贴板事件、SIP/IME 与文件选择仍在后续批次完善。</p></div>
+<div class="btn-row"><a id="home" class="btn" tabindex="0" href="positron://welcome">首页</a></div>
+</div>
 </body></html>
