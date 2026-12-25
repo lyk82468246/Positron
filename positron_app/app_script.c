@@ -2341,6 +2341,63 @@ static int app_script_type_supported(const char *type)
             length, "application/ecmascript");
 }
 
+int AppScript_HasRunnableScript(HANDLE document, const char *document_url,
+        int allow_external, PCoreResolveUrlFn resolve, void *resolve_pw)
+{
+    PCoreScriptInfo info;
+    const char *data;
+    char *type;
+    int count;
+    int i;
+    int result;
+
+    if (document == NULL) {
+        return 0;
+    }
+    count = PCore_GetScriptCount(document);
+    if (count <= 0) {
+        return 0;
+    }
+    for (i = 0; i < count; i++) {
+        memset(&info, 0, sizeof(info));
+        data = NULL;
+        result = PCore_GetScript(document, (unsigned int) i, document_url,
+                resolve, resolve_pw, &info, NULL, 0, NULL, 0, NULL, 0, &data);
+        if (result != 0 || info.source_bytes < 0 || info.type_bytes < 0 ||
+                info.data_bytes < 0) {
+            continue;
+        }
+        if (info.kind == 1 && (info.source_bytes <= 0 ||
+                info.source_bytes > (int) PSCRIPT_MAX_SOURCE_BYTES)) {
+            continue;
+        }
+        if (info.kind == 2 && (!allow_external || !info.available ||
+                info.data_bytes <= 0 ||
+                info.data_bytes > (int) PSCRIPT_MAX_SOURCE_BYTES)) {
+            continue;
+        }
+        if (info.kind != 1 && info.kind != 2) {
+            continue;
+        }
+        if (info.type_bytes == 0) {
+            return 1;
+        }
+        type = (char *) malloc((size_t) info.type_bytes + 1U);
+        if (type == NULL) {
+            return 1;
+        }
+        result = PCore_GetScript(document, (unsigned int) i, document_url,
+                resolve, resolve_pw, &info, NULL, 0, NULL, 0, type,
+                info.type_bytes + 1, &data);
+        if (result == 0 && app_script_type_supported(type)) {
+            free(type);
+            return 1;
+        }
+        free(type);
+    }
+    return 0;
+}
+
 int AppScript_ExecuteStep(AppScriptContext *context, int allow_external,
         PCoreResolveUrlFn resolve, void *resolve_pw)
 {

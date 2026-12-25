@@ -798,12 +798,12 @@ static SOCKET ptls_tcp_connect(const char* host, int port,
     sa.sin_port   = htons((u_short)port);
     sa.sin_addr.s_addr = cached_addr;
 
-    /* Bound TCP connect to 10s and blocking reads/writes to 12s
+    /* Bound TCP connect to 5s and blocking reads/writes to 10s
      * so a single blackholed host cannot stall a worker forever. */
     {
         u_long nb = 1;
         int connected = 0;
-        DWORD io_timeout_ms = 12000;
+        DWORD io_timeout_ms = 10000;
 
         if (ioctlsocket(s, FIONBIO, &nb) == 0) {
             int rc = connect(s, (struct sockaddr*)&sa, sizeof(sa));
@@ -821,7 +821,7 @@ static SOCKET ptls_tcp_connect(const char* host, int port,
                     FD_ZERO(&efds);
                     FD_SET(s, &wfds);
                     FD_SET(s, &efds);
-                    tv.tv_sec = 10;
+                    tv.tv_sec = 5;
                     tv.tv_usec = 0;
                     sel = select(0, NULL, &wfds, &efds, &tv);
                     if (sel > 0 && FD_ISSET(s, &wfds) && !FD_ISSET(s, &efds)) {

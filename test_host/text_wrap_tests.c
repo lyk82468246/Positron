@@ -689,6 +689,7 @@ BOOL test1396_web_layout_compat(void)
         int sx;
         int sy;
 
+        PCore_FreeDocument(doc); doc = NULL;
         doc2 = PCore_ParseHTML(k_html2, (unsigned int) strlen(k_html2));
         if (doc2 == NULL) {
             strcpy(g_compat1396_error, "doc2 PCore_ParseHTML failed");
@@ -810,6 +811,7 @@ BOOL test1396_web_layout_compat(void)
             "</body></html>";
         int px3, py3, pw3, ph3;
 
+        PCore_FreeDocument(doc2); doc2 = NULL;
         doc3 = PCore_ParseHTML(k_html3, (unsigned int) strlen(k_html3));
         if (doc3 == NULL) {
             strcpy(g_compat1396_error, "doc3 PCore_ParseHTML failed");
@@ -947,6 +949,7 @@ BOOL test1396_web_layout_compat(void)
             "</body></html>";
         int fetch_calls = 0;
 
+        PCore_FreeDocument(doc3); doc3 = NULL;
         doc4 = PCore_ParseHTML(k_html4, (unsigned int) strlen(k_html4));
         if (doc4 == NULL) {
             strcpy(g_compat1396_error, "doc4 PCore_ParseHTML failed");
@@ -1081,6 +1084,7 @@ BOOL test1396_web_layout_compat(void)
             "</svg></div>"
             "</body></html>";
 
+        PCore_FreeDocument(doc4); doc4 = NULL;
         doc5 = PCore_ParseHTML(k_html5, (unsigned int) strlen(k_html5));
         if (doc5 == NULL) {
             strcpy(g_compat1396_error, "doc5 PCore_ParseHTML failed");
@@ -1178,6 +1182,7 @@ BOOL test1396_web_layout_compat(void)
         int sy;
         int dark_pixels = 0;
 
+        PCore_FreeDocument(doc5); doc5 = NULL;
         doc6 = PCore_ParseHTML(k_html6, (unsigned int) strlen(k_html6));
         if (doc6 == NULL) {
             strcpy(g_compat1396_error, "doc6 PCore_ParseHTML failed");
@@ -1272,6 +1277,7 @@ BOOL test1396_web_layout_compat(void)
             "<div id='sr1'></div><div id='sr2'></div><div id='glow'></div>"
             "</body></html>";
 
+        PCore_FreeDocument(doc6); doc6 = NULL;
         doc7 = PCore_ParseHTML(k_html7, (unsigned int) strlen(k_html7));
         if (doc7 == NULL) {
             strcpy(g_compat1396_error, "doc7 PCore_ParseHTML failed");
@@ -1366,6 +1372,7 @@ BOOL test1396_web_layout_compat(void)
                     vi);
         }
         pos += _snprintf(buf + pos, 48 * 1024 - pos, "</svg></body></html>");
+        PCore_FreeDocument(doc7); doc7 = NULL;
         doc8 = PCore_ParseHTML(buf, (unsigned int) pos);
         free(buf);
         if (doc8 == NULL) {
@@ -1469,6 +1476,7 @@ BOOL test1396_web_layout_compat(void)
         int c1x, c1y, c1w, c1h, c2x, c2y, c2w, c2h, c4x, c4y, c4w, c4h;
         int a1x, a1y, a1w, a1h, a3x, a3y, a3w, a3h;
 
+        PCore_FreeDocument(doc8); doc8 = NULL;
         doc9 = PCore_ParseHTML(k_html9, (unsigned int) strlen(k_html9));
         if (doc9 == NULL) {
             strcpy(g_compat1396_error, "doc9 parse failed");
@@ -1604,6 +1612,7 @@ BOOL test1396_web_layout_compat(void)
             goto done;
         }
 
+        PCore_FreeDocument(doc9); doc9 = NULL;
         doc10 = PCore_ParseHTML(k_html10, (unsigned int) strlen(k_html10));
         if (doc10 == NULL) {
             strcpy(g_compat1396_error, "doc10 parse failed");
@@ -1695,6 +1704,7 @@ BOOL test1396_web_layout_compat(void)
             "</body></html>";
         int found = 0, fetched = 0;
 
+        PCore_FreeDocument(doc10); doc10 = NULL;
         doc11 = PCore_ParseHTML(k_html11, (unsigned int) strlen(k_html11));
         if (doc11 == NULL) {
             strcpy(g_compat1396_error, "doc11 parse failed");
@@ -1883,6 +1893,7 @@ BOOL test1396_web_layout_compat(void)
             "<div id='pbg' class='pbg'></div>"
             "</body></html>";
 
+        PCore_FreeDocument(doc11); doc11 = NULL;
         doc12 = PCore_ParseHTML(k_html12, (unsigned int) strlen(k_html12));
         if (doc12 == NULL) {
             strcpy(g_compat1396_error, "doc12 parse failed");
@@ -2011,6 +2022,7 @@ BOOL test1396_web_layout_compat(void)
             "<div id='mqscale'></div>"
             "</body></html>";
 
+        PCore_FreeDocument(doc12); doc12 = NULL;
         doc13 = PCore_ParseHTML(k_html13, (unsigned int) strlen(k_html13));
         if (doc13 == NULL) {
             strcpy(g_compat1396_error, "doc13 parse failed");

@@ -120,6 +120,8 @@ AppScriptContext *AppScript_CreatePending(HANDLE document,
         int history_can_commit, const char *history_state_json,
         int viewport_width, int viewport_height, int dpi,
         const AppScriptHostCallbacks *callbacks, unsigned long generation);
+int AppScript_HasRunnableScript(HANDLE document, const char *document_url,
+        int allow_external, PCoreResolveUrlFn resolve, void *resolve_pw);
 int AppScript_InitializeStep(AppScriptContext *context,
         unsigned long generation);
 int AppScript_ExecuteStep(AppScriptContext *context, int allow_external,

@@ -105,7 +105,8 @@ static PositronAccelMode g_startup_accel_mode = POSITRON_ACCEL_MODE_AUTO;
 #define APP_HEADLESS_DEFAULT_HEIGHT     640
 #define APP_HEADLESS_DEFAULT_TIMEOUT_MS 20000UL
 #define APP_NAV_SCRIPT_TIMER_BASE 0x10000UL
-#define APP_NAV_SCRIPT_INTERVAL_MS 16U
+#define APP_NAV_SCRIPT_INTERVAL_MS 1U
+#define APP_NAV_SCRIPT_SLICE_MS   32UL
 #define APP_COMMAND_ARG_MAX     16384
 #define APP_STARTUP_SCRIPT_MAX_BYTES 8192
 #define APP_STARTUP_SELECTOR_MAX_BYTES 512
@@ -250,6 +251,79 @@ static int g_headless_done;
 static WCHAR g_headless_screenshot_path[MAX_PATH];
 static WCHAR g_headless_metrics_path[MAX_PATH];
 static int g_viewport_scale_override = -1;
+
+#ifdef _DEBUG
+static int g_script_debug_single_step;
+#endif
+typedef struct AppHeadlessProfile {
+    int valid;
+    int last_stage;
+    int worker_stage;
+    int loading_phase;
+    int worker_status;
+    int worker_failure;
+    int script_count;
+    int script_bytes;
+    int res_total;
+    int res_ready;
+    int res_failed;
+    int res_pending;
+    DWORD doc_fetch_ms;
+    DWORD parse_ms;
+    DWORD script_fetch_ms;
+    DWORD script_init_ms;
+    DWORD script_exec_ms;
+    DWORD style_fetch_ms;
+    DWORD style_compute_ms;
+    DWORD image_fetch_ms;
+    DWORD image_decode_ms;
+    DWORD layout_ms;
+    DWORD total_ms;
+} AppHeadlessProfile;
+
+static AppHeadlessProfile g_headless_profile;
+
+static void app_headless_capture_profile(const AppNavigationRequest *request)
+{
+    PBrowserNavigationResourceStats stats;
+
+    if (request == NULL) {
+        return;
+    }
+    memset(&g_headless_profile, 0, sizeof(g_headless_profile));
+    g_headless_profile.valid = 1;
+    g_headless_profile.last_stage = request->commit_stage;
+    g_headless_profile.worker_stage = request->worker_stage;
+    g_headless_profile.loading_phase = (int) request->loading_phase;
+    g_headless_profile.worker_status = request->worker_status_code;
+    g_headless_profile.worker_failure = request->worker_failure_class;
+    g_headless_profile.script_count = request->script_count;
+    g_headless_profile.script_bytes = request->script_resource_bytes;
+    g_headless_profile.doc_fetch_ms = request->doc_fetch_ms;
+    g_headless_profile.parse_ms = request->parse_ms;
+    g_headless_profile.script_fetch_ms = request->script_fetch_ms;
+    g_headless_profile.script_init_ms = request->script_init_ms;
+    g_headless_profile.script_exec_ms = request->script_exec_ms;
+    g_headless_profile.style_fetch_ms = request->style_fetch_ms;
+    g_headless_profile.style_compute_ms = request->style_compute_ms;
+    g_headless_profile.image_fetch_ms = request->image_fetch_ms;
+    g_headless_profile.image_decode_ms = request->image_decode_ms;
+    g_headless_profile.layout_ms = request->layout_ms;
+    if (request->nav_started_tick != 0) {
+        g_headless_profile.total_ms = GetTickCount() - request->nav_started_tick;
+    }
+    if (request->resource_transaction != NULL) {
+        memset(&stats, 0, sizeof(stats));
+        stats.size = sizeof(stats);
+        if (PBrowser_NavigationResourceGetStats(
+                request->resource_transaction, &stats) == PBROWSER_OK) {
+            g_headless_profile.res_total = stats.resource_count;
+            g_headless_profile.res_ready = stats.resources_ready;
+            g_headless_profile.res_failed = stats.resources_failed;
+            g_headless_profile.res_pending = stats.resources_pending;
+        }
+    }
+}
 static void app_headless_complete(HWND hwnd, int committed, int timed_out);
 static unsigned long g_tab_sequence;
 static AppSettingsStore *g_settings_store;
@@ -6708,9 +6782,16 @@ static int app_navigation_fetch_resource(AppNavigationRequest *request,
     }
 }
 
-#define APP_NAV_SUBRESOURCE_WORKERS 3
+#ifdef _WIN32_WCE
+/* Single-core WM/CE devices share CPU and Slot-0 stacks across workers;
+ * 2 workers maximize HTTP Keep-Alive reuse without 4x simultaneous TLS
+ * handshakes thrashing ARM920T or exhausting Slot-0 stack space. */
+#define APP_NAV_SUBRESOURCE_WORKERS 2
+#else
+#define APP_NAV_SUBRESOURCE_WORKERS 4
+#endif
 #define APP_NAV_OPTIONAL_SCRIPT_BATCH_MS 6000UL
-#define APP_NAV_OPTIONAL_OTHER_BATCH_MS  10000UL
+#define APP_NAV_OPTIONAL_OTHER_BATCH_MS  8000UL
 
 typedef struct AppSubresourceBatch {
     AppNavigationRequest *request;
@@ -6840,8 +6921,7 @@ static int app_navigation_fetch_subresource_concurrent(
                     (response != NULL && response->error_msg[0] != '\0');
             retry = 0;
             if (transport_failure &&
-                    !(request->runtime_app == NULL &&
-                    request->worker_resume_stage == APP_NAV_COMMIT_SCRIPTS) &&
+                    request->runtime_app != NULL &&
                     !(batch->has_deadline &&
                     (LONG) (GetTickCount() - batch->deadline_tick) >= 0) &&
                     PBrowser_NavigationResourceShouldRetry(
@@ -6966,7 +7046,7 @@ static DWORD WINAPI app_navigation_worker(LPVOID parameter)
             goto done;
         }
     } else if (request->runtime_app == NULL &&
-            AppResources_PendingCount(request) > 1) {
+            AppResources_PendingCount(request) >= 1) {
         AppSubresourceBatch batch;
         HANDLE helpers[APP_NAV_SUBRESOURCE_WORKERS - 1];
         int helper_target;
@@ -7068,7 +7148,11 @@ static int app_navigation_parse_document(AppNavigationRequest *request)
     }
     bytes[copied] = '\0';
     app_navigation_loading_phase(request, APP_LOADING_PARSE);
-    document = PCore_ParseHTML(bytes, (unsigned int) copied);
+    {
+        DWORD parse_started = GetTickCount();
+        document = PCore_ParseHTML(bytes, (unsigned int) copied);
+        request->parse_ms += GetTickCount() - parse_started;
+    }
     free(bytes);
     if (document == NULL) {
         return 1;
@@ -7098,6 +7182,7 @@ static int app_navigation_start_worker(AppNavigationRequest *request)
     if (request == NULL || request->worker_thread != NULL) {
         return 1;
     }
+    request->worker_started_tick = GetTickCount();
 #ifdef _DEBUG
     if (g_navigation_debug_worker_gate != NULL) {
         request->worker_thread = CreateThread(NULL, 0,
@@ -7156,6 +7241,9 @@ static void app_navigation_finish(AppNavigationRequest *request,
     {
         int pending_script_nav;
 
+        if (g_headless_mode && current) {
+            app_headless_capture_profile(request);
+        }
         pending_script_nav = (committed && g_script != NULL &&
                 AppScript_HasPendingNavigation(g_script));
         app_navigation_request_destroy(request);
@@ -7223,6 +7311,15 @@ static void app_navigation_remove_retired(AppNavigationRequest *request)
     current->retired_next = NULL;
 }
 
+static int app_ui_input_pending(void)
+{
+    MSG peek_msg;
+
+    return PeekMessage(&peek_msg, NULL, WM_KEYFIRST, WM_KEYLAST, PM_NOREMOVE) ||
+            PeekMessage(&peek_msg, NULL, WM_LBUTTONDOWN, WM_LBUTTONUP, PM_NOREMOVE) ||
+            PeekMessage(&peek_msg, NULL, WM_PAINT, WM_PAINT, PM_NOREMOVE);
+}
+
 static int app_navigation_schedule_script(AppNavigationRequest *request)
 {
     UINT timer_id;
@@ -7288,10 +7385,15 @@ static int app_navigation_advance(HWND hwnd, AppNavigationRequest *request)
                 return 0;
             }
             script_count = PCore_GetScriptCount(request->document_candidate);
+            request->script_count = script_count;
 #ifdef _DEBUG
             app_navigation_debug_log_script_count(request, script_count);
 #endif
-            if (script_count > 0 || AppRuntimeApp_RequiresSql(request->runtime_app) || (g_startup_script_armed &&
+            if ((script_count > 0 && AppScript_HasRunnableScript(
+                    request->document_candidate, request->url, 1,
+                    AppResources_Resolve, request)) ||
+                    AppRuntimeApp_RequiresSql(request->runtime_app) ||
+                    (g_startup_script_armed &&
                     request->generation == g_startup_script_generation &&
                     request->owner_tab_id == g_startup_script_tab_id)) {
                 app_navigation_loading_phase(request, APP_LOADING_SCRIPT_EXECUTE);
@@ -7383,41 +7485,70 @@ static int app_navigation_advance(HWND hwnd, AppNavigationRequest *request)
         }
         if (request->commit_stage == APP_NAV_COMMIT_SCRIPT_INIT ||
                 request->commit_stage == APP_NAV_COMMIT_SCRIPT_EXECUTE) {
-            /* Rotation/SIP can now occur between dispatches. Do not touch
-             * a frozen bootstrap; refresh its viewport once it is usable. */
-            if (request->commit_stage == APP_NAV_COMMIT_SCRIPT_EXECUTE &&
-                    AppScript_NotifyResize(request->script_candidate,
-                    g_page_width, g_page_height,
-                    app_effective_page_dpi(request->runtime_app == NULL)) != 0) {
-                result = -1;
-            } else {
-                result = request->commit_stage == APP_NAV_COMMIT_SCRIPT_INIT ?
-                        AppScript_InitializeStep(request->script_candidate,
-                        request->generation) :
-                        AppScript_ExecuteStep(request->script_candidate, 1,
-                        AppResources_Resolve, request);
-            }
-            if (result < 0) {
+            DWORD slice_started = GetTickCount();
+            int single_step = 0;
 #ifdef _DEBUG
-                app_navigation_debug_log_request(request, "script-fail",
-                        "stepped-session-failed");
+            single_step = g_script_debug_single_step;
 #endif
-                /* Optional script capability fails closed; parsed page and
-                 * Browser resource commit still follow the original gate. */
-                AppScript_Destroy(request->script_candidate);
-                request->script_candidate = NULL;
-                if (AppRuntimeApp_RequiresSql(request->runtime_app)) return -1;
-                request->commit_stage = APP_NAV_COMMIT_STYLE;
-                continue;
+            for (;;) {
+                DWORD step_started = GetTickCount();
+                /* Rotation/SIP can now occur between dispatches. Do not touch
+                 * a frozen bootstrap; refresh its viewport once it is usable. */
+                if (request->commit_stage == APP_NAV_COMMIT_SCRIPT_EXECUTE &&
+                        AppScript_NotifyResize(request->script_candidate,
+                        g_page_width, g_page_height,
+                        app_effective_page_dpi(request->runtime_app == NULL)) != 0) {
+                    result = -1;
+                } else {
+                    result = request->commit_stage == APP_NAV_COMMIT_SCRIPT_INIT ?
+                            AppScript_InitializeStep(request->script_candidate,
+                            request->generation) :
+                            AppScript_ExecuteStep(request->script_candidate, 1,
+                            AppResources_Resolve, request);
+                }
+                if (request->commit_stage == APP_NAV_COMMIT_SCRIPT_INIT) {
+                    request->script_init_ms += GetTickCount() - step_started;
+                } else {
+                    request->script_exec_ms += GetTickCount() - step_started;
+                }
+                if (result < 0) {
+#ifdef _DEBUG
+                    app_navigation_debug_log_request(request, "script-fail",
+                            "stepped-session-failed");
+#endif
+                    /* Optional script capability fails closed; parsed page and
+                     * Browser resource commit still follow the original gate. */
+                    AppScript_Destroy(request->script_candidate);
+                    request->script_candidate = NULL;
+                    if (AppRuntimeApp_RequiresSql(request->runtime_app)) return -1;
+                    request->commit_stage = APP_NAV_COMMIT_STYLE;
+                    break;
+                }
+                if (result > 0) {
+                    if (request->commit_stage == APP_NAV_COMMIT_SCRIPT_INIT) {
+                        request->commit_stage = APP_NAV_COMMIT_SCRIPT_EXECUTE;
+                        if (single_step) {
+                            return app_navigation_schedule_script(request) == 0 ? 0 : -1;
+                        }
+                        if ((DWORD) (GetTickCount() - slice_started) >= APP_NAV_SCRIPT_SLICE_MS ||
+                                app_ui_input_pending()) {
+                            return app_navigation_schedule_script(request) == 0 ? 0 : -1;
+                        }
+                        continue;
+                    }
+                    request->commit_stage = APP_NAV_COMMIT_STYLE;
+                    if (single_step) {
+                        return app_navigation_schedule_script(request) == 0 ? 0 : -1;
+                    }
+                    break;
+                }
+                if (single_step ||
+                        (DWORD) (GetTickCount() - slice_started) >= APP_NAV_SCRIPT_SLICE_MS ||
+                        app_ui_input_pending()) {
+                    return app_navigation_schedule_script(request) == 0 ? 0 : -1;
+                }
             }
-            if (result > 0) {
-                request->commit_stage = request->commit_stage ==
-                        APP_NAV_COMMIT_SCRIPT_INIT ?
-                        APP_NAV_COMMIT_SCRIPT_EXECUTE : APP_NAV_COMMIT_STYLE;
-            }
-            /* Also separate final GC from style/layout. A queued WM_TIMER is
-             * lower priority than input/paint; no nested message pumping. */
-            return app_navigation_schedule_script(request) == 0 ? 0 : -1;
+            continue;
         }
         if (request->commit_stage == APP_NAV_COMMIT_STYLE) {
             app_navigation_loading_phase(request, APP_LOADING_STYLE);
@@ -7434,10 +7565,14 @@ static int app_navigation_advance(HWND hwnd, AppNavigationRequest *request)
                     PBROWSER_NAVIGATION_RESOURCE_OPTIONAL;
             request->resource_role_mask =
                     PBROWSER_NAVIGATION_RESOURCE_ROLE_STYLESHEET;
-            result = PCore_StyleDocumentEx2(request->document_candidate,
-                    NULL, request->url,
-                    AppResources_Resolve, AppResources_Fetch,
-                    AppResources_Free, request);
+            {
+                DWORD style_started = GetTickCount();
+                result = PCore_StyleDocumentEx2(request->document_candidate,
+                        NULL, request->url,
+                        AppResources_Resolve, AppResources_Fetch,
+                        AppResources_Free, request);
+                request->style_compute_ms += GetTickCount() - style_started;
+            }
             request->resource_policy =
                     PBROWSER_NAVIGATION_RESOURCE_OPTIONAL;
             request->resource_role_mask =
@@ -7464,10 +7599,14 @@ static int app_navigation_advance(HWND hwnd, AppNavigationRequest *request)
                     PBROWSER_NAVIGATION_RESOURCE_OPTIONAL;
             request->resource_role_mask =
                     PBROWSER_NAVIGATION_RESOURCE_ROLE_IMAGE;
-            (void) PCore_FetchImageResourcesEx(request->document_candidate,
-                    AppResources_FetchImage, AppResources_Free, request,
-                    &request->image_scan_found,
-                    &request->image_scan_fetched);
+            {
+                DWORD img_started = GetTickCount();
+                (void) PCore_FetchImageResourcesEx(request->document_candidate,
+                        AppResources_FetchImage, AppResources_Free, request,
+                        &request->image_scan_found,
+                        &request->image_scan_fetched);
+                request->image_decode_ms += GetTickCount() - img_started;
+            }
             request->resource_policy =
                     PBROWSER_NAVIGATION_RESOURCE_OPTIONAL;
             request->resource_role_mask =
@@ -7495,9 +7634,13 @@ static int app_navigation_advance(HWND hwnd, AppNavigationRequest *request)
         app_navigation_loading_phase(request, APP_LOADING_LAYOUT);
         PCore_SetDeviceViewport(g_page_width, g_page_height,
                 app_effective_page_dpi(request->runtime_app == NULL));
-        if (PCore_LayoutDocument(request->document_candidate, g_page_width,
-                g_page_height) != 0) {
-            return -1;
+        {
+            DWORD layout_started = GetTickCount();
+            if (PCore_LayoutDocument(request->document_candidate, g_page_width,
+                    g_page_height) != 0) {
+                return -1;
+            }
+            request->layout_ms += GetTickCount() - layout_started;
         }
         (void) PBrowser_NavigationResourceObserveFallbacks(
                 request->resource_transaction);
@@ -7704,6 +7847,21 @@ static void app_navigation_handle_done(HWND hwnd,
         app_navigation_finish(request, 0);
         return;
     }
+    {
+        DWORD worker_elapsed = request->worker_started_tick != 0 ?
+                (GetTickCount() - request->worker_started_tick) : 0;
+        if (request->worker_stage == APP_NAV_WORK_DOCUMENT) {
+            request->doc_fetch_ms += worker_elapsed;
+        } else if (request->worker_stage == APP_NAV_WORK_RESOURCES) {
+            if (request->worker_resume_stage == APP_NAV_COMMIT_SCRIPTS) {
+                request->script_fetch_ms += worker_elapsed;
+            } else if (request->worker_resume_stage == APP_NAV_COMMIT_STYLE) {
+                request->style_fetch_ms += worker_elapsed;
+            } else if (request->worker_resume_stage == APP_NAV_COMMIT_IMAGES) {
+                request->image_fetch_ms += worker_elapsed;
+            }
+        }
+    }
     if (request->worker_stage == APP_NAV_WORK_DOCUMENT) {
         if (app_navigation_parse_document(request) != 0) {
             app_navigation_finish(request, 0);
@@ -7855,6 +8013,7 @@ static int app_navigation_start(HWND hwnd, const char *url,
         return 0;
     }
     g_navigation_request = request;
+    request->nav_started_tick = GetTickCount();
 #ifdef _DEBUG
     app_navigation_debug_log_request(request, "start", "worker-queued");
 #endif
@@ -8245,6 +8404,7 @@ static int app_script_scheduling_debug_check(HWND viewport)
     count = PBrowser_HistoryCount(g_history);
     result = 1;
     phase = 1;
+    g_script_debug_single_step = 1;
     if (app_script_scheduling_debug_prepare(viewport,
             "https://example.com/stepped-cancel") != 0) goto done;
     request = g_navigation_request;
@@ -8331,6 +8491,7 @@ static int app_script_scheduling_debug_check(HWND viewport)
     AppAddressBar_EndEdit(g_address_bar);
     result = 0;
 done:
+    g_script_debug_single_step = 0;
     g_page_width = saved_width;
     g_page_height = saved_height;
     g_navigation_closing = 0;
@@ -9747,11 +9908,53 @@ static void app_headless_write_metrics(int committed, int timed_out,
             "css_viewport_width=%d\r\n"
             "css_viewport_height=%d\r\n"
             "document_width=%d\r\n"
-            "document_height=%d\r\n",
+            "document_height=%d\r\n"
+            "t_total_ms=%lu\r\n"
+            "t_doc_ms=%lu\r\n"
+            "t_parse_ms=%lu\r\n"
+            "t_script_fetch_ms=%lu\r\n"
+            "t_script_init_ms=%lu\r\n"
+            "t_script_exec_ms=%lu\r\n"
+            "t_style_fetch_ms=%lu\r\n"
+            "t_style_compute_ms=%lu\r\n"
+            "t_img_fetch_ms=%lu\r\n"
+            "t_img_decode_ms=%lu\r\n"
+            "t_layout_ms=%lu\r\n"
+            "last_stage=%d\r\n"
+            "loading_phase=%d\r\n"
+            "worker_status=%d\r\n"
+            "worker_failure=%d\r\n"
+            "script_count=%d\r\n"
+            "script_bytes=%d\r\n"
+            "res_total=%d\r\n"
+            "res_ready=%d\r\n"
+            "res_failed=%d\r\n"
+            "res_pending=%d\r\n",
             committed ? 1 : 0, timed_out ? 1 : 0, screenshot_rc,
             g_current_url, g_page_width, g_page_height,
             effective_dpi, css_width, css_height,
-            g_document_width, g_document_height);
+            g_document_width, g_document_height,
+            (unsigned long) g_headless_profile.total_ms,
+            (unsigned long) g_headless_profile.doc_fetch_ms,
+            (unsigned long) g_headless_profile.parse_ms,
+            (unsigned long) g_headless_profile.script_fetch_ms,
+            (unsigned long) g_headless_profile.script_init_ms,
+            (unsigned long) g_headless_profile.script_exec_ms,
+            (unsigned long) g_headless_profile.style_fetch_ms,
+            (unsigned long) g_headless_profile.style_compute_ms,
+            (unsigned long) g_headless_profile.image_fetch_ms,
+            (unsigned long) g_headless_profile.image_decode_ms,
+            (unsigned long) g_headless_profile.layout_ms,
+            g_headless_profile.last_stage,
+            g_headless_profile.loading_phase,
+            g_headless_profile.worker_status,
+            g_headless_profile.worker_failure,
+            g_headless_profile.script_count,
+            g_headless_profile.script_bytes,
+            g_headless_profile.res_total,
+            g_headless_profile.res_ready,
+            g_headless_profile.res_failed,
+            g_headless_profile.res_pending);
     if (length < 0) {
         length = (int) sizeof(buffer) - 1;
     }
@@ -9777,6 +9980,9 @@ static void app_headless_complete(HWND hwnd, int committed, int timed_out)
         return;
     }
     g_headless_done = 1;
+    if (g_navigation_request != NULL) {
+        app_headless_capture_profile(g_navigation_request);
+    }
     if (hwnd != NULL && IsWindow(hwnd)) {
         KillTimer(hwnd, APP_HEADLESS_TIMER_ID);
     }
