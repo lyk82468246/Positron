@@ -141,7 +141,8 @@ int AppSettingsServices_DebugCheck(void)
             APP_SETTINGS_SERVICES_OK && delivered == 1 &&
             app_services_debug_js(session_a, "calls.length===1&&calls[0][0]&&"
             "calls[0][1].startupPage==='positron://newtab'&&"
-            "calls[0][1].viewportScale==='auto'"));
+            "calls[0][1].viewportScale==='auto'&&"
+            "calls[0][1].allowMultiInstance===false"));
     phase = 2;
     APP_SERVICES_CHECK(app_services_debug_js(session_a,
             "var bad=[['sql',{}],['settings.read',null],['settings.read',{sql:'SELECT 1'}],"
@@ -154,6 +155,7 @@ int AppSettingsServices_DebugCheck(void)
             "['settings.write',{startupPage:'https://',language:'zh-CN',javascriptEnabled:false}],"
             "['settings.write',{startupPage:'https://example.com/',language:'zh-CN\\u0000x',javascriptEnabled:false}],"
             "['settings.write',{startupPage:'https://example.com/',language:'system',javascriptEnabled:true,sql:'SELECT 1'}],"
+            "['settings.write',{startupPage:'https://example.com/',language:'system',javascriptEnabled:true,sipAutoEnabled:true,sipAvoidEnabled:true,viewportScale:'auto',allowMultiInstance:1}],"
             "['settings.write',{startupPage:0}]],denied=0;"
             "for(var i=0;i<bad.length;i++){try{PositronServices.request("
             "bad[i][0],bad[i][1],function(){});}catch(e){denied++;}}denied===bad.length"));
@@ -193,19 +195,21 @@ int AppSettingsServices_DebugCheck(void)
     APP_SERVICES_CHECK(app_services_debug_js(session_a,
             "var snapshot=null;var expectedUrl='https://example.com/?q=\\\"hi\\\"&name=\\u4e2d\\u6587';"
             "PositronServices.request('settings.write',{startupPage:expectedUrl,"
-            "language:'zh-CN',javascriptEnabled:false},function(ok,v){"
+            "language:'zh-CN',javascriptEnabled:false,sipAutoEnabled:true,"
+            "sipAvoidEnabled:true,viewportScale:'auto',allowMultiInstance:true},function(ok,v){"
             "if(ok)snapshot=v;});snapshot===null"));
     APP_SERVICES_CHECK(app_services_debug_next(store, &result) == APP_SETTINGS_OK &&
             result.result == APP_SETTINGS_OK &&
             result.start_page == APP_SETTINGS_START_NEWTAB &&
             result.values.language == APP_SETTINGS_LANGUAGE_CHINESE &&
             !result.values.javascript_enabled &&
+            result.values.allow_multi_instance == 1 &&
             AppSettingsServices_AcceptResult(&b, &result) == APP_SETTINGS_SERVICES_IGNORED &&
             AppSettingsServices_AcceptResult(&a, &result) == APP_SETTINGS_SERVICES_OK &&
             AppSettingsServices_Pump(&a, &delivered) == APP_SETTINGS_SERVICES_OK &&
             delivered == 1 && app_services_debug_js(session_a,
             "snapshot.startupPage===expectedUrl&&snapshot.language==='zh-CN'&&"
-            "snapshot.javascriptEnabled===false"));
+            "snapshot.javascriptEnabled===false&&snapshot.allowMultiInstance===true"));
     APP_SERVICES_CHECK(app_services_debug_js(session_b,
             "var readSnapshot=null;PositronServices.request('settings.read',{},"
             "function(ok,v){if(ok)readSnapshot=v;});true") &&

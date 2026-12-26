@@ -31,6 +31,7 @@ typedef struct AppSettingsValues {
     int sip_auto_enabled;
     int sip_avoid_enabled;
     int viewport_scale_pct;
+    int allow_multi_instance;
 } AppSettingsValues;
 
 typedef struct AppVisitRecord {

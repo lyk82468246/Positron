@@ -26,7 +26,7 @@ static int app_settings_services_json(const AppSettingsValues *values,
     unsigned int byte;
     unsigned long length;
 
-    if (capacity < 224 || AppSettingsValues_Normalize(values, &normalized) !=
+    if (capacity < 256 || AppSettingsValues_Normalize(values, &normalized) !=
             APP_SETTINGS_OK) return 0;
     language = normalized.language == APP_SETTINGS_LANGUAGE_CHINESE ? "zh-CN" :
             (normalized.language == APP_SETTINGS_LANGUAGE_ENGLISH ? "en-US" : "system");
@@ -41,7 +41,7 @@ static int app_settings_services_json(const AppSettingsValues *values,
         byte = *cursor++;
         /* Reserve the entire fixed suffix before admitting any byte. A
          * write that cannot return its snapshot must fail BEFORE enqueue. */
-        if (length + 6 + 224 >= capacity) return 0;
+        if (length + 6 + 256 >= capacity) return 0;
         if (byte < 0x20 || byte == '\\' || byte == '"') {
             _snprintf(output + length, capacity - length, "\\u%04x", byte);
             length += 6;
@@ -50,11 +50,12 @@ static int app_settings_services_json(const AppSettingsValues *values,
     _snprintf(output + length, capacity - length,
             "\",\"language\":\"%s\",\"javascriptEnabled\":%s,"
             "\"sipAutoEnabled\":%s,\"sipAvoidEnabled\":%s,"
-            "\"viewportScale\":\"%s\"}", language,
+            "\"viewportScale\":\"%s\",\"allowMultiInstance\":%s}", language,
             normalized.javascript_enabled ? "true" : "false",
             normalized.sip_auto_enabled ? "true" : "false",
             normalized.sip_avoid_enabled ? "true" : "false",
-            vscale);
+            vscale,
+            normalized.allow_multi_instance ? "true" : "false");
     output[capacity - 1] = '\0';
     return 1;
 }
@@ -111,11 +112,14 @@ static int app_settings_services_params(const PBrowserServiceRequest *request,
         } else if (strcmp(request->method, "settings.write") == 0 &&
                 (PJson_GetObjectSize(root) == 3 ||
                  PJson_GetObjectSize(root) == 5 ||
-                 PJson_GetObjectSize(root) == 6)) {
+                 PJson_GetObjectSize(root) == 6 ||
+                 PJson_GetObjectSize(root) == 7)) {
             int sip_auto;
             int sip_avoid;
             int has_sip;
             int has_vscale;
+            int has_multi;
+            int allow_multi;
             const char *vscale_str;
             int vscale_pct;
             int obj_size = PJson_GetObjectSize(root);
@@ -123,11 +127,13 @@ static int app_settings_services_params(const PBrowserServiceRequest *request,
             value = PJson_GetString(root, "startupPage");
             url = PJson_GetString(root, "language");
             index = PJson_GetBool(root, "javascriptEnabled");
-            has_sip = (obj_size == 5 || obj_size == 6);
-            has_vscale = (obj_size == 6);
+            has_sip = (obj_size >= 5);
+            has_vscale = (obj_size >= 6);
+            has_multi = (obj_size == 7);
             sip_auto = has_sip ? PJson_GetBool(root, "sipAutoEnabled") : 1;
             sip_avoid = has_sip ? PJson_GetBool(root, "sipAvoidEnabled") : 1;
             vscale_str = has_vscale ? PJson_GetString(root, "viewportScale") : "auto";
+            allow_multi = has_multi ? PJson_GetBool(root, "allowMultiInstance") : 0;
             vscale_pct = -1;
             if (vscale_str != NULL) {
                 if (!strcmp(vscale_str, "auto")) vscale_pct = 0;
@@ -138,12 +144,13 @@ static int app_settings_services_params(const PBrowserServiceRequest *request,
             }
             if (value != NULL && strlen(value) < APP_HOST_URL_MAX &&
                     url != NULL && index >= 0 && sip_auto >= 0 &&
-                    sip_avoid >= 0 && vscale_pct >= 0) {
+                    sip_avoid >= 0 && vscale_pct >= 0 && allow_multi >= 0) {
                 strcpy(values->startup_url, value);
                 values->javascript_enabled = index;
                 values->sip_auto_enabled = sip_auto;
                 values->sip_avoid_enabled = sip_avoid;
                 values->viewport_scale_pct = vscale_pct;
+                values->allow_multi_instance = allow_multi;
                 if (!strcmp(url, "system")) values->language = APP_SETTINGS_LANGUAGE_SYSTEM;
                 else if (!strcmp(url, "en-US")) values->language = APP_SETTINGS_LANGUAGE_ENGLISH;
                 else if (!strcmp(url, "zh-CN")) values->language = APP_SETTINGS_LANGUAGE_CHINESE;

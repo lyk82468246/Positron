@@ -4,7 +4,7 @@
 
 ## 使命与当前目标
 
-Positron 为 CE 5.0 / WM 5.0 / WM 6.x ARMV4I 提供十一个资源有界、稳定 C ABI 的公共 DLL 及独立消费者 positron.exe（单二进制 `5.00`、动态 `aygshell.dll`/纯 CE5 `CommandBar` 及免 `commdlg.dll` 选择器）。Runtime 具备元数据/app 引用、开发目录/只读资源及受限开发存储，JSON 提供严格解析/标量编码；产品语义属于 DLL，test_host 只拥有 fixture/接线/断言。旧 ABI 与 v1–v4 表保留，EXE 主库 v5–v8 引入安装、更新登记、`app_preferences_ui`（SIP 自动升降/避让独立开关）与 `app_preferences_viewport`（网页视口缩放倍率）；目录空资源、SQL 队列与 SDK 已过自动门，Notes Debug 人工基本通过。
+Positron 为 CE 5.0 / WM 5.0 / WM 6.x ARMV4I 提供十一个资源有界、稳定 C ABI 的公共 DLL 及独立消费者 positron.exe（单二进制 `5.00`、动态 `aygshell.dll`/纯 CE5 `CommandBar` 及免 `commdlg.dll` 选择器）。Runtime 具备元数据/app 引用、开发目录/只读资源及受限开发存储，JSON 提供严格解析/标量编码；产品语义属于 DLL，test_host 只拥有 fixture/接线/断言。旧 ABI 与 v1–v4 表保留，EXE 主库 v5–v9 引入安装、更新登记、`app_preferences_ui`（SIP 开关）、`app_preferences_viewport`（网页视口倍率）与 `app_preferences_instance`（默认单实例、可选多实例）；目录空资源、SQL 队列与 SDK 已过自动门，Notes Debug 人工基本通过。
 
 Media 的 WAV PCM8/16 与 IMA、短小 H.264/AAC/MJPEG/MP3、TS/PS MPEG/MP2 与 AMR-NB/WB、MPEG-4 Part 2、AVI H.263、FLV H.264/AAC 和 H.264 Annex-B 解码/守卫合同已有双配置设备证据；单流时钟、固定 ADTS 变化拒绝与有界 MP4 混合源时钟保持，实际设备音频时钟同步仍未实现。Fragment CSS 坐标和 DB 契约验收继续有效。既有 EXE 人工门仍为 About 章节位置、Debug 构建时间和 Release CAB 安装版本，分别验收，不改变打包版本规则。
 
@@ -116,7 +116,7 @@ URL/语言/脚本策略、worker 与失败保留合同见应用数据设计及�
 升级/恢复、URL 预算和 JS 策略已有独立门；语言用 selectedIndex 初始化，不改 DLL setter。
 Core [输入框请求](../positron_app/CORE_TEXT_INPUT_HEIGHT_REQUEST.md) 已落实，EXE 继承字号、
 `line-height:normal`/上下 2 CSS px 内边距（兼容 96 DPI 下 `EM_GETRECT` 完整容纳字体高度），不设固定高度或偏移。
-v7 `app_preferences_ui` 为设置页增加 SIP 自动升降与输入避让独立开关（默认开、即时生效），v8 `app_preferences_viewport` 新增持久化网页视口缩放倍率（`Auto (min 360px)`/`1x`/`1.25x`/`1.5x`/`2x` 及命令行 `--viewport-scale=`，仅作用于普通网页而保留 `positron://` 内部页与 `app://` 应用的原生 DPI，同步 Core 视口、Script `innerWidth`/`innerHeight`/`DPR` 与滚动坐标换算；命令行解析器同时加固带引号 Windows 路径末尾反斜杠处理），同批补齐 P0 UI/UX（原生 `MessageBoxW`、停止加载、裸域名补全、DPI 滚动、`PCore_FocusTarget*Ex` 统一方向键聚焦）及系统主题配色/对比度/GDI 兜底回退（Core UA 按钮见 `d0e7ede3`，EXE 补齐地址栏与焦点框回退及 `WM_SYSCOLORCHANGE`）。自动门 `core-focus-p0`（6/6）、`app-settings-live-sip5`（4 进程）、`app-downloads-p0-ok`（5 进程 + 12 套件）全过；主题回退批双配置与 15/15 PE+CAB 通过、Core 9/9 及全部 EXE 自检 OK，但受模拟器 `vcefsd.dll` 外部转储干扰待零转储复验。真实 SIP/IME/旋转/弱网留人工复核。
+v7 `app_preferences_ui` 增 SIP 开关，v8 `app_preferences_viewport` 增网页视口倍率（及 `--viewport-scale=`），v9 `app_preferences_instance` 默认单实例（按目录命名互斥锁 + 实时事件 + 共享主窗体句柄，次实例激活既有窗体并 `WM_COPYDATA` 转发 `--url`，`--headless` 豁免；设置页提供可选多实例开关并红字警告 `positron.db` 锁独占导致次实例无 DB 访问，Win32 单/多实例实测与 PA690 `--selftest-settings-storage`/`services` 全过）；同批补齐 P0 UI/UX（原生 `MessageBoxW`、停止加载、裸域名补全、DPI 滚动、`PCore_FocusTarget*Ex` 统一方向键聚焦）及系统主题配色/对比度/GDI 兜底回退（Core UA 按钮见 `d0e7ede3`，EXE 补齐地址栏与焦点框回退及 `WM_SYSCOLORCHANGE`）。自动门 `core-focus-p0`（6/6）、`app-settings-live-sip5`（4 进程）、`app-downloads-p0-ok`（5 进程 + 12 套件）全过；主题回退批双配置与 15/15 PE+CAB 通过、Core 9/9 及全部 EXE 自检 OK，但受模拟器 `vcefsd.dll` 外部转储干扰待零转储复验。真实 SIP/IME/旋转/弱网留人工复核。
 
 ### EXE 下载预检与共享记录通过自动门
 

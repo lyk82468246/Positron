@@ -122,7 +122,7 @@ Browser 保留其有界脚本回退；本批没有新增 ABI。将普通 `conten
 页面名大小写无关，允许一个末尾斜杠；未知内部地址恢复已提交地址并保留文档、标题。
 history 分别展示持久 GET 访问记录与当前标签的 Browser 导航栈，后者不跨进程恢复；
 访问记录最多 500 条、每页 16 条，页内提供重读、较早记录和确认清除。
-settings 原子保存主页、语言和网页 JavaScript 策略。downloads 提供 HTTP(S) 链接预检、
+settings 原子保存主页、语言、网页视口倍率、SIP 键盘、网页 JavaScript 与多实例策略（默认禁止多实例，再次启动会激活既有窗口并转发 `--url`，`--headless` 豁免；启用多实例会警告 `positron.db` 文件锁独占导致次实例无法读写设置、历史、下载与应用数据）。downloads 提供 HTTP(S) 链接预检、
 名称编辑确认、原生保存确认、进度/取消和持久记录；详见下方应用数据合同。
 about 查询 CE、目标架构、DPI、视口、内存与公开 DLL ABI 版本。应用版本在 Debug 中显示
 构建主机本地时间 `yyyy-MM-dd HH:mm:ss`，由工程预构建步骤冻结进 EXE，重启不变；Release

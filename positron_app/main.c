@@ -252,6 +252,31 @@ static WCHAR g_headless_screenshot_path[MAX_PATH];
 static WCHAR g_headless_metrics_path[MAX_PATH];
 static int g_viewport_scale_override = -1;
 
+#define APP_INSTANCE_SHARED_MAGIC 0x504F5349UL
+#define APP_INSTANCE_COPYDATA_URL 0x504F5331UL
+
+typedef struct AppInstanceSharedState {
+    DWORD magic;
+    DWORD pid;
+    DWORD hwnd_low;
+    DWORD settings_ready;
+} AppInstanceSharedState;
+
+typedef struct AppInstanceGuard {
+    HANDLE mutex;
+    HANDLE multi_event;
+    HANDLE hwnd_map;
+    AppInstanceSharedState *shared;
+    int owns_mutex;
+} AppInstanceGuard;
+
+static AppInstanceGuard g_instance_guard;
+
+static void app_instance_apply_policy(AppInstanceGuard *guard,
+        int allow_multi, int settings_ready);
+static void app_instance_release(AppInstanceGuard *guard);
+static int app_handle_instance_url(HWND hwnd, const COPYDATASTRUCT *cds);
+
 #ifdef _DEBUG
 static int g_script_debug_single_step;
 #endif
@@ -733,6 +758,7 @@ static const char g_app_css[] =
         "color:#273b52;margin:0 0 3px 0}"
         ".field-hint{font-size:11px;color:#5c6e82;margin:4px 0 0 0;"
         "line-height:1.35}"
+        ".field-warn{color:#a32424}"
         ".check-row{padding:6px 0;border-top:1px solid #e8eef4;"
         "font-size:12px;color:#172331;line-height:1.35}"
         ".check-row:first-child{border-top:0;padding-top:2px}"
@@ -4892,8 +4918,8 @@ static int app_settings_live_native(const char *url, int language, int javascrip
     HDC dc;
     HFONT font;
     HGDIOBJ previous_font;
-    HWND toggles[3];
-    int toggle_top[3];
+    HWND toggles[4];
+    int toggle_top[4];
     int toggle_count;
     int seen;
 
@@ -4960,7 +4986,7 @@ static int app_settings_live_native(const char *url, int language, int javascrip
             RECT toggle_rect;
             int pos;
 
-            if (toggle_count >= 3 || !GetWindowRect(child, &toggle_rect)) return 0;
+            if (toggle_count >= 4 || !GetWindowRect(child, &toggle_rect)) return 0;
             pos = toggle_count++;
             while (pos > 0 && toggle_top[pos - 1] > toggle_rect.top) {
                 toggles[pos] = toggles[pos - 1];
@@ -4971,13 +4997,13 @@ static int app_settings_live_native(const char *url, int language, int javascrip
             toggle_top[pos] = toggle_rect.top;
         }
     }
-    if (toggle_count == 3) {
+    if (toggle_count == 4) {
         int i;
 
         for (i = 0; i < toggle_count; ++i) {
             int expected;
 
-            expected = (i == 0) ? javascript : 1;
+            expected = (i == 0) ? javascript : (i == 3 ? 0 : 1);
             _snprintf(diagnostic, sizeof(diagnostic) - 1,
                     "settings-native toggle index=%d enabled=%d checked=%ld expected=%d phase=%d\r\n",
                     i, IsWindowEnabled(toggles[i]),
@@ -6002,18 +6028,23 @@ static void app_settings_tick(HWND hwnd)
     for (count = 0; count < APP_SETTINGS_QUEUE_MAX; ++count) {
         if (AppSettingsStore_Poll(g_settings_store, &result) != APP_SETTINGS_OK)
             break;
+        if (result.request_id == 1) g_settings_bootstrapping = 0;
         if (result.result == APP_SETTINGS_OK &&
                 (result.operation == APP_SETTINGS_LOAD || result.operation == APP_SETTINGS_SAVE)) {
             g_settings_start_page = result.start_page;
             g_settings_values = result.values;
             g_settings_ready = 1;
             app_apply_sip_preferences();
+            app_instance_apply_policy(&g_instance_guard,
+                    g_settings_values.allow_multi_instance,
+                    g_settings_bootstrapping ? 0 : 1);
             for (i = APP_SETTINGS_START_NEWTAB; i <= APP_SETTINGS_START_CONTROLS; ++i)
                 if (!strcmp(result.values.startup_url,
                         AppSettingsStore_StartPageUrl((AppSettingsStartPage) i)))
                     g_settings_start_page = (AppSettingsStartPage) i;
+        } else if (result.request_id == 1) {
+            app_instance_apply_policy(&g_instance_guard, 0, 1);
         }
-        if (result.request_id == 1) g_settings_bootstrapping = 0;
         app_visits_result(hwnd, &result);
         app_downloads_result(&result);
         if (result.operation==APP_INSTALLED_LIST) {
@@ -11268,6 +11299,8 @@ static LRESULT CALLBACK app_window_proc(HWND hwnd, UINT message,
             }
         }
         return 0;
+    case WM_COPYDATA:
+        return app_handle_instance_url(hwnd, (const COPYDATASTRUCT *) lparam);
     case WM_PAINT:
         {
             PAINTSTRUCT paint;
@@ -12604,6 +12637,286 @@ static void app_show_startup_usage(void)
             L"Positron", MB_OK | MB_ICONERROR);
 }
 
+/* Single-instance lock scoped to the executable directory (matching the
+ * per-directory positron.db owner lease). Disabled multi-instance activates
+ * the primary window and forwards --url; enabled multi-instance sets a live
+ * named event so secondary launches proceed (without DB ownership). */
+static int app_instance_names(WCHAR inst_name[64], WCHAR multi_name[64],
+        WCHAR map_name[64])
+{
+    WCHAR path[512];
+    WCHAR *slash;
+    WCHAR *cursor;
+    DWORD count;
+    DWORD hash;
+    DWORD second;
+    unsigned int ch;
+
+    count = GetModuleFileNameW(NULL, path, 512);
+    if (count == 0 || count >= 512) return 0;
+    slash = wcsrchr(path, L'\\');
+    if (slash == NULL) return 0;
+    slash[1] = L'\0';
+    hash = 2166136261UL;
+    second = 5381UL;
+    for (cursor = path; *cursor != L'\0'; ++cursor) {
+        ch = (unsigned int) *cursor;
+        if (ch >= L'A' && ch <= L'Z') ch += (unsigned int) (L'a' - L'A');
+        hash = (hash ^ (DWORD) (ch & 0xffU)) * 16777619UL;
+        hash = (hash ^ (DWORD) ((ch >> 8) & 0xffU)) * 16777619UL;
+        second = second * 33UL + (DWORD) ch;
+    }
+    wsprintfW(inst_name, L"PositronInst-%08lx-%08lx", hash, second);
+    wsprintfW(multi_name, L"PositronMulti-%08lx-%08lx", hash, second);
+    wsprintfW(map_name, L"PositronHwnd-%08lx-%08lx", hash, second);
+    return 1;
+}
+
+static void app_instance_activate_window(HWND target, const char *startup_url)
+{
+    if (target == NULL || !IsWindow(target)) return;
+#ifdef _WIN32_WCE
+    /* On WinCE/WM, bitwise OR 0x01 restores the window and activates its
+     * active owned popup if one is open. */
+    (void) SetForegroundWindow((HWND) (((ULONG_PTR) target) | (ULONG_PTR) 1));
+#else
+    if (IsIconic(target)) ShowWindow(target, SW_RESTORE);
+    (void) SetForegroundWindow(target);
+#endif
+    if (startup_url != NULL && startup_url[0] != '\0') {
+        COPYDATASTRUCT cds;
+        DWORD_PTR copy_result;
+        size_t len;
+
+        len = strlen(startup_url);
+        if (len > 0 && len < APP_URL_MAX) {
+            cds.dwData = APP_INSTANCE_COPYDATA_URL;
+            cds.cbData = (DWORD) len;
+            cds.lpData = (PVOID) startup_url;
+            copy_result = 0;
+            (void) SendMessageTimeout(target, WM_COPYDATA, (WPARAM) NULL,
+                    (LPARAM) &cds,
+#ifdef SMTO_ABORTIFHUNG
+                    SMTO_ABORTIFHUNG | SMTO_NORMAL,
+#else
+                    SMTO_NORMAL,
+#endif
+                    2000, &copy_result);
+        }
+    }
+}
+
+static void app_instance_release(AppInstanceGuard *guard)
+{
+    if (guard == NULL) return;
+    if (guard->shared != NULL) {
+        if (guard->owns_mutex) {
+            guard->shared->magic = 0;
+            guard->shared->pid = 0;
+            guard->shared->hwnd_low = 0;
+            guard->shared->settings_ready = 0;
+        }
+        UnmapViewOfFile(guard->shared);
+        guard->shared = NULL;
+    }
+    if (guard->hwnd_map != NULL) {
+        CloseHandle(guard->hwnd_map);
+        guard->hwnd_map = NULL;
+    }
+    if (guard->multi_event != NULL) {
+        CloseHandle(guard->multi_event);
+        guard->multi_event = NULL;
+    }
+    if (guard->mutex != NULL) {
+        if (guard->owns_mutex) ReleaseMutex(guard->mutex);
+        CloseHandle(guard->mutex);
+        guard->mutex = NULL;
+    }
+    guard->owns_mutex = 0;
+}
+
+static void app_instance_publish_window(AppInstanceGuard *guard, HWND hwnd)
+{
+    if (guard == NULL || !guard->owns_mutex || guard->shared == NULL ||
+            hwnd == NULL)
+        return;
+    guard->shared->pid = GetCurrentProcessId();
+    guard->shared->hwnd_low = (DWORD) (ULONG_PTR) hwnd;
+    guard->shared->magic = APP_INSTANCE_SHARED_MAGIC;
+}
+
+static void app_instance_apply_policy(AppInstanceGuard *guard,
+        int allow_multi, int settings_ready)
+{
+    if (guard == NULL || !guard->owns_mutex) return;
+    if (guard->multi_event != NULL) {
+        if (allow_multi) (void) SetEvent(guard->multi_event);
+        else (void) ResetEvent(guard->multi_event);
+    }
+    if (guard->shared != NULL && settings_ready) {
+        guard->shared->settings_ready = 1;
+    }
+}
+
+/* Returns 0 to continue startup, 1 to exit because an existing primary
+ * instance is active and multi-instance is disabled. */
+static int app_instance_try_acquire(AppInstanceGuard *guard,
+        const char *startup_url)
+{
+    WCHAR inst_name[64];
+    WCHAR multi_name[64];
+    WCHAR map_name[64];
+    HANDLE mutex;
+    HANDLE multi_event;
+    HANDLE map;
+    AppInstanceSharedState *shared;
+    DWORD wait;
+    int attempt;
+
+    memset(guard, 0, sizeof(*guard));
+    if (!app_instance_names(inst_name, multi_name, map_name)) return 0;
+    mutex = CreateMutexW(NULL, FALSE, inst_name);
+    if (mutex == NULL) return 0;
+    wait = WaitForSingleObject(mutex, 0);
+    if (wait == WAIT_OBJECT_0 || wait == WAIT_ABANDONED) {
+        guard->mutex = mutex;
+        guard->owns_mutex = 1;
+        guard->multi_event = CreateEventW(NULL, TRUE, FALSE, multi_name);
+        if (guard->multi_event != NULL) (void) ResetEvent(guard->multi_event);
+        guard->hwnd_map = CreateFileMappingW(INVALID_HANDLE_VALUE, NULL,
+                PAGE_READWRITE, 0, sizeof(AppInstanceSharedState), map_name);
+        if (guard->hwnd_map != NULL) {
+            guard->shared = (AppInstanceSharedState *) MapViewOfFile(
+                    guard->hwnd_map, FILE_MAP_WRITE, 0, 0,
+                    sizeof(AppInstanceSharedState));
+            if (guard->shared != NULL) {
+                memset(guard->shared, 0, sizeof(*guard->shared));
+            }
+        }
+        return 0;
+    }
+    /* Another primary instance holds the mutex. Check live multi-instance
+     * policy event (and wait briefly if the primary is still bootstrapping
+     * positron.db so a saved allow_multi_instance=1 is respected). */
+    multi_event = CreateEventW(NULL, TRUE, FALSE, multi_name);
+    if (multi_event != NULL && WaitForSingleObject(multi_event, 0) == WAIT_OBJECT_0) {
+        CloseHandle(multi_event);
+        CloseHandle(mutex);
+        return 0;
+    }
+    map = CreateFileMappingW(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0,
+            sizeof(AppInstanceSharedState), map_name);
+    shared = (map != NULL) ? (AppInstanceSharedState *) MapViewOfFile(map,
+            FILE_MAP_READ, 0, 0, sizeof(AppInstanceSharedState)) : NULL;
+    for (attempt = 0; attempt < 88; ++attempt) {
+        if (multi_event != NULL &&
+                WaitForSingleObject(multi_event, 0) == WAIT_OBJECT_0) {
+            if (shared != NULL) UnmapViewOfFile(shared);
+            if (map != NULL) CloseHandle(map);
+            CloseHandle(multi_event);
+            CloseHandle(mutex);
+            return 0;
+        }
+        if (shared != NULL && shared->magic == APP_INSTANCE_SHARED_MAGIC &&
+                shared->settings_ready != 0 && shared->hwnd_low != 0) {
+            break;
+        }
+        wait = WaitForSingleObject(mutex, 25);
+        if (wait == WAIT_OBJECT_0 || wait == WAIT_ABANDONED) {
+            /* Previous primary exited during bootstrap; take ownership. */
+            if (shared != NULL) UnmapViewOfFile(shared);
+            if (map != NULL) CloseHandle(map);
+            guard->mutex = mutex;
+            guard->owns_mutex = 1;
+            guard->multi_event = multi_event;
+            if (guard->multi_event != NULL) (void) ResetEvent(guard->multi_event);
+            guard->hwnd_map = CreateFileMappingW(INVALID_HANDLE_VALUE, NULL,
+                    PAGE_READWRITE, 0, sizeof(AppInstanceSharedState), map_name);
+            if (guard->hwnd_map != NULL) {
+                guard->shared = (AppInstanceSharedState *) MapViewOfFile(
+                        guard->hwnd_map, FILE_MAP_WRITE, 0, 0,
+                        sizeof(AppInstanceSharedState));
+                if (guard->shared != NULL) {
+                    memset(guard->shared, 0, sizeof(*guard->shared));
+                }
+            }
+            return 0;
+        }
+    }
+    if (multi_event != NULL &&
+            WaitForSingleObject(multi_event, 0) == WAIT_OBJECT_0) {
+        if (shared != NULL) UnmapViewOfFile(shared);
+        if (map != NULL) CloseHandle(map);
+        CloseHandle(multi_event);
+        CloseHandle(mutex);
+        return 0;
+    }
+    {
+        HWND target;
+        DWORD win_pid;
+
+        target = NULL;
+        if (shared != NULL && shared->magic == APP_INSTANCE_SHARED_MAGIC &&
+                shared->hwnd_low != 0) {
+            HWND candidate;
+
+            candidate = (HWND) (ULONG_PTR) shared->hwnd_low;
+            win_pid = 0;
+            if (IsWindow(candidate) &&
+                    GetWindowThreadProcessId(candidate, &win_pid) != 0 &&
+                    win_pid == shared->pid) {
+                target = candidate;
+            }
+        }
+        if (target == NULL) {
+            target = FindWindowW(L"PositronBrowserWindow", NULL);
+        }
+        app_instance_activate_window(target, startup_url);
+    }
+    if (shared != NULL) UnmapViewOfFile(shared);
+    if (map != NULL) CloseHandle(map);
+    if (multi_event != NULL) CloseHandle(multi_event);
+    CloseHandle(mutex);
+    return 1;
+}
+
+static int app_handle_instance_url(HWND hwnd, const COPYDATASTRUCT *cds)
+{
+    char raw_url[APP_URL_MAX];
+    char target_url[APP_URL_MAX];
+
+    if (cds == NULL || cds->dwData != APP_INSTANCE_COPYDATA_URL ||
+            cds->lpData == NULL || cds->cbData == 0 ||
+            cds->cbData >= sizeof(raw_url)) {
+        return 0;
+    }
+    if (memchr(cds->lpData, '\0', (size_t) cds->cbData) != NULL) {
+        return 0;
+    }
+    if (g_tabs_closing || g_settings_bootstrapping || g_page_window == NULL) {
+        return 0;
+    }
+    memcpy(raw_url, cds->lpData, (size_t) cds->cbData);
+    raw_url[cds->cbData] = '\0';
+    if (app_normalize_address(raw_url, target_url, sizeof(target_url), 0) != 0) {
+        return 0;
+    }
+    if (AppUrlRouter_ClassifyScheme(target_url) == APP_URL_SCHEME_POSITRON) {
+        AppInternalRoute route;
+
+        if (AppInternalPages_Resolve(target_url, APP_NAV_SOURCE_STARTUP,
+                &route) != 0) {
+            return 0;
+        }
+    }
+    if (g_tab_count < APP_TAB_MAX && strcmp(g_current_url, APP_URL_NEWTAB) != 0) {
+        (void) app_tabs_new();
+    }
+    (void) app_load_page_from(hwnd, target_url, APP_HISTORY_NEW, -1,
+            APP_NAV_SOURCE_STARTUP);
+    return 1;
+}
+
 /* Even partial startup owns a DB worker now. Use ordinary close/drain, not
  * direct DestroyWindow or process return while it still owns the database. */
 static void app_abort_startup(HWND hwnd)
@@ -12613,6 +12926,7 @@ static void app_abort_startup(HWND hwnd)
     SendMessage(hwnd, WM_CLOSE, 0, 0);
     while (GetMessage(&message, NULL, 0, 0) > 0)
         app_dispatch_ui_message(&message);
+    app_instance_release(&g_instance_guard);
 }
 
 #ifdef _DEBUG
@@ -13376,6 +13690,11 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous,
     g_startup_script_armed = 0;
     g_startup_click_armed = 0;
     g_startup_script_generation = 0;
+    if (!g_headless_mode &&
+            app_instance_try_acquire(&g_instance_guard,
+                    startup_has_reference ? g_startup_reference : NULL) != 0) {
+        return 0;
+    }
     PositronAccel_SelectMode(g_startup_accel_mode);
     AppHostContext_Init(&g_app);
     AppDebug_BeginSession();
@@ -13384,12 +13703,14 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous,
     /* Defaults support the isolated startup checks. The bootstrap below
      * disables author scripts until the stored policy is known. */
     if (AppI18n_Init(g_instance) != 0) {
+        app_instance_release(&g_instance_guard);
         MessageBoxW(NULL, L"Positron", L"Positron",
                 MB_OK | MB_ICONERROR);
         return 1;
     }
     g_dpi = app_device_dpi();
     if (PCore_Init() != 0) {
+        app_instance_release(&g_instance_guard);
         app_show_error(APP_TEXT_ERROR_CORE_INIT);
         return 1;
     }
@@ -13399,10 +13720,12 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous,
         result = app_history_debug_check(1);
         AppHostContext_Shutdown(&g_app);
         AppDebug_EndSession();
+        app_instance_release(&g_instance_guard);
         return result;
     }
     if (g_downloads_ui_mode && AppInternalPages_DebugCheck(g_app_css) != 0) {
         AppHostContext_Shutdown(&g_app);
+        app_instance_release(&g_instance_guard);
         return 1;
     }
     /* The 20-second interaction deadline excludes independent startup corpus
@@ -13412,12 +13735,14 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous,
             AppLoading_DebugCheck() != 0 ||
             AppInternalPages_DebugCheck(g_app_css) != 0)) {
         AppHostContext_Shutdown(&g_app);
+        app_instance_release(&g_instance_guard);
         return 1;
     }
 #endif
     AppHostContext_SetHistory(&g_app, PBrowser_HistoryCreate());
     if (g_history == NULL) {
         AppHostContext_Shutdown(&g_app);
+        app_instance_release(&g_instance_guard);
         app_show_error(APP_TEXT_ERROR_HISTORY_INIT);
         return 1;
     }
@@ -13430,6 +13755,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous,
         g_ui_selftest_active = 0;
         if (history_check != 0) {
             AppHostContext_Shutdown(&g_app);
+            app_instance_release(&g_instance_guard);
             return 1;
         }
     }
@@ -13455,12 +13781,14 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous,
     if (app_register_page_class() != 0) {
         app_cookie_jar_shutdown();
         AppHostContext_Shutdown(&g_app);
+        app_instance_release(&g_instance_guard);
         app_show_error(APP_TEXT_ERROR_CLASS_REGISTER);
         return 1;
     }
     if (RegisterClassW(&window_class) == 0) {
         app_cookie_jar_shutdown();
         AppHostContext_Shutdown(&g_app);
+        app_instance_release(&g_instance_guard);
         app_show_error(APP_TEXT_ERROR_CLASS_REGISTER);
         return 1;
     }
@@ -13483,9 +13811,11 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous,
     if (hwnd == NULL) {
         app_cookie_jar_shutdown();
         AppHostContext_Shutdown(&g_app);
+        app_instance_release(&g_instance_guard);
         app_show_error(APP_TEXT_ERROR_WINDOW_CREATE);
         return 1;
     }
+    app_instance_publish_window(&g_instance_guard, hwnd);
     {
         HICON small_icon;
 
@@ -13518,9 +13848,14 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous,
             g_settings_bootstrapping = 0;
         while (g_settings_bootstrapping) {
             result = GetMessage(&message, NULL, 0, 0);
-            if (result <= 0) return result == 0 ? (int) message.wParam : 1;
+            if (result <= 0) {
+                app_instance_release(&g_instance_guard);
+                return result == 0 ? (int) message.wParam : 1;
+            }
             app_dispatch_ui_message(&message);
         }
+        app_instance_apply_policy(&g_instance_guard,
+                g_settings_ready ? g_settings_values.allow_multi_instance : 0, 1);
     } else {
         AppSettingsValues_Default(&g_settings_values);
         g_settings_ready = 1;
@@ -13529,6 +13864,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous,
     if (g_tabs_closing) {
         while (GetMessage(&message, NULL, 0, 0) > 0)
             app_dispatch_ui_message(&message);
+        app_instance_release(&g_instance_guard);
         return (int) message.wParam;
     }
     if (g_settings_ready && g_settings_values.language != APP_SETTINGS_LANGUAGE_SYSTEM)
@@ -13697,6 +14033,7 @@ startup_ready:
     while (GetMessage(&message, NULL, 0, 0) > 0) {
         app_dispatch_ui_message(&message);
     }
+    app_instance_release(&g_instance_guard);
     AppShell_Shutdown();
     PositronAccel_Shutdown();
     return (int) message.wParam;

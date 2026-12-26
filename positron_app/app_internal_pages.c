@@ -1267,6 +1267,9 @@ int AppInternalPages_Build(int page_kind, const AppInternalPageData *data,
         app_html_row(&writer, "JavaScript", chinese ?
                 "\347\275\221\351\241\265\347\255\226\347\225\245\347\224\250\344\272\216\345\220\216\347\273\255\345\257\274\350\210\252\357\274\233\350\256\276\347\275\256\351\241\265\344\273\215\346\211\247\350\241\214\345\206\205\345\265\214\350\204\232\346\234\254\343\200\202" :
                 "Web policy applies to later navigations; Settings always permits its embedded code.");
+        app_html_row(&writer, chinese ? "\345\256\236\344\276\213\347\255\226\347\225\245" : "Instance policy",
+                chinese ? "\351\273\230\350\256\244\345\215\225\345\256\236\344\276\213\357\274\233\345\205\201\350\256\270\345\244\232\345\256\236\344\276\213\346\227\266\344\273\205\351\246\226\344\270\252\345\256\236\344\276\213\347\213\254\345\215\240 positron.db\343\200\202" :
+                "Single instance by default; when multiple instances are allowed, only the first holds positron.db.");
         app_html_append(&writer, "</div>");
     }
     if (page_kind == APP_I18N_PAGE_HISTORY)

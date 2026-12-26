@@ -22,6 +22,8 @@
 <div class="check-row"><input id="settings-javascript" type="checkbox" disabled><label for="settings-javascript">网页启用 JavaScript</label></div>
 <div class="check-row"><input id="settings-sip-auto" type="checkbox" disabled><label for="settings-sip-auto">自动弹出/收起屏幕键盘 (SIP)</label></div>
 <div class="check-row"><input id="settings-sip-avoid" type="checkbox" disabled><label for="settings-sip-avoid">输入时自动滚动避让键盘</label></div>
+<div class="check-row"><input id="settings-multi-instance" type="checkbox" disabled><label for="settings-multi-instance">允许同时启动多个实例</label></div>
+<div class="field-hint field-warn">警告：默认禁止多实例。启用后，除首个实例外，其余实例会因 positron.db 文件锁独占而无法读取或保存设置、历史、下载与应用数据。</div>
 </div>
 <button id="settings-save" type="button" disabled class="btn btn-primary btn-full">保存</button>
 <div id="settings-status" class="status-box">存储不可用，不会保存偏好。</div>
@@ -48,6 +50,7 @@
     var javascript = document.getElementById('settings-javascript');
     var sipAuto = document.getElementById('settings-sip-auto');
     var sipAvoid = document.getElementById('settings-sip-avoid');
+    var multiInstance = document.getElementById('settings-multi-instance');
     var status = document.getElementById('settings-status');
     var busy = true;
     function vscaleIndex(v) {
@@ -61,6 +64,7 @@
         javascript.removeAttribute('disabled');
         sipAuto.removeAttribute('disabled');
         sipAvoid.removeAttribute('disabled');
+        multiInstance.removeAttribute('disabled');
         button.removeAttribute('disabled');
     }
     button.addEventListener('click', function () {
@@ -72,17 +76,19 @@
         javascript.setAttribute('disabled', '');
         sipAuto.setAttribute('disabled', '');
         sipAvoid.setAttribute('disabled', '');
+        multiInstance.setAttribute('disabled', '');
         button.setAttribute('disabled', '');
         status.textContent = '正在保存…';
         try {
-            PositronServices.request('settings.write', {startupPage: choice.value, language: language.value, javascriptEnabled: javascript.checked, sipAutoEnabled: sipAuto.checked, sipAvoidEnabled: sipAvoid.checked, viewportScale: vscale.value}, function (ok, value) {
+            PositronServices.request('settings.write', {startupPage: choice.value, language: language.value, javascriptEnabled: javascript.checked, sipAutoEnabled: sipAuto.checked, sipAvoidEnabled: sipAvoid.checked, viewportScale: vscale.value, allowMultiInstance: multiInstance.checked}, function (ok, value) {
                 if (ok) {
                     choice.value = value.startupPage;
                     vscale.selectedIndex = vscaleIndex(value.viewportScale);
                     sipAuto.checked = value.sipAutoEnabled;
                     sipAvoid.checked = value.sipAvoidEnabled;
+                    multiInstance.checked = !!value.allowMultiInstance;
                 }
-                status.textContent = ok ? '已保存：主页、视口倍率与键盘选项立即生效，语言重启生效，JavaScript 用于随后加载的网页。' : '保存失败，保留原有偏好。';
+                status.textContent = ok ? '已保存：主页、视口倍率、键盘与多实例选项立即生效，语言重启生效，JavaScript 用于随后加载的网页。' : '保存失败，保留原有偏好。';
                 enable();
             });
         } catch (error) { status.textContent = '设置无效或存储不可用，保留原有偏好。'; enable(); }
@@ -96,6 +102,7 @@
             javascript.checked = value.javascriptEnabled;
             sipAuto.checked = value.sipAutoEnabled;
             sipAvoid.checked = value.sipAvoidEnabled;
+            multiInstance.checked = !!value.allowMultiInstance;
             status.textContent = '修改偏好，然后保存。';
             enable();
         });

@@ -376,6 +376,10 @@ int AppSettingsStore_DebugCheck(void)
     values.viewport_scale_pct = 175;
     if (AppSettingsStore_SaveValues(store, &values, 1, 2, &request) !=
             APP_SETTINGS_INVALID || request != 777) goto done;
+    values.viewport_scale_pct = 0;
+    values.allow_multi_instance = 2;
+    if (AppSettingsStore_SaveValues(store, &values, 1, 2, &request) !=
+            APP_SETTINGS_INVALID || request != 777) goto done;
     /* Unread completions continue to consume slots even if the worker runs
      * before this thread submits the next job: no scheduling assumption. */
     for (index = 0; index < APP_SETTINGS_QUEUE_MAX; ++index) {
@@ -508,6 +512,7 @@ int AppSettingsStore_DebugCheck(void)
     values.language = APP_SETTINGS_LANGUAGE_CHINESE;
     values.javascript_enabled = 0;
     values.viewport_scale_pct = 200;
+    values.allow_multi_instance = 1;
     if (AppSettingsStore_SaveValues(store, &values, 72, 95, &request) !=
             APP_SETTINGS_OK || app_settings_debug_next(store, &result) !=
             APP_SETTINGS_OK || result.result != APP_SETTINGS_OK ||
@@ -516,7 +521,8 @@ int AppSettingsStore_DebugCheck(void)
             strcmp(result.values.startup_url, values.startup_url) ||
             result.values.language != APP_SETTINGS_LANGUAGE_CHINESE ||
             result.values.javascript_enabled != 0 ||
-            result.values.viewport_scale_pct != 200) goto done;
+            result.values.viewport_scale_pct != 200 ||
+            result.values.allow_multi_instance != 1) goto done;
     if (AppSettingsStore_Submit(store, APP_SETTINGS_SAVE,
             APP_SETTINGS_START_CONTROLS, 7, 10, &request) != APP_SETTINGS_OK ||
             AppSettingsStore_RequestClose(store) != APP_SETTINGS_OK) goto done;
@@ -565,8 +571,9 @@ int AppSettingsStore_DebugCheck(void)
             result.values.language != APP_SETTINGS_LANGUAGE_CHINESE ||
             result.values.javascript_enabled != 0 ||
             result.values.viewport_scale_pct != 200 ||
+            result.values.allow_multi_instance != 1 ||
             app_settings_debug_close(&store) != APP_SETTINGS_OK) goto done;
-    if (app_settings_debug_sql(module_path, database_path, 9, "") ||
+    if (app_settings_debug_sql(module_path, database_path, 10, "") ||
             AppSettingsStore_Create(module_path, database_path, &store) != APP_SETTINGS_OK ||
             app_settings_debug_next(store, &result) != APP_SETTINGS_OK ||
             result.result == APP_SETTINGS_OK ||
