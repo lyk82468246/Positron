@@ -1440,11 +1440,13 @@ static int app_scroll_to_position(HWND hwnd, int target_x, int target_y)
     }
     app_set_scrollbar_positions(hwnd);
     if (g_controls != NULL) {
-        AppControls_RepositionForScroll(g_controls, g_document, g_scroll_x,
-                g_scroll_y);
+        AppControls_PrepareForScroll(g_controls);
     }
     scroll_rect = client;
-    /* CE can reject a diagonal ScrollWindowEx even though each single-axis
+    /* Shift retained parent pixels and visible native children together in
+     * one atomic ScrollWindowEx pass so COMBOBOX/BUTTON/EDIT controls track
+     * page text without double-moving or forcing full child repaints.
+     * CE can reject a diagonal ScrollWindowEx even though each single-axis
      * move succeeds. Accumulate both invalid strips before one WM_PAINT.
      * Never retain old pixels after a failed GDI scroll: the document offsets
      * already changed, so repaint the viewport without doing layout again. */
@@ -1452,15 +1454,21 @@ static int app_scroll_to_position(HWND hwnd, int target_x, int target_y)
     vertical_result = NULLREGION;
     if (applied_x != 0) {
         horizontal_result = ScrollWindowEx(hwnd, -applied_x, 0,
-                &scroll_rect, &scroll_rect, NULL, NULL, SW_INVALIDATE);
+                &scroll_rect, &scroll_rect, NULL, NULL,
+                SW_INVALIDATE | SW_SCROLLCHILDREN);
     }
     if (applied_y != 0) {
         vertical_result = ScrollWindowEx(hwnd, 0, -applied_y,
-                &scroll_rect, &scroll_rect, NULL, NULL, SW_INVALIDATE);
+                &scroll_rect, &scroll_rect, NULL, NULL,
+                SW_INVALIDATE | SW_SCROLLCHILDREN);
     }
     scroll_result = horizontal_result == ERROR || vertical_result == ERROR ?
             ERROR : horizontal_result;
     if (scroll_result == ERROR) InvalidateRect(hwnd, NULL, FALSE);
+    if (g_controls != NULL) {
+        AppControls_RepositionForScroll(g_controls, g_document, g_scroll_x,
+                g_scroll_y);
+    }
 #ifdef _DEBUG
     if (scroll_result == ERROR || g_scroll_paint_probe) {
         char message[160];
@@ -1478,6 +1486,9 @@ static int app_scroll_to_position(HWND hwnd, int target_x, int target_y)
     }
 #endif
     UpdateWindow(hwnd);
+    if (g_controls != NULL) {
+        AppControls_FlushScrollPaints(g_controls);
+    }
     return 1;
 }
 

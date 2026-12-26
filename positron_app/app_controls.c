@@ -2870,7 +2870,8 @@ static int app_controls_rebuild_item(AppControlsContext *context,
     {
         int has_border = 1;
         (void) PCore_TextInputHasBorder(context->document, index, &has_border);
-        style = WS_CHILD | WS_TABSTOP | ES_LEFT | (has_border ? WS_BORDER : 0);
+        style = WS_CHILD | WS_CLIPSIBLINGS | WS_TABSTOP | ES_LEFT |
+                (has_border ? WS_BORDER : 0);
     }
     if (info.width > 0 && info.height > 0) {
         style |= WS_VISIBLE;
@@ -2988,7 +2989,7 @@ static int app_controls_rebuild_contenteditable_item(
         free(edit_value);
         return 1;
     }
-    style = WS_CHILD | WS_TABSTOP | ES_LEFT | ES_MULTILINE |
+    style = WS_CHILD | WS_CLIPSIBLINGS | WS_TABSTOP | ES_LEFT | ES_MULTILINE |
             ES_AUTOVSCROLL | ES_WANTRETURN | WS_VSCROLL;
     if (info.width > 0 && info.height > 0) {
         style |= WS_VISIBLE;
@@ -3054,12 +3055,12 @@ static int app_controls_rebuild_select_item(AppControlsContext *context,
     }
     if (info.multiple) {
         class_name = L"LISTBOX";
-        style = WS_CHILD | WS_TABSTOP | WS_VSCROLL |
+        style = WS_CHILD | WS_CLIPSIBLINGS | WS_TABSTOP | WS_VSCROLL |
                 WS_BORDER | LBS_NOTIFY | LBS_MULTIPLESEL |
                 LBS_NOINTEGRALHEIGHT;
     } else {
         class_name = L"COMBOBOX";
-        style = WS_CHILD | WS_TABSTOP | WS_VSCROLL |
+        style = WS_CHILD | WS_CLIPSIBLINGS | WS_TABSTOP | WS_VSCROLL |
                 CBS_DROPDOWNLIST;
     }
     if (info.width > 0 && info.height > 0) {
@@ -3168,7 +3169,7 @@ static int app_controls_rebuild_toggle_item(AppControlsContext *context,
             PBROWSER_SCRIPT_NATIVE_TOGGLE_RADIO)) {
         return 1;
     }
-    style = WS_CHILD | WS_TABSTOP | BS_NOTIFY;
+    style = WS_CHILD | WS_CLIPSIBLINGS | WS_TABSTOP | BS_NOTIFY;
     if (width > 0 && height > 0) {
         style |= WS_VISIBLE;
     }
@@ -3887,6 +3888,7 @@ static void app_controls_reposition(AppControlsContext *context,
     int height;
     int visible_height;
     unsigned char pending_move[APP_CONTROLS_MAX];
+    unsigned char pending_same_size[APP_CONTROLS_MAX];
     unsigned char pending_show[APP_CONTROLS_MAX];
     int target_x[APP_CONTROLS_MAX];
     int target_y[APP_CONTROLS_MAX];
@@ -3919,6 +3921,7 @@ static void app_controls_reposition(AppControlsContext *context,
         AppControlsItem *item = &context->items[i];
 
         pending_move[i] = 0;
+        pending_same_size[i] = 0;
         pending_show[i] = 0;
         if (sync_state && item->kind == APP_CONTROLS_KIND_SELECT) {
             app_controls_sync_select(context, item);
@@ -3947,17 +3950,38 @@ static void app_controls_reposition(AppControlsContext *context,
                 ShowWindow(item->hwnd, SW_HIDE);
             }
         } else {
-            if (!item->placed_valid || item->placed_x != x ||
-                    item->placed_y != y || item->placed_width != width ||
-                    item->placed_height != height) {
+            int visible_now;
+            int same_size;
+            int already_aligned;
+
+            visible_now = IsWindowVisible(item->hwnd) ? 1 : 0;
+            same_size = item->placed_valid &&
+                    item->placed_width == width &&
+                    item->placed_height == height;
+            already_aligned = 0;
+            if (same_size) {
+                RECT actual;
+
+                if (GetWindowRect(item->hwnd, &actual)) {
+                    MapWindowPoints(NULL, context->parent,
+                            (LPPOINT) &actual, 2);
+                    if (actual.left == x && actual.top == y) {
+                        already_aligned = 1;
+                        item->placed_x = x;
+                        item->placed_y = y;
+                    }
+                }
+            }
+            if (!already_aligned) {
                 pending_move[i] = 1;
+                pending_same_size[i] = (unsigned char) (same_size ? 1 : 0);
                 target_x[i] = x;
                 target_y[i] = y;
                 target_w[i] = width;
                 target_h[i] = height;
                 move_count++;
             }
-            if (!IsWindowVisible(item->hwnd)) {
+            if (!visible_now) {
                 pending_show[i] = 1;
                 show_count++;
             }
@@ -3967,8 +3991,10 @@ static void app_controls_reposition(AppControlsContext *context,
         for (i = 0; i < context->count; i++) {
             if (pending_move[i]) {
                 AppControlsItem *item = &context->items[i];
-                MoveWindow(item->hwnd, target_x[i], target_y[i],
-                        target_w[i], target_h[i], TRUE);
+                UINT swp_flags = SWP_NOZORDER | SWP_NOACTIVATE |
+                        (pending_same_size[i] ? SWP_NOSIZE : 0U);
+                SetWindowPos(item->hwnd, NULL, target_x[i], target_y[i],
+                        target_w[i], target_h[i], swp_flags);
                 item->placed_valid = 1;
                 item->placed_x = target_x[i];
                 item->placed_y = target_y[i];
@@ -3983,9 +4009,11 @@ static void app_controls_reposition(AppControlsContext *context,
 
         for (i = 0; i < context->count && deferred_ok; i++) {
             if (pending_move[i]) {
+                UINT swp_flags = SWP_NOZORDER | SWP_NOACTIVATE |
+                        (pending_same_size[i] ? SWP_NOSIZE : 0U);
                 hdwp = DeferWindowPos(hdwp, context->items[i].hwnd, NULL,
                         target_x[i], target_y[i], target_w[i], target_h[i],
-                        SWP_NOZORDER | SWP_NOACTIVATE);
+                        swp_flags);
                 if (hdwp == NULL) {
                     deferred_ok = 0;
                 }
@@ -3998,8 +4026,10 @@ static void app_controls_reposition(AppControlsContext *context,
             if (pending_move[i]) {
                 AppControlsItem *item = &context->items[i];
                 if (!deferred_ok) {
-                    MoveWindow(item->hwnd, target_x[i], target_y[i],
-                            target_w[i], target_h[i], TRUE);
+                    UINT swp_flags = SWP_NOZORDER | SWP_NOACTIVATE |
+                            (pending_same_size[i] ? SWP_NOSIZE : 0U);
+                    SetWindowPos(item->hwnd, NULL, target_x[i], target_y[i],
+                            target_w[i], target_h[i], swp_flags);
                 }
                 item->placed_valid = 1;
                 item->placed_x = target_x[i];
@@ -4018,6 +4048,25 @@ static void app_controls_reposition(AppControlsContext *context,
     }
 }
 
+void AppControls_PrepareForScroll(AppControlsContext *context)
+{
+    unsigned int i;
+
+    if (context == NULL) {
+        return;
+    }
+    for (i = 0; i < context->count; i++) {
+        AppControlsItem *item = &context->items[i];
+
+        if (item->hwnd != NULL &&
+                item->kind == APP_CONTROLS_KIND_SELECT &&
+                !item->multiple &&
+                SendMessage(item->hwnd, CB_GETDROPPEDSTATE, 0, 0) != 0) {
+            SendMessage(item->hwnd, CB_SHOWDROPDOWN, FALSE, 0);
+        }
+    }
+}
+
 void AppControls_Reposition(AppControlsContext *context, HANDLE document,
         int scroll_x, int scroll_y)
 {
@@ -4028,6 +4077,22 @@ void AppControls_RepositionForScroll(AppControlsContext *context,
         HANDLE document, int scroll_x, int scroll_y)
 {
     app_controls_reposition(context, document, scroll_x, scroll_y, 0);
+}
+
+void AppControls_FlushScrollPaints(AppControlsContext *context)
+{
+    unsigned int i;
+
+    if (context == NULL) {
+        return;
+    }
+    for (i = 0; i < context->count; i++) {
+        AppControlsItem *item = &context->items[i];
+
+        if (item->hwnd != NULL && IsWindowVisible(item->hwnd)) {
+            UpdateWindow(item->hwnd);
+        }
+    }
 }
 
 int AppControls_HandleCommand(AppControlsContext *context, WPARAM wparam,
