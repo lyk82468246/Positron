@@ -20,6 +20,10 @@ SECTIONS
 
   .rdata BLOCK(__section_alignment__) :
   {
+    /* 16-byte leading guard: prevents GCC -O3 pre-increment (sym - 4) literal
+     * pool relocations from falling into the unmapped gap before .rdata, which
+     * causes WinCE 5.2 demand-pager RelocatePage to fail with 0xC0000005. */
+    LONG(0); LONG(0); LONG(0); LONG(0);
     *(.rdata)
     *(.rdata.*)
     *(.rodata)
@@ -33,6 +37,7 @@ SECTIONS
 
   .data BLOCK(__section_alignment__) :
   {
+    LONG(0); LONG(0); LONG(0); LONG(0);
     *(.data)
     *(.data.*)
     *(.bss)

@@ -188,13 +188,32 @@ static void accel_reset_to_baseline(const char *reason)
     }
 }
 
+typedef struct AccelSehInfo {
+    DWORD code;
+    unsigned long pc;
+    unsigned long va;
+    int stage; /* 1=query, 2=self_test */
+} AccelSehInfo;
+
+static int accel_seh_filter(EXCEPTION_POINTERS *ep, AccelSehInfo *info)
+{
+    if (ep != NULL && ep->ExceptionRecord != NULL && info != NULL) {
+        info->code = ep->ExceptionRecord->ExceptionCode;
+        info->pc = (unsigned long) (size_t) ep->ExceptionRecord->ExceptionAddress;
+        info->va = (ep->ExceptionRecord->NumberParameters >= 2U) ?
+                (unsigned long) ep->ExceptionRecord->ExceptionInformation[1] : 0UL;
+    }
+    return EXCEPTION_EXECUTE_HANDLER;
+}
+
 static int accel_seh_query(positron_accel_query_fn fn,
-        PositronAccelPluginInfo *info, DWORD *out_exc)
+        PositronAccelPluginInfo *info, AccelSehInfo *seh)
 {
     int rc = 0;
 
-    if (out_exc != NULL) {
-        *out_exc = 0UL;
+    if (seh != NULL) {
+        memset(seh, 0, sizeof(*seh));
+        seh->stage = 1;
     }
     if (fn == NULL || info == NULL) {
         return 0;
@@ -202,10 +221,7 @@ static int accel_seh_query(positron_accel_query_fn fn,
 #ifdef _MSC_VER
     __try {
         rc = fn(info);
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        if (out_exc != NULL) {
-            *out_exc = GetExceptionCode();
-        }
+    } __except (accel_seh_filter(GetExceptionInformation(), seh)) {
         rc = -1;
     }
 #else
@@ -214,12 +230,13 @@ static int accel_seh_query(positron_accel_query_fn fn,
     return rc;
 }
 
-static int accel_seh_self_test(positron_accel_self_test_fn fn, DWORD *out_exc)
+static int accel_seh_self_test(positron_accel_self_test_fn fn, AccelSehInfo *seh)
 {
     int rc = 0;
 
-    if (out_exc != NULL) {
-        *out_exc = 0UL;
+    if (seh != NULL) {
+        memset(seh, 0, sizeof(*seh));
+        seh->stage = 2;
     }
     if (fn == NULL) {
         return 0;
@@ -227,10 +244,7 @@ static int accel_seh_self_test(positron_accel_self_test_fn fn, DWORD *out_exc)
 #ifdef _MSC_VER
     __try {
         rc = fn();
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        if (out_exc != NULL) {
-            *out_exc = GetExceptionCode();
-        }
+    } __except (accel_seh_filter(GetExceptionInformation(), seh)) {
         rc = -1;
     }
 #else
@@ -265,20 +279,29 @@ static void accel_append_probe(const WCHAR *dll_name, const char *reason)
     }
 }
 
-static void accel_set_seh_reason(DWORD exc_code, const char *fallback)
+static void accel_set_seh_reason(HMODULE mod, const AccelSehInfo *seh,
+        const char *fallback)
 {
-    char buf[48];
+    char buf[64];
+    DWORD exc_code = (seh != NULL) ? seh->code : 0UL;
+    unsigned long base = (unsigned long) (size_t) mod;
+    unsigned long rva = (seh != NULL && seh->pc >= base) ? (seh->pc - base) :
+            ((seh != NULL) ? seh->pc : 0UL);
+    const char *st = (seh != NULL && seh->stage == 1) ? "Q" : "T";
 
     if (exc_code == (DWORD) EXCEPTION_ILLEGAL_INSTRUCTION) {
         accel_copy_str(g_accel_status.last_reason,
                 sizeof(g_accel_status.last_reason),
                 "SEH_ILLEGAL_INSTRUCTION");
     } else if (exc_code == (DWORD) EXCEPTION_DATATYPE_MISALIGNMENT) {
+        _snprintf(buf, sizeof(buf) - 1U, "SEH_MISALIGN_%s@%lX/%lX",
+                st, rva, seh ? seh->va : 0UL);
+        buf[sizeof(buf) - 1U] = '\0';
         accel_copy_str(g_accel_status.last_reason,
-                sizeof(g_accel_status.last_reason), "SEH_MISALIGNMENT");
+                sizeof(g_accel_status.last_reason), buf);
     } else if (exc_code != 0UL) {
-        _snprintf(buf, sizeof(buf) - 1U, "SEH_0x%08lX",
-                (unsigned long) exc_code);
+        _snprintf(buf, sizeof(buf) - 1U, "SEH_%08lX_%s@%lX/%lX",
+                (unsigned long) exc_code, st, rva, seh ? seh->va : 0UL);
         buf[sizeof(buf) - 1U] = '\0';
         accel_copy_str(g_accel_status.last_reason,
                 sizeof(g_accel_status.last_reason), buf);
@@ -293,7 +316,7 @@ static int accel_activate_module(HMODULE mod, int owns_mod,
 {
     positron_accel_query_fn query_fn;
     PositronAccelPluginInfo info;
-    DWORD exc_code;
+    AccelSehInfo seh;
     int rc;
 
     if (mod == NULL) {
@@ -319,14 +342,13 @@ static int accel_activate_module(HMODULE mod, int owns_mod,
     }
 
     memset(&info, 0, sizeof(info));
-    exc_code = 0UL;
-    rc = accel_seh_query(query_fn, &info, &exc_code);
+    rc = accel_seh_query(query_fn, &info, &seh);
     if (rc <= 0) {
         if (owns_mod) {
             FreeLibrary(mod);
         }
         if (rc < 0) {
-            accel_set_seh_reason(exc_code, "SEH_QUERY_EXCEPTION");
+            accel_set_seh_reason(mod, &seh, "SEH_QUERY_EXCEPTION");
         } else {
             accel_copy_str(g_accel_status.last_reason,
                     sizeof(g_accel_status.last_reason), "QUERY_FAILED");
@@ -349,8 +371,7 @@ static int accel_activate_module(HMODULE mod, int owns_mod,
     }
 
     /* SEH-guarded execution + numerical verification probe. */
-    exc_code = 0UL;
-    rc = accel_seh_self_test(info.self_test, &exc_code);
+    rc = accel_seh_self_test(info.self_test, &seh);
     if (rc != 1) {
         char stbuf[48];
 
@@ -358,7 +379,7 @@ static int accel_activate_module(HMODULE mod, int owns_mod,
             FreeLibrary(mod);
         }
         if (rc < 0) {
-            accel_set_seh_reason(exc_code, "SEH_SELF_TEST_EXCEPTION");
+            accel_set_seh_reason(mod, &seh, "SEH_SELF_TEST_EXCEPTION");
         } else if (rc == 0) {
             accel_copy_str(g_accel_status.last_reason,
                     sizeof(g_accel_status.last_reason), "ISA_PROBE_FAIL");

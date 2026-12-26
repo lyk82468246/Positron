@@ -48,16 +48,67 @@ def fix_pe(path):
         iat_off = opt_off + 96 + 12 * 8
         struct.pack_into("<II", data, iat_off, 0, 0)
 
-    # 4. Strip COFF align bits (0x00F00000) and WRITE bit from .text
+    # 4. Strip COFF align bits (0x00F00000) and WRITE from .text, and record sections
     sec_off = opt_off + opt_size
+    sections = []
     for i in range(num_sec):
         s = sec_off + i * 40
         name = bytes(data[s:s + 8]).rstrip(b"\x00")
+        vsize, vaddr, raw_size, raw_ptr = struct.unpack_from("<IIII", data, s + 8)
         chars = struct.unpack_from("<I", data, s + 36)[0]
         chars &= ~0x00F00000
         if name == b".text":
             chars &= ~0x80000000  # clear IMAGE_SCN_MEM_WRITE -> 0x60000020
         struct.pack_into("<I", data, s + 36, chars)
+        sections.append((name, vaddr, vsize, raw_ptr, raw_size))
+
+    # 5. Validate every HIGHLOW base relocation target lies inside a mapped PE section
+    # (WinCE 5.2 RelocatePage aborts demand-paging with 0xC0000005 if a target RVA
+    # falls in an unmapped inter-section gap, e.g. GCC -O3 &sym[-1] at section start).
+    image_base = struct.unpack_from("<I", data, opt_off + 28)[0]
+    if num_rva > 5:
+        reloc_rva, reloc_size = struct.unpack_from("<II", data, opt_off + 96 + 5 * 8)
+        if reloc_rva and reloc_size:
+            def rva_to_off(rva):
+                for _, va, vs, rp, rs in sections:
+                    if va <= rva < va + max(vs, rs):
+                        return rp + (rva - va)
+                return None
+
+            def target_in_section(rva):
+                for _, va, vs, _, _ in sections:
+                    if va <= rva < va + vs:
+                        return True
+                return False
+
+            reloc_off = rva_to_off(reloc_rva)
+            if reloc_off is None:
+                raise ValueError("Cannot map .reloc RVA 0x%X" % reloc_rva)
+            pos = 0
+            checked = 0
+            while pos + 8 <= reloc_size:
+                page_rva, blk_size = struct.unpack_from("<II", data, reloc_off + pos)
+                if blk_size < 8:
+                    break
+                count = (blk_size - 8) // 2
+                for j in range(count):
+                    entry = struct.unpack_from("<H", data, reloc_off + pos + 8 + j * 2)[0]
+                    rtype = entry >> 12
+                    roff = entry & 0x0FFF
+                    if rtype == 3:  # IMAGE_REL_BASED_HIGHLOW
+                        site_off = rva_to_off(page_rva + roff)
+                        if site_off is None:
+                            raise ValueError("Reloc site RVA 0x%X outside sections" % (page_rva + roff))
+                        target_va = struct.unpack_from("<I", data, site_off)[0]
+                        target_rva = target_va - image_base
+                        if not target_in_section(target_rva):
+                            raise ValueError(
+                                "WinCE 5.2 RelocatePage hazard: reloc at RVA 0x%X targets 0x%X (RVA 0x%X) outside all PE sections!"
+                                % (page_rva + roff, target_va, target_rva)
+                            )
+                        checked += 1
+                pos += blk_size
+            print("Verified %d HIGHLOW base relocations strictly inside PE sections." % checked)
 
     with open(path, "wb") as handle:
         handle.write(data)

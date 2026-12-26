@@ -66,7 +66,7 @@
 2. **微软 KB947894**：VS2008 `ARMV4I` 若未显式传 `/QRfpe-`，即使选了 VFP 架构仍会生成软浮点 `__adds`/`__muls`。
 3. **WinCE 5.2 VFP `d0–d15` 上下文红线**：内核惰性 FPU 切换仅保证保存 `d0–d15`（`s0–s31`），ARMv7 编译严禁使用 `d16–d31`（锁 `-mfpu=vfpv3-d16 -mfloat-abi=softfp`）。
 4. **Cortex-A8 VFP Lite 与 ARMv6 严格对齐**：Cortex-A8 标量 VFP Lite 非流水线，往往慢于纯整数 SIMD（`SMLAD` + 无分支 `CLZ`）；GCC `-march=armv6 -O3` 默认开启 `-munaligned-access`，在开启 `CP15 A=1` 的 WM6.1 ARMv6 真机上会触发 `EXCEPTION_DATATYPE_MISALIGNMENT`，必须强制 **`-mno-unaligned-access`**。
-5. **CeGCC DLL 兼容 WM6.1/6.5 Slot-60/61 加载器（零 `LoadModuleLow` 魔改）**：跨编译器边界仅允许纯 C 整型与裸指针；CeGCC 编译须传 `-mword-relocations -fno-math-errno`，链接脚本合并 `.bss`→`.data`，PE 后处理将 `Machine` 规范为 `0x01C2`、清零 `DataDirectory[12] (IAT)`、清除节特性 COFF 对齐位 `0x00F00000` 及 `.text` 可写位。
+5. **CeGCC DLL 兼容 WM6.1/6.5 Slot-60/61 加载器（零 `LoadModuleLow` 魔改）**：跨编译器边界仅允许纯 C 整型与裸指针；CeGCC 编译须传 `-mword-relocations -fno-math-errno`，链接脚本合并 `.bss`→`.data` 并在 **`.rdata` 与 `.data` 头部各加 16 字节保护填充**（防止 GCC `-O3` 将数组循环强度折减为前自增 `[ptr, #4]!` 时生成 `&sym[-1]` 指向节前未映射空洞的 `HIGHLOW` 重定位——WinCE 5.2 惰性分页器 `RelocatePage` 会因目标 RVA 落空而直接抛出 `0xC0000005`），PE 后处理将 `Machine` 规范为 `0x01C2`、清零 `DataDirectory[12] (IAT)`、清除节特性 COFF 对齐位 `0x00F00000` 及 `.text` 可写位，并校验全部 `HIGHLOW` 重定位目标严格落在有效 PE 节内。
 
 ---
 
