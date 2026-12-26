@@ -6838,15 +6838,18 @@ static int app_navigation_fetch_resource(AppNavigationRequest *request,
 }
 
 #ifdef _WIN32_WCE
-/* Single-core WM/CE devices share CPU and Slot-0 stacks across workers;
- * 2 workers maximize HTTP Keep-Alive reuse without 4x simultaneous TLS
- * handshakes thrashing ARM920T or exhausting Slot-0 stack space. */
-#define APP_NAV_SUBRESOURCE_WORKERS 2
+/* Keep 3 subresource workers on WM/CE (1 main + 2 helpers) so two slow or
+ * blackholed third-party ad/analytics hosts cannot starve framework scripts
+ * on other hosts, while bounding Slot-0 stacks. */
+#define APP_NAV_SUBRESOURCE_WORKERS 3
 #else
 #define APP_NAV_SUBRESOURCE_WORKERS 4
 #endif
-#define APP_NAV_OPTIONAL_SCRIPT_BATCH_MS 6000UL
-#define APP_NAV_OPTIONAL_OTHER_BATCH_MS  8000UL
+/* Allow enough headroom beyond a 5s per-host TCP connect timeout so slow or
+ * blocked third-party hosts do not trip the batch deadline and mass-abort
+ * remaining framework scripts (e.g. jQuery/Bootstrap) or page subresources. */
+#define APP_NAV_OPTIONAL_SCRIPT_BATCH_MS 15000UL
+#define APP_NAV_OPTIONAL_OTHER_BATCH_MS  15000UL
 
 typedef struct AppSubresourceBatch {
     AppNavigationRequest *request;
