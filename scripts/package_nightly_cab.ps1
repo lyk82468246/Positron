@@ -2,7 +2,7 @@
 param(
     [string]$Repository,
     [ValidateRange(0, 99)]
-    [int]$BuildNumber = 1,
+    [int]$BuildNumber = 0,
     [string]$OutputDirectory,
     [switch]$SkipUpload,
     [switch]$SkipSourceBuild,
@@ -283,9 +283,61 @@ if (-not (Test-Path -LiteralPath $output)) {
     New-Item -ItemType Directory -Path $output -Force | Out-Null
 }
 
+function Resolve-NextBuildNumber([string]$datePrefix, [string[]]$infPaths, [string]$releaseTag, [string]$repo) {
+    $maxBuild = 0
+    $infPattern = '(?i)"Version"\s*,\s*"?0x[0-9a-f]+"?\s*,\s*"' + [regex]::Escape($datePrefix) + '(\d{1,2})\s*"'
+    foreach ($infPath in $infPaths) {
+        if (-not [string]::IsNullOrEmpty($infPath) -and (Test-Path -LiteralPath $infPath -PathType Leaf)) {
+            $infText = [IO.File]::ReadAllText($infPath)
+            foreach ($m in [regex]::Matches($infText, $infPattern)) {
+                $num = [int]$m.Groups[1].Value
+                if ($num -gt $maxBuild) { $maxBuild = $num }
+            }
+        }
+    }
+    $ghCmd = Get-Command "gh" -ErrorAction SilentlyContinue
+    if ($null -ne $ghCmd) {
+        $prevPref = $ErrorActionPreference
+        try {
+            $ErrorActionPreference = "Continue"
+            $repoArgs = @()
+            if (-not [string]::IsNullOrEmpty($repo)) {
+                $repoArgs = @("--repo", $repo)
+            }
+            $bodyLines = @(& $ghCmd.Source release view $releaseTag @repoArgs --json body --jq ".body" 2>$null)
+            if ($LASTEXITCODE -eq 0 -and $bodyLines.Count -gt 0) {
+                $bodyText = $bodyLines -join [Environment]::NewLine
+                $bodyPattern = '(?m)^\s*-\s*Version:\s*' + [regex]::Escape($datePrefix) + '(\d{1,2})\s*$'
+                foreach ($m in [regex]::Matches($bodyText, $bodyPattern)) {
+                    $num = [int]$m.Groups[1].Value
+                    if ($num -gt $maxBuild) { $maxBuild = $num }
+                }
+            }
+        }
+        finally {
+            $ErrorActionPreference = $prevPref
+        }
+    }
+    $nextBuild = $maxBuild + 1
+    if ($nextBuild -gt 99) {
+        Fail "当日构建序号已超过 99（${datePrefix}*）；请明日再试或检查已有发布版本号。"
+    }
+    return $nextBuild
+}
+
 $today = Get-Date
 $buildDate = $today.ToString("yyyy-MM-dd", [Globalization.CultureInfo]::InvariantCulture)
-$version = "{0}.{1}.{2}.{3:D2}" -f $today.ToString("yyyy"), $today.ToString("MM"), $today.ToString("dd"), $BuildNumber
+$datePrefix = "{0}.{1}.{2}." -f $today.ToString("yyyy"), $today.ToString("MM"), $today.ToString("dd")
+$stagedInf = Join-Path $output "positron-nightly-wm-ce5-armv4i.inf"
+$releaseInf = Join-Path $cabRelease "positron-nightly-wm-ce5-armv4i.inf"
+if (-not $PSBoundParameters.ContainsKey("BuildNumber")) {
+    $BuildNumber = Resolve-NextBuildNumber $datePrefix @($stagedInf, $releaseInf) $tag $Repository
+    $version = "{0}{1:D2}" -f $datePrefix, $BuildNumber
+    Write-Host "自动递增当日构建序号：$version（如需覆盖请显式传 -BuildNumber）"
+}
+else {
+    $version = "{0}{1:D2}" -f $datePrefix, $BuildNumber
+}
 if (-not $SkipSourceBuild) {
     Write-Host "先构建 CeGCC ARMv6 / ARMv7 加速插件（Release）..."
     & cmd /c "`"$cegccBuildScript`" Release"

@@ -31,7 +31,7 @@ scripts\package_nightly_cab.bat -SkipSourceBuild -SkipUpload
 脚本会：
 
 1. 核对版本库中的唯一命名许可证、字体和 Release 源码输出是否完整，防止把缺失输入交给部署项目后才得到模糊的 CabWiz 错误；
-2. 临时把 `__POSITRON_CAB_VERSION__` 替换为 `YYYY.MM.DD.NN`，把 `__POSITRON_CAB_BUILD_DATE__` 替换为 `YYYY-MM-DD`，再通过 VS2008 `devenv.com` 增量构建全解决方案或单独的 `positron_cab` 项目；
+2. 临时把 `__POSITRON_CAB_VERSION__` 替换为 `YYYY.MM.DD.NN`（未显式传 `-BuildNumber` 时，脚本自动查询本地输出/`positron_cab\Release` 中的 INF 与远端 `nightly-cab` Release 正文，当天首次从 `01` 开始，之后每次自动 `+1`，最大 `99`），把 `__POSITRON_CAB_BUILD_DATE__` 替换为 `YYYY-MM-DD`，再通过 VS2008 `devenv.com` 增量构建全解决方案或单独的 `positron_cab` 项目；
 3. 恢复未写入版本值的 `.vddproj`，读取 VS2008 生成的 INF/CAB，并核对 `VersionMin=5.00`、安装目录、10 个公共 DLL、3 个 ARM 加速插件、3 个字体、许可证、快捷方式、HKLM 注册表和值类型；
 4. 检查 CAB 的 `MSCF` 标识和禁止文件，解包读取 `_setup.xml`，核对 22 个载荷文件及 EXE、10 个公共 DLL、3 个 ARM 加速插件的目标目录与 Release 输出 SHA-256，再生成清单；解包证据保留在输出目录的唯一 payload 子目录。
 
@@ -53,7 +53,7 @@ positron-nightly-wm-ce5-armv4i.inf
 scripts\package_nightly_cab.bat
 ```
 
-首次使用或指定仓库时可以追加：
+首次使用、指定仓库或需要覆盖自动递增序号时可以追加：
 
 ```bat
 scripts\package_nightly_cab.bat -Repository owner/repo -BuildNumber 1
