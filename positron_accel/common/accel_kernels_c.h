@@ -223,6 +223,302 @@ static const unsigned int pacc_sha256_k[64] = {
 };
 
 #define PACC_ROTR32(x, n) (((x) >> (n)) | ((x) << (32 - (n))))
+#define PACC_ROTL32(x, n) (((x) << (n)) | ((x) >> (32 - (n))))
+
+/* Domain A3: Compact thread-safe AES-ECB forward encryption (1 KiB FT0 +
+ * 256 B FSb in .rdata). Uses single-table rotation so ARM barrel-shifter
+ * fuses ROTL8/16/24 into single-cycle EOR Rd, Rn, Rm, ROR #imm while keeping
+ * the entire table inside ARM1136's 16 KiB L1 D-cache. */
+static const unsigned char pacc_aes_fsb[256] = {
+    0x63U, 0x7CU, 0x77U, 0x7BU, 0xF2U, 0x6BU, 0x6FU, 0xC5U,
+    0x30U, 0x01U, 0x67U, 0x2BU, 0xFEU, 0xD7U, 0xABU, 0x76U,
+    0xCAU, 0x82U, 0xC9U, 0x7DU, 0xFAU, 0x59U, 0x47U, 0xF0U,
+    0xADU, 0xD4U, 0xA2U, 0xAFU, 0x9CU, 0xA4U, 0x72U, 0xC0U,
+    0xB7U, 0xFDU, 0x93U, 0x26U, 0x36U, 0x3FU, 0xF7U, 0xCCU,
+    0x34U, 0xA5U, 0xE5U, 0xF1U, 0x71U, 0xD8U, 0x31U, 0x15U,
+    0x04U, 0xC7U, 0x23U, 0xC3U, 0x18U, 0x96U, 0x05U, 0x9AU,
+    0x07U, 0x12U, 0x80U, 0xE2U, 0xEBU, 0x27U, 0xB2U, 0x75U,
+    0x09U, 0x83U, 0x2CU, 0x1AU, 0x1BU, 0x6EU, 0x5AU, 0xA0U,
+    0x52U, 0x3BU, 0xD6U, 0xB3U, 0x29U, 0xE3U, 0x2FU, 0x84U,
+    0x53U, 0xD1U, 0x00U, 0xEDU, 0x20U, 0xFCU, 0xB1U, 0x5BU,
+    0x6AU, 0xCBU, 0xBEU, 0x39U, 0x4AU, 0x4CU, 0x58U, 0xCFU,
+    0xD0U, 0xEFU, 0xAAU, 0xFBU, 0x43U, 0x4DU, 0x33U, 0x85U,
+    0x45U, 0xF9U, 0x02U, 0x7FU, 0x50U, 0x3CU, 0x9FU, 0xA8U,
+    0x51U, 0xA3U, 0x40U, 0x8FU, 0x92U, 0x9DU, 0x38U, 0xF5U,
+    0xBCU, 0xB6U, 0xDAU, 0x21U, 0x10U, 0xFFU, 0xF3U, 0xD2U,
+    0xCDU, 0x0CU, 0x13U, 0xECU, 0x5FU, 0x97U, 0x44U, 0x17U,
+    0xC4U, 0xA7U, 0x7EU, 0x3DU, 0x64U, 0x5DU, 0x19U, 0x73U,
+    0x60U, 0x81U, 0x4FU, 0xDCU, 0x22U, 0x2AU, 0x90U, 0x88U,
+    0x46U, 0xEEU, 0xB8U, 0x14U, 0xDEU, 0x5EU, 0x0BU, 0xDBU,
+    0xE0U, 0x32U, 0x3AU, 0x0AU, 0x49U, 0x06U, 0x24U, 0x5CU,
+    0xC2U, 0xD3U, 0xACU, 0x62U, 0x91U, 0x95U, 0xE4U, 0x79U,
+    0xE7U, 0xC8U, 0x37U, 0x6DU, 0x8DU, 0xD5U, 0x4EU, 0xA9U,
+    0x6CU, 0x56U, 0xF4U, 0xEAU, 0x65U, 0x7AU, 0xAEU, 0x08U,
+    0xBAU, 0x78U, 0x25U, 0x2EU, 0x1CU, 0xA6U, 0xB4U, 0xC6U,
+    0xE8U, 0xDDU, 0x74U, 0x1FU, 0x4BU, 0xBDU, 0x8BU, 0x8AU,
+    0x70U, 0x3EU, 0xB5U, 0x66U, 0x48U, 0x03U, 0xF6U, 0x0EU,
+    0x61U, 0x35U, 0x57U, 0xB9U, 0x86U, 0xC1U, 0x1DU, 0x9EU,
+    0xE1U, 0xF8U, 0x98U, 0x11U, 0x69U, 0xD9U, 0x8EU, 0x94U,
+    0x9BU, 0x1EU, 0x87U, 0xE9U, 0xCEU, 0x55U, 0x28U, 0xDFU,
+    0x8CU, 0xA1U, 0x89U, 0x0DU, 0xBFU, 0xE6U, 0x42U, 0x68U,
+    0x41U, 0x99U, 0x2DU, 0x0FU, 0xB0U, 0x54U, 0xBBU, 0x16U
+};
+
+static const unsigned int pacc_aes_ft0[256] = {
+    0xA56363C6U, 0x847C7CF8U, 0x997777EEU, 0x8D7B7BF6U,
+    0x0DF2F2FFU, 0xBD6B6BD6U, 0xB16F6FDEU, 0x54C5C591U,
+    0x50303060U, 0x03010102U, 0xA96767CEU, 0x7D2B2B56U,
+    0x19FEFEE7U, 0x62D7D7B5U, 0xE6ABAB4DU, 0x9A7676ECU,
+    0x45CACA8FU, 0x9D82821FU, 0x40C9C989U, 0x877D7DFAU,
+    0x15FAFAEFU, 0xEB5959B2U, 0xC947478EU, 0x0BF0F0FBU,
+    0xECADAD41U, 0x67D4D4B3U, 0xFDA2A25FU, 0xEAAFAF45U,
+    0xBF9C9C23U, 0xF7A4A453U, 0x967272E4U, 0x5BC0C09BU,
+    0xC2B7B775U, 0x1CFDFDE1U, 0xAE93933DU, 0x6A26264CU,
+    0x5A36366CU, 0x413F3F7EU, 0x02F7F7F5U, 0x4FCCCC83U,
+    0x5C343468U, 0xF4A5A551U, 0x34E5E5D1U, 0x08F1F1F9U,
+    0x937171E2U, 0x73D8D8ABU, 0x53313162U, 0x3F15152AU,
+    0x0C040408U, 0x52C7C795U, 0x65232346U, 0x5EC3C39DU,
+    0x28181830U, 0xA1969637U, 0x0F05050AU, 0xB59A9A2FU,
+    0x0907070EU, 0x36121224U, 0x9B80801BU, 0x3DE2E2DFU,
+    0x26EBEBCDU, 0x6927274EU, 0xCDB2B27FU, 0x9F7575EAU,
+    0x1B090912U, 0x9E83831DU, 0x742C2C58U, 0x2E1A1A34U,
+    0x2D1B1B36U, 0xB26E6EDCU, 0xEE5A5AB4U, 0xFBA0A05BU,
+    0xF65252A4U, 0x4D3B3B76U, 0x61D6D6B7U, 0xCEB3B37DU,
+    0x7B292952U, 0x3EE3E3DDU, 0x712F2F5EU, 0x97848413U,
+    0xF55353A6U, 0x68D1D1B9U, 0x00000000U, 0x2CEDEDC1U,
+    0x60202040U, 0x1FFCFCE3U, 0xC8B1B179U, 0xED5B5BB6U,
+    0xBE6A6AD4U, 0x46CBCB8DU, 0xD9BEBE67U, 0x4B393972U,
+    0xDE4A4A94U, 0xD44C4C98U, 0xE85858B0U, 0x4ACFCF85U,
+    0x6BD0D0BBU, 0x2AEFEFC5U, 0xE5AAAA4FU, 0x16FBFBEDU,
+    0xC5434386U, 0xD74D4D9AU, 0x55333366U, 0x94858511U,
+    0xCF45458AU, 0x10F9F9E9U, 0x06020204U, 0x817F7FFEU,
+    0xF05050A0U, 0x443C3C78U, 0xBA9F9F25U, 0xE3A8A84BU,
+    0xF35151A2U, 0xFEA3A35DU, 0xC0404080U, 0x8A8F8F05U,
+    0xAD92923FU, 0xBC9D9D21U, 0x48383870U, 0x04F5F5F1U,
+    0xDFBCBC63U, 0xC1B6B677U, 0x75DADAAFU, 0x63212142U,
+    0x30101020U, 0x1AFFFFE5U, 0x0EF3F3FDU, 0x6DD2D2BFU,
+    0x4CCDCD81U, 0x140C0C18U, 0x35131326U, 0x2FECECC3U,
+    0xE15F5FBEU, 0xA2979735U, 0xCC444488U, 0x3917172EU,
+    0x57C4C493U, 0xF2A7A755U, 0x827E7EFCU, 0x473D3D7AU,
+    0xAC6464C8U, 0xE75D5DBAU, 0x2B191932U, 0x957373E6U,
+    0xA06060C0U, 0x98818119U, 0xD14F4F9EU, 0x7FDCDCA3U,
+    0x66222244U, 0x7E2A2A54U, 0xAB90903BU, 0x8388880BU,
+    0xCA46468CU, 0x29EEEEC7U, 0xD3B8B86BU, 0x3C141428U,
+    0x79DEDEA7U, 0xE25E5EBCU, 0x1D0B0B16U, 0x76DBDBADU,
+    0x3BE0E0DBU, 0x56323264U, 0x4E3A3A74U, 0x1E0A0A14U,
+    0xDB494992U, 0x0A06060CU, 0x6C242448U, 0xE45C5CB8U,
+    0x5DC2C29FU, 0x6ED3D3BDU, 0xEFACAC43U, 0xA66262C4U,
+    0xA8919139U, 0xA4959531U, 0x37E4E4D3U, 0x8B7979F2U,
+    0x32E7E7D5U, 0x43C8C88BU, 0x5937376EU, 0xB76D6DDAU,
+    0x8C8D8D01U, 0x64D5D5B1U, 0xD24E4E9CU, 0xE0A9A949U,
+    0xB46C6CD8U, 0xFA5656ACU, 0x07F4F4F3U, 0x25EAEACFU,
+    0xAF6565CAU, 0x8E7A7AF4U, 0xE9AEAE47U, 0x18080810U,
+    0xD5BABA6FU, 0x887878F0U, 0x6F25254AU, 0x722E2E5CU,
+    0x241C1C38U, 0xF1A6A657U, 0xC7B4B473U, 0x51C6C697U,
+    0x23E8E8CBU, 0x7CDDDDA1U, 0x9C7474E8U, 0x211F1F3EU,
+    0xDD4B4B96U, 0xDCBDBD61U, 0x868B8B0DU, 0x858A8A0FU,
+    0x907070E0U, 0x423E3E7CU, 0xC4B5B571U, 0xAA6666CCU,
+    0xD8484890U, 0x05030306U, 0x01F6F6F7U, 0x120E0E1CU,
+    0xA36161C2U, 0x5F35356AU, 0xF95757AEU, 0xD0B9B969U,
+    0x91868617U, 0x58C1C199U, 0x271D1D3AU, 0xB99E9E27U,
+    0x38E1E1D9U, 0x13F8F8EBU, 0xB398982BU, 0x33111122U,
+    0xBB6969D2U, 0x70D9D9A9U, 0x898E8E07U, 0xA7949433U,
+    0xB69B9B2DU, 0x221E1E3CU, 0x92878715U, 0x20E9E9C9U,
+    0x49CECE87U, 0xFF5555AAU, 0x78282850U, 0x7ADFDFA5U,
+    0x8F8C8C03U, 0xF8A1A159U, 0x80898909U, 0x170D0D1AU,
+    0xDABFBF65U, 0x31E6E6D7U, 0xC6424284U, 0xB86868D0U,
+    0xC3414182U, 0xB0999929U, 0x772D2D5AU, 0x110F0F1EU,
+    0xCBB0B07BU, 0xFC5454A8U, 0xD6BBBB6DU, 0x3A16162CU
+};
+
+#define PACC_AES_FROUND(FT0, X0, X1, X2, X3, Y0, Y1, Y2, Y3)                 \
+    do {                                                                     \
+        (X0) = rk[0] ^ (FT0)[(Y0) & 0xFFU] ^                                 \
+               PACC_ROTL32((FT0)[((Y1) >> 8) & 0xFFU], 8) ^                  \
+               PACC_ROTL32((FT0)[((Y2) >> 16) & 0xFFU], 16) ^                \
+               PACC_ROTL32((FT0)[(Y3) >> 24], 24);                           \
+        (X1) = rk[1] ^ (FT0)[(Y1) & 0xFFU] ^                                 \
+               PACC_ROTL32((FT0)[((Y2) >> 8) & 0xFFU], 8) ^                  \
+               PACC_ROTL32((FT0)[((Y3) >> 16) & 0xFFU], 16) ^                \
+               PACC_ROTL32((FT0)[(Y0) >> 24], 24);                           \
+        (X2) = rk[2] ^ (FT0)[(Y2) & 0xFFU] ^                                 \
+               PACC_ROTL32((FT0)[((Y3) >> 8) & 0xFFU], 8) ^                  \
+               PACC_ROTL32((FT0)[((Y0) >> 16) & 0xFFU], 16) ^                \
+               PACC_ROTL32((FT0)[(Y1) >> 24], 24);                           \
+        (X3) = rk[3] ^ (FT0)[(Y3) & 0xFFU] ^                                 \
+               PACC_ROTL32((FT0)[((Y0) >> 8) & 0xFFU], 8) ^                  \
+               PACC_ROTL32((FT0)[((Y1) >> 16) & 0xFFU], 16) ^                \
+               PACC_ROTL32((FT0)[(Y2) >> 24], 24);                           \
+        rk += 4;                                                             \
+    } while (0)
+
+static void pacc_c_aes_ecb_encrypt(const unsigned int *rk, int nr,
+        const unsigned char input[16], unsigned char output[16])
+{
+    const unsigned int *ft0 = pacc_aes_ft0;
+    const unsigned char *fsb = pacc_aes_fsb;
+    unsigned int x0, x1, x2, x3;
+    unsigned int y0, y1, y2, y3;
+    int i;
+
+    if (rk == NULL || input == NULL || output == NULL ||
+            (nr != 10 && nr != 12 && nr != 14)) {
+        return;
+    }
+
+    if ((((size_t) input) & 3U) == 0U) {
+        const unsigned int *inw = (const unsigned int *) (const void *) input;
+        x0 = inw[0] ^ rk[0];
+        x1 = inw[1] ^ rk[1];
+        x2 = inw[2] ^ rk[2];
+        x3 = inw[3] ^ rk[3];
+    } else {
+        x0 = ((unsigned int) input[0] | ((unsigned int) input[1] << 8) |
+              ((unsigned int) input[2] << 16) | ((unsigned int) input[3] << 24)) ^ rk[0];
+        x1 = ((unsigned int) input[4] | ((unsigned int) input[5] << 8) |
+              ((unsigned int) input[6] << 16) | ((unsigned int) input[7] << 24)) ^ rk[1];
+        x2 = ((unsigned int) input[8] | ((unsigned int) input[9] << 8) |
+              ((unsigned int) input[10] << 16) | ((unsigned int) input[11] << 24)) ^ rk[2];
+        x3 = ((unsigned int) input[12] | ((unsigned int) input[13] << 8) |
+              ((unsigned int) input[14] << 16) | ((unsigned int) input[15] << 24)) ^ rk[3];
+    }
+    rk += 4;
+
+    for (i = (nr >> 1) - 1; i > 0; --i) {
+        PACC_AES_FROUND(ft0, y0, y1, y2, y3, x0, x1, x2, x3);
+        PACC_AES_FROUND(ft0, x0, x1, x2, x3, y0, y1, y2, y3);
+    }
+
+    PACC_AES_FROUND(ft0, y0, y1, y2, y3, x0, x1, x2, x3);
+
+    x0 = rk[0] ^
+         ((unsigned int) fsb[y0 & 0xFFU]) ^
+         ((unsigned int) fsb[(y1 >> 8) & 0xFFU] << 8) ^
+         ((unsigned int) fsb[(y2 >> 16) & 0xFFU] << 16) ^
+         ((unsigned int) fsb[y3 >> 24] << 24);
+    x1 = rk[1] ^
+         ((unsigned int) fsb[y1 & 0xFFU]) ^
+         ((unsigned int) fsb[(y2 >> 8) & 0xFFU] << 8) ^
+         ((unsigned int) fsb[(y3 >> 16) & 0xFFU] << 16) ^
+         ((unsigned int) fsb[y0 >> 24] << 24);
+    x2 = rk[2] ^
+         ((unsigned int) fsb[y2 & 0xFFU]) ^
+         ((unsigned int) fsb[(y3 >> 8) & 0xFFU] << 8) ^
+         ((unsigned int) fsb[(y0 >> 16) & 0xFFU] << 16) ^
+         ((unsigned int) fsb[y1 >> 24] << 24);
+    x3 = rk[3] ^
+         ((unsigned int) fsb[y3 & 0xFFU]) ^
+         ((unsigned int) fsb[(y0 >> 8) & 0xFFU] << 8) ^
+         ((unsigned int) fsb[(y1 >> 16) & 0xFFU] << 16) ^
+         ((unsigned int) fsb[y2 >> 24] << 24);
+
+    if ((((size_t) output) & 3U) == 0U) {
+        unsigned int *outw = (unsigned int *) (void *) output;
+        outw[0] = x0;
+        outw[1] = x1;
+        outw[2] = x2;
+        outw[3] = x3;
+    } else {
+        output[0]  = (unsigned char) (x0 & 0xFFU);
+        output[1]  = (unsigned char) ((x0 >> 8) & 0xFFU);
+        output[2]  = (unsigned char) ((x0 >> 16) & 0xFFU);
+        output[3]  = (unsigned char) (x0 >> 24);
+        output[4]  = (unsigned char) (x1 & 0xFFU);
+        output[5]  = (unsigned char) ((x1 >> 8) & 0xFFU);
+        output[6]  = (unsigned char) ((x1 >> 16) & 0xFFU);
+        output[7]  = (unsigned char) (x1 >> 24);
+        output[8]  = (unsigned char) (x2 & 0xFFU);
+        output[9]  = (unsigned char) ((x2 >> 8) & 0xFFU);
+        output[10] = (unsigned char) ((x2 >> 16) & 0xFFU);
+        output[11] = (unsigned char) (x2 >> 24);
+        output[12] = (unsigned char) (x3 & 0xFFU);
+        output[13] = (unsigned char) ((x3 >> 8) & 0xFFU);
+        output[14] = (unsigned char) ((x3 >> 16) & 0xFFU);
+        output[15] = (unsigned char) (x3 >> 24);
+    }
+}
+
+/* Domain A4: Pure 4x32-bit register GCM GHASH (Shoup 4-bit method).
+ * Eliminates all 64-bit CRT/register-spill overhead on 32-bit ARM. */
+static const unsigned short pacc_gcm_last4[16] = {
+    0x0000U, 0x1C20U, 0x3840U, 0x2460U,
+    0x7080U, 0x6CA0U, 0x48C0U, 0x54E0U,
+    0xE100U, 0xFD20U, 0xD940U, 0xC560U,
+    0x9180U, 0x8DA0U, 0xA9C0U, 0xB5E0U
+};
+
+static void pacc_c_gcm_mult(const unsigned int hh_u32[32],
+        const unsigned int hl_u32[32], const unsigned char x[16],
+        unsigned char output[16])
+{
+    unsigned int zh_hi, zh_lo, zl_hi, zl_lo;
+    unsigned int idx, rem;
+    int i;
+
+    if (hh_u32 == NULL || hl_u32 == NULL || x == NULL || output == NULL) {
+        return;
+    }
+
+    idx = (unsigned int) (x[15] & 0x0FU) << 1;
+    zh_lo = hh_u32[idx];
+    zh_hi = hh_u32[idx + 1U];
+    zl_lo = hl_u32[idx];
+    zl_hi = hl_u32[idx + 1U];
+
+    idx = (unsigned int) (x[15] >> 4) << 1;
+    rem = zl_lo & 0x0FU;
+    zl_lo = (zl_lo >> 4) | (zl_hi << 28);
+    zl_hi = (zl_hi >> 4) | (zh_lo << 28);
+    zh_lo = (zh_lo >> 4) | (zh_hi << 28);
+    zh_hi = (zh_hi >> 4) ^ ((unsigned int) pacc_gcm_last4[rem] << 16);
+    zh_lo ^= hh_u32[idx];
+    zh_hi ^= hh_u32[idx + 1U];
+    zl_lo ^= hl_u32[idx];
+    zl_hi ^= hl_u32[idx + 1U];
+
+    for (i = 14; i >= 0; --i) {
+        unsigned int b = (unsigned int) x[i];
+
+        idx = (b & 0x0FU) << 1;
+        rem = zl_lo & 0x0FU;
+        zl_lo = (zl_lo >> 4) | (zl_hi << 28);
+        zl_hi = (zl_hi >> 4) | (zh_lo << 28);
+        zh_lo = (zh_lo >> 4) | (zh_hi << 28);
+        zh_hi = (zh_hi >> 4) ^ ((unsigned int) pacc_gcm_last4[rem] << 16);
+        zh_lo ^= hh_u32[idx];
+        zh_hi ^= hh_u32[idx + 1U];
+        zl_lo ^= hl_u32[idx];
+        zl_hi ^= hl_u32[idx + 1U];
+
+        idx = (b >> 4) << 1;
+        rem = zl_lo & 0x0FU;
+        zl_lo = (zl_lo >> 4) | (zl_hi << 28);
+        zl_hi = (zl_hi >> 4) | (zh_lo << 28);
+        zh_lo = (zh_lo >> 4) | (zh_hi << 28);
+        zh_hi = (zh_hi >> 4) ^ ((unsigned int) pacc_gcm_last4[rem] << 16);
+        zh_lo ^= hh_u32[idx];
+        zh_hi ^= hh_u32[idx + 1U];
+        zl_lo ^= hl_u32[idx];
+        zl_hi ^= hl_u32[idx + 1U];
+    }
+
+    output[0]  = (unsigned char) (zh_hi >> 24);
+    output[1]  = (unsigned char) ((zh_hi >> 16) & 0xFFU);
+    output[2]  = (unsigned char) ((zh_hi >> 8) & 0xFFU);
+    output[3]  = (unsigned char) (zh_hi & 0xFFU);
+    output[4]  = (unsigned char) (zh_lo >> 24);
+    output[5]  = (unsigned char) ((zh_lo >> 16) & 0xFFU);
+    output[6]  = (unsigned char) ((zh_lo >> 8) & 0xFFU);
+    output[7]  = (unsigned char) (zh_lo & 0xFFU);
+    output[8]  = (unsigned char) (zl_hi >> 24);
+    output[9]  = (unsigned char) ((zl_hi >> 16) & 0xFFU);
+    output[10] = (unsigned char) ((zl_hi >> 8) & 0xFFU);
+    output[11] = (unsigned char) (zl_hi & 0xFFU);
+    output[12] = (unsigned char) (zl_lo >> 24);
+    output[13] = (unsigned char) ((zl_lo >> 16) & 0xFFU);
+    output[14] = (unsigned char) ((zl_lo >> 8) & 0xFFU);
+    output[15] = (unsigned char) (zl_lo & 0xFFU);
+}
 
 static void pacc_c_sha256_process(unsigned int state[8],
         const unsigned char block[64])
@@ -447,6 +743,94 @@ static int pacc_verify_vtable_golden(const PositronAccelVTable *vt)
         }
         if (out[1] != 32767 || out[3] != 0 || out[7] != -32768) {
             return 108;
+        }
+    }
+
+    if (vt->aes_ecb_encrypt != NULL) {
+        /* NIST FIPS-197 Appendix C.1 (AES-128) pre-expanded round keys.
+         * Precomputed in .rdata to avoid VS2008 ARM /Ot loop-unroll alias bugs. */
+        static const unsigned int rk_fips128[44] = {
+            0x03020100U, 0x07060504U, 0x0B0A0908U, 0x0F0E0D0CU,
+            0xFD74AAD6U, 0xFA72AFD2U, 0xF178A6DAU, 0xFE76ABD6U,
+            0x0BCF92B6U, 0xF1BD3D64U, 0x00C59BBEU, 0xFEB33068U,
+            0x4E74FFB6U, 0xBFC9C2D2U, 0xBF0C596CU, 0x41BF6904U,
+            0xBCF7F747U, 0x033E3595U, 0xBC326CF9U, 0xFD8D05FDU,
+            0xE8A3AA3CU, 0xEB9D9FA9U, 0x57AFF350U, 0xAA22F6ADU,
+            0x7D0F395EU, 0x9692A6F7U, 0xC13D55A7U, 0x6B1FA30AU,
+            0x1A70F914U, 0x8CE25FE3U, 0x4DDF0A44U, 0x26C0A94EU,
+            0x35874347U, 0xB9651CA4U, 0xF4BA16E0U, 0xD27ABFAEU,
+            0xD1329954U, 0x685785F0U, 0x9CED9310U, 0x4E972CBEU,
+            0x7F1D1113U, 0x174A94E3U, 0x8BA707F3U, 0xC5302B4DU
+        };
+        static const unsigned char pt[16] = {
+            0x00U, 0x11U, 0x22U, 0x33U, 0x44U, 0x55U, 0x66U, 0x77U,
+            0x88U, 0x99U, 0xAAU, 0xBBU, 0xCCU, 0xDDU, 0xEEU, 0xFFU
+        };
+        static const unsigned char expected[16] = {
+            0x69U, 0xC4U, 0xE0U, 0xD8U, 0x6AU, 0x7BU, 0x04U, 0x30U,
+            0xD8U, 0xCDU, 0xB7U, 0x80U, 0x70U, 0xB4U, 0xC5U, 0x5AU
+        };
+        unsigned char out[16];
+        int i;
+
+        vt->aes_ecb_encrypt(rk_fips128, 10, pt, out);
+        for (i = 0; i < 16; ++i) {
+            if (out[i] != expected[i]) {
+                return 109;
+            }
+        }
+    }
+
+    if (vt->gcm_mult != NULL) {
+        /* NIST SP 800-38D Test Case 2: H = AES-128(0, 0), X = E(K, Y0 ^ P) */
+        static const unsigned char x_vec[16] = {
+            0x03U, 0x88U, 0xDAU, 0xCEU, 0x60U, 0xB6U, 0xA3U, 0x92U,
+            0xF3U, 0x28U, 0xC2U, 0xB9U, 0x71U, 0xB2U, 0xFEU, 0x78U
+        };
+        static const unsigned char expected[16] = {
+            0x5EU, 0x2EU, 0xC7U, 0x46U, 0x91U, 0x70U, 0x62U, 0x88U,
+            0x2CU, 0x85U, 0xB0U, 0x68U, 0x53U, 0x53U, 0xDEU, 0xB7U
+        };
+        unsigned int hh[32];
+        unsigned int hl[32];
+        unsigned char out[16];
+        unsigned int vh_hi = 0x66E94BD4U;
+        unsigned int vh_lo = 0xEF8A2C3BU;
+        unsigned int vl_hi = 0x884CFA59U;
+        unsigned int vl_lo = 0xCA342B2EU;
+        int i, j;
+
+        hh[0] = 0U; hh[1] = 0U; hl[0] = 0U; hl[1] = 0U;
+        hh[16] = vh_lo; hh[17] = vh_hi;
+        hl[16] = vl_lo; hl[17] = vl_hi;
+        for (i = 4; i > 0; i >>= 1) {
+            unsigned int t = (vl_lo & 1U) ? 0xE1000000U : 0U;
+            vl_lo = (vl_lo >> 1) | (vl_hi << 31);
+            vl_hi = (vl_hi >> 1) | (vh_lo << 31);
+            vh_lo = (vh_lo >> 1) | (vh_hi << 31);
+            vh_hi = (vh_hi >> 1) ^ t;
+            hl[i * 2] = vl_lo; hl[i * 2 + 1] = vl_hi;
+            hh[i * 2] = vh_lo; hh[i * 2 + 1] = vh_hi;
+        }
+        for (i = 2; i <= 8; i <<= 1) {
+            vh_lo = hh[i * 2]; vh_hi = hh[i * 2 + 1];
+            vl_lo = hl[i * 2]; vl_hi = hl[i * 2 + 1];
+            for (j = 1; j < i; ++j) {
+                hh[(i + j) * 2]     = vh_lo ^ hh[j * 2];
+                hh[(i + j) * 2 + 1] = vh_hi ^ hh[j * 2 + 1];
+                hl[(i + j) * 2]     = vl_lo ^ hl[j * 2];
+                hl[(i + j) * 2 + 1] = vl_hi ^ hl[j * 2 + 1];
+            }
+        }
+        for (i = 0; i < 16; ++i) {
+            out[i] = x_vec[i];
+        }
+        /* Also exercises in-place x == output aliasing. */
+        vt->gcm_mult(hh, hl, out, out);
+        for (i = 0; i < 16; ++i) {
+            if (out[i] != expected[i]) {
+                return 110;
+            }
         }
     }
 

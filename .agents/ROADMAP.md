@@ -221,7 +221,7 @@ Browser 的默认页面 JS 预算维持 `1.5 MiB`，应用级/上限已借 `0x42
 **状态：方法论与 P0–P4 路线见 [WM/CE 工程方法论与分步落地指南](../docs/WM_CE_ENGINEERING_PLAYBOOK.md)；P1（`dumpbin` PE/反汇编门禁与 32 位 RAPI 自举）、P2（21 工程 VS2008 `Win32` Debug/Release 双目标构建与 25 项宿主机回归）、P3B `--headless` 与 P3C（CE 5.0 / WM 5.0 单二进制 `5.00` 及动态壳/网络/选择器）均已落地。**
 
 - **P3 余项**：3A（下载/播放防休眠与写前 `GetDiskFreeSpaceExW`）及 3B `wceload.exe` CAB 升级留存门。
-- **P4（阶段 1–3 与 PA690 ARMv7 实机已过，待其余机型实测）**：ABI v1 + SEH 加载器、`armv5te`/`x86`/`armv6`/`armv7` 插件、四域接线、`--accel=`、`about#system` 与 `TEST 1397` 已过四配置、Win32 25/25、ARM920T `seh_reject=3` 及 PA690 `armv7_simd_vfp3d16` 实机全过；待 S3C6410/MSM7225 实测后再定 `vfpv2` 与 Media YUV→RGB565。
+- **P4（阶段 1–3 与 PA690 ARMv7 / Opticon H-21 ARMv6 实机已过，待 S3C6410 实测）**：ABI v1（9 核含 TLS `aes_ecb_encrypt`/`gcm_mult`）、SEH 加载器、4 插件与 `TEST 1397` 已过 Win32 25/25、ARM920T `seh_reject=3`、PA690 `armv7_simd_vfp3d16` 及 H-21（MSM7225 ARM1136）`armv6_simd`（`probed_ok=2`、`aes=33/10`、`gcm=9/7`）；待 S3C6410 实测后再定 `vfpv2` 与 Media YUV→RGB565。
 
 #### Runtime. 纯资源应用与隔离存储
 

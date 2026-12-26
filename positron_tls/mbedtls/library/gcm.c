@@ -66,6 +66,7 @@
 #include "mbedtls/platform_util.h"
 
 #include <string.h>
+#include "positron_accel_loader.h"
 
 #if defined(MBEDTLS_AESNI_C)
 #include "mbedtls/aesni.h"
@@ -261,6 +262,17 @@ static void gcm_mult( mbedtls_gcm_context *ctx, const unsigned char x[16],
     int i = 0;
     unsigned char lo, hi, rem;
     uint64_t zh, zl;
+
+    {
+        const PositronAccelVTable *vt = PositronAccel_GetVTable();
+        if( vt != NULL && vt->gcm_mult != NULL )
+        {
+            vt->gcm_mult( (const unsigned int *) (const void *) ctx->HH,
+                          (const unsigned int *) (const void *) ctx->HL,
+                          x, output );
+            return;
+        }
+    }
 
 #if defined(MBEDTLS_AESNI_C) && defined(MBEDTLS_HAVE_X86_64)
     if( mbedtls_aesni_has_support( MBEDTLS_AESNI_CLMUL ) ) {

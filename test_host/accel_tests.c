@@ -114,6 +114,216 @@ static void ref_sha256_process(unsigned int state[8],
     state[4] += e; state[5] += f; state[6] += g; state[7] += h;
 }
 
+/* Independent textbook AES (SubBytes/ShiftRows/MixColumns) + key expansion */
+static unsigned char ref_aes_xtime(unsigned char x)
+{
+    return (unsigned char) (((x << 1) ^ ((x & 0x80U) ? 0x1BU : 0x00U)) & 0xFFU);
+}
+
+static unsigned char ref_aes_sbox_table[256];
+static int ref_aes_sbox_ready = 0;
+
+static void ref_aes_init_sbox(void)
+{
+    unsigned char pow_t[256];
+    unsigned char log_t[256];
+    unsigned char x = 1;
+    int i;
+
+    if (ref_aes_sbox_ready) {
+        return;
+    }
+    for (i = 0; i < 256; ++i) {
+        pow_t[i] = x;
+        log_t[x] = (unsigned char) i;
+        x = (unsigned char) (x ^ ref_aes_xtime(x));
+    }
+    ref_aes_sbox_table[0] = 0x63U;
+    for (i = 1; i < 256; ++i) {
+        unsigned char s = pow_t[255 - log_t[i]];
+        unsigned char y = s;
+        int k;
+        for (k = 0; k < 4; ++k) {
+            y = (unsigned char) ((y << 1) | (y >> 7));
+            s ^= y;
+        }
+        ref_aes_sbox_table[i] = (unsigned char) (s ^ 0x63U);
+    }
+    ref_aes_sbox_ready = 1;
+}
+
+static int ref_aes_setkey_enc(unsigned int rk[60], const unsigned char *key,
+        int keybits)
+{
+    static const unsigned int rcon[10] = {
+        0x01U, 0x02U, 0x04U, 0x08U, 0x10U,
+        0x20U, 0x40U, 0x80U, 0x1BU, 0x36U
+    };
+    int nk = keybits / 32;
+    int nr = nk + 6;
+    int total = (nr + 1) * 4;
+    int i;
+
+    ref_aes_init_sbox();
+    for (i = 0; i < nk; ++i) {
+        rk[i] = ((unsigned int) key[i * 4]) |
+                ((unsigned int) key[i * 4 + 1] << 8) |
+                ((unsigned int) key[i * 4 + 2] << 16) |
+                ((unsigned int) key[i * 4 + 3] << 24);
+    }
+    for (i = nk; i < total; ++i) {
+        unsigned int t = rk[i - 1];
+        if ((i % nk) == 0) {
+            t = ((unsigned int) ref_aes_sbox_table[(t >> 8) & 0xFFU]) |
+                ((unsigned int) ref_aes_sbox_table[(t >> 16) & 0xFFU] << 8) |
+                ((unsigned int) ref_aes_sbox_table[t >> 24] << 16) |
+                ((unsigned int) ref_aes_sbox_table[t & 0xFFU] << 24);
+            t ^= rcon[(i / nk) - 1];
+        } else if (nk > 6 && (i % nk) == 4) {
+            t = ((unsigned int) ref_aes_sbox_table[t & 0xFFU]) |
+                ((unsigned int) ref_aes_sbox_table[(t >> 8) & 0xFFU] << 8) |
+                ((unsigned int) ref_aes_sbox_table[(t >> 16) & 0xFFU] << 16) |
+                ((unsigned int) ref_aes_sbox_table[t >> 24] << 24);
+        }
+        rk[i] = rk[i - nk] ^ t;
+    }
+    return nr;
+}
+
+static void ref_aes_ecb_encrypt(const unsigned int *rk, int nr,
+        const unsigned char input[16], unsigned char output[16])
+{
+    unsigned char st[16];
+    int r, c;
+
+    ref_aes_init_sbox();
+    for (c = 0; c < 4; ++c) {
+        unsigned int k = rk[c];
+        st[c * 4 + 0] = (unsigned char) (input[c * 4 + 0] ^ (k & 0xFFU));
+        st[c * 4 + 1] = (unsigned char) (input[c * 4 + 1] ^ ((k >> 8) & 0xFFU));
+        st[c * 4 + 2] = (unsigned char) (input[c * 4 + 2] ^ ((k >> 16) & 0xFFU));
+        st[c * 4 + 3] = (unsigned char) (input[c * 4 + 3] ^ (k >> 24));
+    }
+    for (r = 1; r <= nr; ++r) {
+        unsigned char tmp[16];
+        /* SubBytes + ShiftRows */
+        for (c = 0; c < 4; ++c) {
+            tmp[c * 4 + 0] = ref_aes_sbox_table[st[c * 4 + 0]];
+            tmp[c * 4 + 1] = ref_aes_sbox_table[st[((c + 1) & 3) * 4 + 1]];
+            tmp[c * 4 + 2] = ref_aes_sbox_table[st[((c + 2) & 3) * 4 + 2]];
+            tmp[c * 4 + 3] = ref_aes_sbox_table[st[((c + 3) & 3) * 4 + 3]];
+        }
+        /* MixColumns (omitted on final round) */
+        if (r < nr) {
+            for (c = 0; c < 4; ++c) {
+                unsigned char a0 = tmp[c * 4 + 0];
+                unsigned char a1 = tmp[c * 4 + 1];
+                unsigned char a2 = tmp[c * 4 + 2];
+                unsigned char a3 = tmp[c * 4 + 3];
+                unsigned char t = (unsigned char) (a0 ^ a1 ^ a2 ^ a3);
+                st[c * 4 + 0] = (unsigned char) (a0 ^ t ^ ref_aes_xtime((unsigned char) (a0 ^ a1)));
+                st[c * 4 + 1] = (unsigned char) (a1 ^ t ^ ref_aes_xtime((unsigned char) (a1 ^ a2)));
+                st[c * 4 + 2] = (unsigned char) (a2 ^ t ^ ref_aes_xtime((unsigned char) (a2 ^ a3)));
+                st[c * 4 + 3] = (unsigned char) (a3 ^ t ^ ref_aes_xtime((unsigned char) (a3 ^ a0)));
+            }
+        } else {
+            memcpy(st, tmp, 16U);
+        }
+        /* AddRoundKey */
+        for (c = 0; c < 4; ++c) {
+            unsigned int k = rk[r * 4 + c];
+            st[c * 4 + 0] ^= (unsigned char) (k & 0xFFU);
+            st[c * 4 + 1] ^= (unsigned char) ((k >> 8) & 0xFFU);
+            st[c * 4 + 2] ^= (unsigned char) ((k >> 16) & 0xFFU);
+            st[c * 4 + 3] ^= (unsigned char) (k >> 24);
+        }
+    }
+    memcpy(output, st, 16U);
+}
+
+/* Independent 64-bit GCM GHASH reference matching Mbed TLS gcm_mult baseline */
+static void ref_gcm_gen_table(const unsigned char h[16],
+        unsigned __int64 hh[16], unsigned __int64 hl[16])
+{
+    unsigned __int64 vh, vl;
+    int i, j;
+
+    vh = ((unsigned __int64) h[0] << 56) | ((unsigned __int64) h[1] << 48) |
+         ((unsigned __int64) h[2] << 40) | ((unsigned __int64) h[3] << 32) |
+         ((unsigned __int64) h[4] << 24) | ((unsigned __int64) h[5] << 16) |
+         ((unsigned __int64) h[6] << 8)  | ((unsigned __int64) h[7]);
+    vl = ((unsigned __int64) h[8] << 56)  | ((unsigned __int64) h[9] << 48) |
+         ((unsigned __int64) h[10] << 40) | ((unsigned __int64) h[11] << 32) |
+         ((unsigned __int64) h[12] << 24) | ((unsigned __int64) h[13] << 16) |
+         ((unsigned __int64) h[14] << 8)  | ((unsigned __int64) h[15]);
+    hh[0] = 0; hl[0] = 0;
+    hh[8] = vh; hl[8] = vl;
+    for (i = 4; i > 0; i >>= 1) {
+        unsigned int t = ((unsigned int) (vl & 1)) * 0xE1000000U;
+        vl = (vh << 63) | (vl >> 1);
+        vh = (vh >> 1) ^ ((unsigned __int64) t << 32);
+        hl[i] = vl;
+        hh[i] = vh;
+    }
+    for (i = 2; i <= 8; i *= 2) {
+        vh = hh[i];
+        vl = hl[i];
+        for (j = 1; j < i; ++j) {
+            hh[i + j] = vh ^ hh[j];
+            hl[i + j] = vl ^ hl[j];
+        }
+    }
+}
+
+static void ref_gcm_mult(const unsigned __int64 hh[16],
+        const unsigned __int64 hl[16], const unsigned char x[16],
+        unsigned char output[16])
+{
+    static const unsigned __int64 last4[16] = {
+        0x0000, 0x1c20, 0x3840, 0x2460,
+        0x7080, 0x6ca0, 0x48c0, 0x54e0,
+        0xe100, 0xfd20, 0xd940, 0xc560,
+        0x9180, 0x8da0, 0xa9c0, 0xb5e0
+    };
+    unsigned __int64 zh, zl;
+    int i;
+    unsigned char lo, hi, rem;
+
+    lo = (unsigned char) (x[15] & 0x0FU);
+    zh = hh[lo];
+    zl = hl[lo];
+    for (i = 15; i >= 0; --i) {
+        lo = (unsigned char) (x[i] & 0x0FU);
+        hi = (unsigned char) (x[i] >> 4);
+        if (i != 15) {
+            rem = (unsigned char) (zl & 0x0FU);
+            zl = (zh << 60) | (zl >> 4);
+            zh = (zh >> 4) ^ (last4[rem] << 48) ^ hh[lo];
+            zl ^= hl[lo];
+        }
+        rem = (unsigned char) (zl & 0x0FU);
+        zl = (zh << 60) | (zl >> 4);
+        zh = (zh >> 4) ^ (last4[rem] << 48) ^ hh[hi];
+        zl ^= hl[hi];
+    }
+    output[0]  = (unsigned char) (zh >> 56);
+    output[1]  = (unsigned char) (zh >> 48);
+    output[2]  = (unsigned char) (zh >> 40);
+    output[3]  = (unsigned char) (zh >> 32);
+    output[4]  = (unsigned char) (zh >> 24);
+    output[5]  = (unsigned char) (zh >> 16);
+    output[6]  = (unsigned char) (zh >> 8);
+    output[7]  = (unsigned char) (zh);
+    output[8]  = (unsigned char) (zl >> 56);
+    output[9]  = (unsigned char) (zl >> 48);
+    output[10] = (unsigned char) (zl >> 40);
+    output[11] = (unsigned char) (zl >> 32);
+    output[12] = (unsigned char) (zl >> 24);
+    output[13] = (unsigned char) (zl >> 16);
+    output[14] = (unsigned char) (zl >> 8);
+    output[15] = (unsigned char) (zl);
+}
+
 static void ref_premultiply_rgba_to_bgra(unsigned char *dst,
         const unsigned char *src, int pixels)
 {
@@ -474,6 +684,120 @@ static int verify_vtable_bit_exact(const PositronAccelVTable *vt,
         free(out_opt);
     }
 
+    /* 8. aes_ecb_encrypt (AES-128/192/256 FIPS-197 + unaligned offsets + in-place) */
+    if (vt->aes_ecb_encrypt != NULL) {
+        static const unsigned char key32[32] = {
+            0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07,
+            0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F,
+            0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17,
+            0x18, 0x19, 0x1A, 0x1B, 0x1C, 0x1D, 0x1E, 0x1F
+        };
+        static const unsigned char pt_fips[16] = {
+            0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77,
+            0x88, 0x99, 0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF
+        };
+        static const unsigned char exp_fips[3][16] = {
+            { 0x69, 0xC4, 0xE0, 0xD8, 0x6A, 0x7B, 0x04, 0x30,
+              0xD8, 0xCD, 0xB7, 0x80, 0x70, 0xB4, 0xC5, 0x5A },
+            { 0xDD, 0xA9, 0x7C, 0xA4, 0x86, 0x4C, 0xDF, 0xE0,
+              0x6E, 0xAF, 0x70, 0xA0, 0xEC, 0x0D, 0x71, 0x91 },
+            { 0x8E, 0xA2, 0xB7, 0xCA, 0x51, 0x67, 0x45, 0xBF,
+              0xEA, 0xFC, 0x49, 0x90, 0x4B, 0x49, 0x60, 0x89 }
+        };
+        static const int kbits[3] = { 128, 192, 256 };
+        unsigned int rk[60];
+        unsigned char in_raw[24];
+        unsigned char out_ref[16];
+        unsigned char out_raw[24];
+        int k_idx, off;
+
+        for (k_idx = 0; k_idx < 3; ++k_idx) {
+            int nr = ref_aes_setkey_enc(rk, key32, kbits[k_idx]);
+            for (off = 0; off < 4; ++off) {
+                memcpy(in_raw + off, pt_fips, 16U);
+                ref_aes_ecb_encrypt(rk, nr, in_raw + off, out_ref);
+                vt->aes_ecb_encrypt(rk, nr, in_raw + off, out_raw + off);
+                if (memcmp(out_ref, exp_fips[k_idx], 16U) != 0 ||
+                        memcmp(out_raw + off, out_ref, 16U) != 0) {
+                    _snprintf(msg, sizeof(msg) - 1U,
+                            "%s: aes_ecb_encrypt mismatch bits=%d off=%d",
+                            tag, kbits[k_idx], off);
+                    msg[sizeof(msg) - 1U] = '\0';
+                    accel_set_err(msg);
+                    return 0;
+                }
+                /* In-place aliasing input == output */
+                vt->aes_ecb_encrypt(rk, nr, in_raw + off, in_raw + off);
+                if (memcmp(in_raw + off, out_ref, 16U) != 0) {
+                    _snprintf(msg, sizeof(msg) - 1U,
+                            "%s: aes_ecb_encrypt inplace mismatch bits=%d off=%d",
+                            tag, kbits[k_idx], off);
+                    msg[sizeof(msg) - 1U] = '\0';
+                    accel_set_err(msg);
+                    return 0;
+                }
+            }
+        }
+    }
+
+    /* 9. gcm_mult (NIST SP 800-38D + multi-block chain + unaligned + in-place) */
+    if (vt->gcm_mult != NULL) {
+        static const unsigned char h_vec[16] = {
+            0x66, 0xE9, 0x4B, 0xD4, 0xEF, 0x8A, 0x2C, 0x3B,
+            0x88, 0x4C, 0xFA, 0x59, 0xCA, 0x34, 0x2B, 0x2E
+        };
+        static const unsigned char x_vec[16] = {
+            0x03, 0x88, 0xDA, 0xCE, 0x60, 0xB6, 0xA3, 0x92,
+            0xF3, 0x28, 0xC2, 0xB9, 0x71, 0xB2, 0xFE, 0x78
+        };
+        static const unsigned char exp_vec[16] = {
+            0x5E, 0x2E, 0xC7, 0x46, 0x91, 0x70, 0x62, 0x88,
+            0x2C, 0x85, 0xB0, 0x68, 0x53, 0x53, 0xDE, 0xB7
+        };
+        unsigned __int64 hh[16];
+        unsigned __int64 hl[16];
+        unsigned char in_raw[24];
+        unsigned char out_ref[16];
+        unsigned char out_raw[24];
+        int off, step;
+
+        ref_gcm_gen_table(h_vec, hh, hl);
+        for (off = 0; off < 4; ++off) {
+            memcpy(in_raw + off, x_vec, 16U);
+            ref_gcm_mult(hh, hl, in_raw + off, out_ref);
+            vt->gcm_mult((const unsigned int *) (const void *) hh,
+                    (const unsigned int *) (const void *) hl,
+                    in_raw + off, out_raw + off);
+            if (memcmp(out_ref, exp_vec, 16U) != 0 ||
+                    memcmp(out_raw + off, out_ref, 16U) != 0) {
+                _snprintf(msg, sizeof(msg) - 1U,
+                        "%s: gcm_mult mismatch off=%d", tag, off);
+                msg[sizeof(msg) - 1U] = '\0';
+                accel_set_err(msg);
+                return 0;
+            }
+            /* Multi-step in-place chain (matches mbedtls_gcm_update) */
+            memcpy(out_raw + off, x_vec, 16U);
+            memcpy(out_ref, x_vec, 16U);
+            for (step = 0; step < 8; ++step) {
+                out_ref[step & 15] ^= (unsigned char) (step * 37 + 11);
+                out_raw[off + (step & 15)] ^= (unsigned char) (step * 37 + 11);
+                ref_gcm_mult(hh, hl, out_ref, out_ref);
+                vt->gcm_mult((const unsigned int *) (const void *) hh,
+                        (const unsigned int *) (const void *) hl,
+                        out_raw + off, out_raw + off);
+                if (memcmp(out_raw + off, out_ref, 16U) != 0) {
+                    _snprintf(msg, sizeof(msg) - 1U,
+                            "%s: gcm_mult chain mismatch off=%d step=%d",
+                            tag, off, step);
+                    msg[sizeof(msg) - 1U] = '\0';
+                    accel_set_err(msg);
+                    return 0;
+                }
+            }
+        }
+    }
+
     return 1;
 }
 
@@ -481,10 +805,16 @@ static int verify_vtable_bit_exact(const PositronAccelVTable *vt,
 
 static void run_ab_benchmark(const PositronAccelVTable *vt,
         unsigned long *out_mpi_ref, unsigned long *out_mpi_opt,
-        unsigned long *out_crc_ref, unsigned long *out_crc_opt)
+        unsigned long *out_crc_ref, unsigned long *out_crc_opt,
+        unsigned long *out_aes_ref, unsigned long *out_aes_opt,
+        unsigned long *out_gcm_ref, unsigned long *out_gcm_opt)
 {
     unsigned int src[64];
     unsigned int dst[68];
+    unsigned int rk[60];
+    unsigned __int64 hh[16];
+    unsigned __int64 hl[16];
+    unsigned char blk[16];
     unsigned char *buf;
     DWORD t0;
     int iter;
@@ -492,6 +822,8 @@ static void run_ab_benchmark(const PositronAccelVTable *vt,
 
     *out_mpi_ref = 0UL; *out_mpi_opt = 0UL;
     *out_crc_ref = 0UL; *out_crc_opt = 0UL;
+    *out_aes_ref = 0UL; *out_aes_opt = 0UL;
+    *out_gcm_ref = 0UL; *out_gcm_opt = 0UL;
 
     for (iter = 0; iter < 64; ++iter) {
         src[iter] = 0x9E3779B9U ^ ((unsigned int) iter * 0x01010101U);
@@ -534,6 +866,55 @@ static void run_ab_benchmark(const PositronAccelVTable *vt,
         }
         free(buf);
     }
+
+    /* AES-128 ECB benchmark: 4096 blocks (64 KiB) */
+    for (iter = 0; iter < 16; ++iter) {
+        blk[iter] = (unsigned char) (iter * 17 + 3);
+    }
+    ref_aes_setkey_enc(rk, blk, 128);
+    t0 = GetTickCount();
+    for (iter = 0; iter < 4096; ++iter) {
+        ref_aes_ecb_encrypt(rk, 10, blk, blk);
+    }
+    *out_aes_ref = (unsigned long) (GetTickCount() - t0);
+    sink ^= blk[0];
+
+    if (vt != NULL && vt->aes_ecb_encrypt != NULL) {
+        for (iter = 0; iter < 16; ++iter) {
+            blk[iter] = (unsigned char) (iter * 17 + 3);
+        }
+        t0 = GetTickCount();
+        for (iter = 0; iter < 4096; ++iter) {
+            vt->aes_ecb_encrypt(rk, 10, blk, blk);
+        }
+        *out_aes_opt = (unsigned long) (GetTickCount() - t0);
+        sink ^= blk[0];
+    }
+
+    /* GCM GHASH benchmark: 4096 blocks (64 KiB), apples-to-apples vs 64-bit Mbed TLS */
+    for (iter = 0; iter < 16; ++iter) {
+        blk[iter] = (unsigned char) (iter * 29 + 5);
+    }
+    ref_gcm_gen_table(blk, hh, hl);
+    t0 = GetTickCount();
+    for (iter = 0; iter < 4096; ++iter) {
+        ref_gcm_mult(hh, hl, blk, blk);
+    }
+    *out_gcm_ref = (unsigned long) (GetTickCount() - t0);
+    sink ^= blk[0];
+
+    if (vt != NULL && vt->gcm_mult != NULL) {
+        for (iter = 0; iter < 16; ++iter) {
+            blk[iter] = (unsigned char) (iter * 29 + 5);
+        }
+        t0 = GetTickCount();
+        for (iter = 0; iter < 4096; ++iter) {
+            vt->gcm_mult((const unsigned int *) (const void *) hh,
+                    (const unsigned int *) (const void *) hl, blk, blk);
+        }
+        *out_gcm_opt = (unsigned long) (GetTickCount() - t0);
+        sink ^= blk[0];
+    }
     (void) sink;
 }
 
@@ -545,6 +926,7 @@ BOOL test1397_accel_plugins(void)
     PositronAccelMode parsed;
     const PositronAccelVTable *vt;
     unsigned long mpi_ref = 0UL, mpi_opt = 0UL, crc_ref = 0UL, crc_opt = 0UL;
+    unsigned long aes_ref = 0UL, aes_opt = 0UL, gcm_ref = 0UL, gcm_opt = 0UL;
     int probed_ok = 0;
     int probed_seh_reject = 0;
 
@@ -656,15 +1038,17 @@ BOOL test1397_accel_plugins(void)
 #endif
 
     run_ab_benchmark(st.plugin_loaded ? vt : NULL,
-            &mpi_ref, &mpi_opt, &crc_ref, &crc_opt);
+            &mpi_ref, &mpi_opt, &crc_ref, &crc_opt,
+            &aes_ref, &aes_opt, &gcm_ref, &gcm_opt);
 
     _snprintf(g_accel_summary, sizeof(g_accel_summary) - 1U,
-            "Accel backend=%s dll=%s reason=%s probe=[%s] os=0x%02X seh=0x%02X probed_ok=%d seh_reject=%d mpi_ms=%lu/%lu crc_ms=%lu/%lu",
+            "Accel backend=%s dll=%s reason=%s probe=[%s] os=0x%02X seh=0x%02X probed_ok=%d seh_reject=%d mpi_ms=%lu/%lu crc_ms=%lu/%lu aes_ms=%lu/%lu gcm_ms=%lu/%lu",
             st.backend_name, st.loaded_dll, st.last_reason,
             st.probe_log[0] ? st.probe_log : "-",
             st.os_reported_mask, st.seh_verified_mask,
             probed_ok, probed_seh_reject,
-            mpi_ref, mpi_opt, crc_ref, crc_opt);
+            mpi_ref, mpi_opt, crc_ref, crc_opt,
+            aes_ref, aes_opt, gcm_ref, gcm_opt);
     g_accel_summary[sizeof(g_accel_summary) - 1U] = '\0';
     return TRUE;
 }

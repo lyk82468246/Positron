@@ -36,6 +36,8 @@ int positron_accel_query(PositronAccelPluginInfo *out_info)
     g_v5_vtable.struct_size              = (unsigned int) sizeof(PositronAccelVTable);
     g_v5_vtable.mpi_mul_hlp              = pacc_v5_mpi_mul_hlp_asm;
     g_v5_vtable.sha256_process           = pacc_c_sha256_process;
+    g_v5_vtable.aes_ecb_encrypt          = pacc_c_aes_ecb_encrypt;
+    g_v5_vtable.gcm_mult                 = pacc_c_gcm_mult;
     g_v5_vtable.premultiply_rgba_to_bgra = pacc_v5_premultiply_rgba_to_bgra_asm;
     g_v5_vtable.blend_premul_bgra_over   = pacc_v5_blend_premul_bgra_over_asm;
     g_v5_vtable.crc32_update             = pacc_c_crc32_update;

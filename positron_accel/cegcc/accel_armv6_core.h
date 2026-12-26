@@ -353,4 +353,86 @@ static void pacc_v6_pcm_fltp_to_s16le(short *dst_interleaved,
     }
 }
 
+/* Domain A4: ARMv6/v7 4x32-bit GCM GHASH with REV big-endian aligned store */
+static void pacc_v6_gcm_mult(const unsigned int hh_u32[32],
+        const unsigned int hl_u32[32], const unsigned char x[16],
+        unsigned char output[16])
+{
+    unsigned int zh_hi, zh_lo, zl_hi, zl_lo;
+    unsigned int idx, rem;
+    int i;
+
+    if (hh_u32 == NULL || hl_u32 == NULL || x == NULL || output == NULL) {
+        return;
+    }
+
+    idx = (unsigned int) (x[15] & 0x0FU) << 1;
+    zh_lo = hh_u32[idx];
+    zh_hi = hh_u32[idx + 1U];
+    zl_lo = hl_u32[idx];
+    zl_hi = hl_u32[idx + 1U];
+
+    idx = (unsigned int) (x[15] >> 4) << 1;
+    rem = zl_lo & 0x0FU;
+    zl_lo = (zl_lo >> 4) | (zl_hi << 28);
+    zl_hi = (zl_hi >> 4) | (zh_lo << 28);
+    zh_lo = (zh_lo >> 4) | (zh_hi << 28);
+    zh_hi = (zh_hi >> 4) ^ ((unsigned int) pacc_gcm_last4[rem] << 16);
+    zh_lo ^= hh_u32[idx];
+    zh_hi ^= hh_u32[idx + 1U];
+    zl_lo ^= hl_u32[idx];
+    zl_hi ^= hl_u32[idx + 1U];
+
+    for (i = 14; i >= 0; --i) {
+        unsigned int b = (unsigned int) x[i];
+
+        idx = (b & 0x0FU) << 1;
+        rem = zl_lo & 0x0FU;
+        zl_lo = (zl_lo >> 4) | (zl_hi << 28);
+        zl_hi = (zl_hi >> 4) | (zh_lo << 28);
+        zh_lo = (zh_lo >> 4) | (zh_hi << 28);
+        zh_hi = (zh_hi >> 4) ^ ((unsigned int) pacc_gcm_last4[rem] << 16);
+        zh_lo ^= hh_u32[idx];
+        zh_hi ^= hh_u32[idx + 1U];
+        zl_lo ^= hl_u32[idx];
+        zl_hi ^= hl_u32[idx + 1U];
+
+        idx = (b >> 4) << 1;
+        rem = zl_lo & 0x0FU;
+        zl_lo = (zl_lo >> 4) | (zl_hi << 28);
+        zl_hi = (zl_hi >> 4) | (zh_lo << 28);
+        zh_lo = (zh_lo >> 4) | (zh_hi << 28);
+        zh_hi = (zh_hi >> 4) ^ ((unsigned int) pacc_gcm_last4[rem] << 16);
+        zh_lo ^= hh_u32[idx];
+        zh_hi ^= hh_u32[idx + 1U];
+        zl_lo ^= hl_u32[idx];
+        zl_hi ^= hl_u32[idx + 1U];
+    }
+
+    if ((((size_t) output) & 3U) == 0U) {
+        unsigned int *outw = (unsigned int *) (void *) output;
+        outw[0] = pacc_v6_rev(zh_hi);
+        outw[1] = pacc_v6_rev(zh_lo);
+        outw[2] = pacc_v6_rev(zl_hi);
+        outw[3] = pacc_v6_rev(zl_lo);
+    } else {
+        output[0]  = (unsigned char) (zh_hi >> 24);
+        output[1]  = (unsigned char) ((zh_hi >> 16) & 0xFFU);
+        output[2]  = (unsigned char) ((zh_hi >> 8) & 0xFFU);
+        output[3]  = (unsigned char) (zh_hi & 0xFFU);
+        output[4]  = (unsigned char) (zh_lo >> 24);
+        output[5]  = (unsigned char) ((zh_lo >> 16) & 0xFFU);
+        output[6]  = (unsigned char) ((zh_lo >> 8) & 0xFFU);
+        output[7]  = (unsigned char) (zh_lo & 0xFFU);
+        output[8]  = (unsigned char) (zl_hi >> 24);
+        output[9]  = (unsigned char) ((zl_hi >> 16) & 0xFFU);
+        output[10] = (unsigned char) ((zl_hi >> 8) & 0xFFU);
+        output[11] = (unsigned char) (zl_hi & 0xFFU);
+        output[12] = (unsigned char) (zl_lo >> 24);
+        output[13] = (unsigned char) ((zl_lo >> 16) & 0xFFU);
+        output[14] = (unsigned char) ((zl_lo >> 8) & 0xFFU);
+        output[15] = (unsigned char) (zl_lo & 0xFFU);
+    }
+}
+
 #endif /* POSITRON_ACCEL_ARMV6_CORE_H */

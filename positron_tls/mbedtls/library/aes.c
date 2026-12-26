@@ -59,6 +59,7 @@
 #if defined(MBEDTLS_AES_C)
 
 #include <string.h>
+#include "positron_accel_loader.h"
 
 #include "mbedtls/aes.h"
 #include "mbedtls/platform.h"
@@ -902,6 +903,16 @@ int mbedtls_internal_aes_encrypt( mbedtls_aes_context *ctx,
         uint32_t X[4];
         uint32_t Y[4];
     } t;
+
+    {
+        const PositronAccelVTable *vt = PositronAccel_GetVTable();
+        if( vt != NULL && vt->aes_ecb_encrypt != NULL )
+        {
+            vt->aes_ecb_encrypt( (const unsigned int *) ctx->rk, ctx->nr,
+                                 input, output );
+            return( 0 );
+        }
+    }
 
     GET_UINT32_LE( t.X[0], input,  0 ); t.X[0] ^= *RK++;
     GET_UINT32_LE( t.X[1], input,  4 ); t.X[1] ^= *RK++;

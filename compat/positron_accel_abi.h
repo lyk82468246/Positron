@@ -41,6 +41,18 @@ typedef void (*positron_sha256_process_fn)(
         unsigned int state[8],
         const unsigned char block[64]);
 
+typedef void (*positron_aes_ecb_encrypt_fn)(
+        const unsigned int *rk,
+        int nr,
+        const unsigned char input[16],
+        unsigned char output[16]);
+
+typedef void (*positron_gcm_mult_fn)(
+        const unsigned int hh_u32[32],
+        const unsigned int hl_u32[32],
+        const unsigned char x[16],
+        unsigned char output[16]);
+
 /* Domain B: Image pixel compositing & premultiply (positron_image) */
 typedef void (*positron_premultiply_rgba_bgra_fn)(
         unsigned char *dst_bgra,
@@ -81,6 +93,8 @@ typedef struct PositronAccelVTable {
     unsigned int struct_size;
     positron_mpi_mul_hlp_fn           mpi_mul_hlp;
     positron_sha256_process_fn        sha256_process;
+    positron_aes_ecb_encrypt_fn       aes_ecb_encrypt;
+    positron_gcm_mult_fn              gcm_mult;
     positron_premultiply_rgba_bgra_fn premultiply_rgba_to_bgra;
     positron_blend_premul_bgra_fn     blend_premul_bgra_over;
     positron_crc32_update_fn          crc32_update;
