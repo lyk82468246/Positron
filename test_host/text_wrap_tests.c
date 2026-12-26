@@ -485,6 +485,7 @@ BOOL test1396_web_layout_compat(void)
     HANDLE doc12 = NULL;
     HANDLE doc13 = NULL;
     HANDLE doc14 = NULL;
+    HANDLE doc15 = NULL;
     HDC screen = NULL;
     HDC dc = NULL;
     HBITMAP bmp = NULL;
@@ -2307,6 +2308,113 @@ BOOL test1396_web_layout_compat(void)
         }
     }
 
+    /* 22. CSS hit-test stacking order, opacity:0, and visibility:hidden:
+     *     - Earlier full-screen background layer and z-index:-1 layer must not
+     *       intercept hits meant for a foreground submit button or link.
+     *     - Later opacity:0 and visibility:hidden overlays must not block hits.
+     *     - Visible higher z-index overlay must still win over lower sibling. */
+    {
+        static const char k_html15[] =
+            "<!doctype html><html><head><style>"
+            "body{margin:0;}"
+            ".skin{position:fixed;top:0;left:0;width:100%;height:100%;z-index:-1;}"
+            ".early-bg{position:fixed;top:0;left:0;width:100%;height:100%;}"
+            ".main{position:relative;padding:24px;}"
+            "#b15_btn{display:inline-block;width:90px;height:36px;}"
+            "#b15_lnk{display:inline-block;width:90px;height:28px;margin-top:12px;}"
+            ".ghost-op{position:fixed;top:0;left:0;width:100%;height:100%;opacity:0;z-index:50;}"
+            ".ghost-vis{position:fixed;top:0;left:0;width:100%;height:100%;visibility:hidden;z-index:60;}"
+            ".zwrap{position:relative;height:40px;margin-top:12px;}"
+            ".ztop{position:absolute;top:0;left:0;width:100px;height:30px;z-index:10;}"
+            ".zbot{position:absolute;top:0;left:0;width:100px;height:30px;z-index:1;}"
+            "</style></head><body>"
+            "<div class='skin'></div>"
+            "<div class='early-bg'></div>"
+            "<div class='main'>"
+            "<form id='b15_form' action='/s' method='get'>"
+            "<input id='b15_kw' name='word' value='hello'>"
+            "<button id='b15_btn' type='submit'>Go</button>"
+            "</form>"
+            "<div><a id='b15_lnk' href='/next'>Next</a></div>"
+            "<div class='zwrap'>"
+            "<a id='b15_top' class='ztop' href='/top'>Top</a>"
+            "<a id='b15_bot' class='zbot' href='/bot'>Bot</a>"
+            "</div>"
+            "</div>"
+            "<div class='ghost-op'><span>hidden opacity</span></div>"
+            "<div class='ghost-vis'><span>hidden visibility</span></div>"
+            "</body></html>";
+        PCoreFormValidationInfo vinfo;
+        PCoreFormSubmissionInfo sinfo;
+        char action_buf[64];
+        char body_buf[128];
+        char href_buf[64];
+        int cx, cy, rc_v, rc_s, rc_l;
+
+        PCore_SetDeviceViewport(480, 640, 96);
+        doc15 = PCore_ParseHTML(k_html15, (unsigned int) strlen(k_html15));
+        if (doc15 == NULL ||
+                PCore_StyleDocument(doc15, NULL) != 0 ||
+                PCore_LayoutDocument(doc15, 480, 640) != 0) {
+            strcpy(g_compat1396_error, "doc15 hit-test layout failed");
+            goto done;
+        }
+        if (!compat1396_rect(doc15, "b15_btn", &x1, &y1, &w1, &h1) ||
+                w1 < 40 || h1 < 20) {
+            strcpy(g_compat1396_error, "doc15 submit button rect missing");
+            goto done;
+        }
+        cx = x1 + w1 / 2;
+        cy = y1 + h1 / 2;
+        memset(&vinfo, 0, sizeof(vinfo));
+        rc_v = PCore_FormValidationAt(doc15, cx, cy, &vinfo);
+        if (rc_v != 1 || !vinfo.valid) {
+            _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                    "doc15 FormValidationAt(%d,%d) failed: rc=%d valid=%d",
+                    cx, cy, rc_v, vinfo.valid);
+            goto done;
+        }
+        memset(&sinfo, 0, sizeof(sinfo));
+        action_buf[0] = '\0';
+        body_buf[0] = '\0';
+        rc_s = PCore_FormSubmissionAt(doc15, cx, cy, &sinfo,
+                action_buf, (int) sizeof(action_buf),
+                body_buf, (int) sizeof(body_buf));
+        if (rc_s != 1 || strcmp(action_buf, "/s") != 0 ||
+                strcmp(body_buf, "word=hello") != 0) {
+            _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                    "doc15 FormSubmissionAt failed: rc=%d action=%s body=%s",
+                    rc_s, action_buf, body_buf);
+            goto done;
+        }
+        if (!compat1396_rect(doc15, "b15_lnk", &x1, &y1, &w1, &h1)) {
+            strcpy(g_compat1396_error, "doc15 link rect missing");
+            goto done;
+        }
+        href_buf[0] = '\0';
+        rc_l = PCore_LinkAt(doc15, x1 + w1 / 2, y1 + h1 / 2,
+                href_buf, (int) sizeof(href_buf));
+        if (rc_l != 1 || strcmp(href_buf, "/next") != 0) {
+            _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                    "doc15 LinkAt foreground failed: rc=%d href=%s",
+                    rc_l, href_buf);
+            goto done;
+        }
+        if (!compat1396_rect(doc15, "b15_top", &x1, &y1, &w1, &h1)) {
+            strcpy(g_compat1396_error, "doc15 ztop rect missing");
+            goto done;
+        }
+        href_buf[0] = '\0';
+        rc_l = PCore_LinkAt(doc15, x1 + w1 / 2, y1 + h1 / 2,
+                href_buf, (int) sizeof(href_buf));
+        if (rc_l != 1 || strcmp(href_buf, "/top") != 0) {
+            _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                    "doc15 z-index:10 hit-test failed: rc=%d href=%s",
+                    rc_l, href_buf);
+            goto done;
+        }
+    }
+
     ok = 1;
 
 done:
@@ -2314,6 +2422,7 @@ done:
     if (bmp != NULL) { DeleteObject(bmp); }
     if (dc != NULL) { DeleteDC(dc); }
     if (screen != NULL) { ReleaseDC(NULL, screen); }
+    if (doc15 != NULL) { PCore_FreeDocument(doc15); }
     if (doc14 != NULL) { PCore_FreeDocument(doc14); }
     if (doc13 != NULL) { PCore_FreeDocument(doc13); }
     if (doc12 != NULL) { PCore_FreeDocument(doc12); }

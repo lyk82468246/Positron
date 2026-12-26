@@ -69,6 +69,8 @@ void AppControls_SetSipAuto(AppControlsContext *context, int enabled);
 void AppControls_SetFocusCallbacks(AppControlsContext *context,
         AppControlsFocusMoveFn focus_move,
         AppControlsFocusedPointFn focused_point);
+/* Returns 1 if the most recent change notification requires a page relayout. */
+int AppControls_LastChangeNeedsRelayout(const AppControlsContext *context);
 /* Focus the native EDIT/SELECT/toggle that owns the Core validation point. */
 int AppControls_FocusFormControlAt(AppControlsContext *context,
         int control_kind, int document_x, int document_y);

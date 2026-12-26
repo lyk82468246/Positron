@@ -164,6 +164,7 @@ struct AppControlsContext {
     int syncing;
     int sip_auto;
     int dpi;
+    int last_change_needs_relayout;
 };
 
 /* Native child procedures resolve their immutable page owner by parent HWND,
@@ -838,11 +839,20 @@ static void app_controls_item_point(AppControlsContext *context,
     }
 }
 
+static void app_controls_notify_ex(AppControlsContext *context,
+        int needs_relayout)
+{
+    if (context != NULL) {
+        context->last_change_needs_relayout = needs_relayout ? 1 : 0;
+        if (context->changed != NULL) {
+            context->changed(context->pw);
+        }
+    }
+}
+
 static void app_controls_notify(AppControlsContext *context)
 {
-    if (context != NULL && context->changed != NULL) {
-        context->changed(context->pw);
-    }
+    app_controls_notify_ex(context, 1);
 }
 
 static int app_controls_is_focusable_button(int kind)
@@ -3234,6 +3244,7 @@ AppControlsContext *AppControls_Create(HWND parent, HINSTANCE instance,
     context->implicit_submit = implicit_submit;
     context->sip_auto = 1;
     context->dpi = 96;
+    context->last_change_needs_relayout = 1;
     app_controls_refresh_dpi(context);
     context->next = g_controls_contexts;
     g_controls_contexts = context;
@@ -3245,6 +3256,11 @@ void AppControls_SetSipAuto(AppControlsContext *context, int enabled)
     if (context != NULL) {
         context->sip_auto = enabled ? 1 : 0;
     }
+}
+
+int AppControls_LastChangeNeedsRelayout(const AppControlsContext *context)
+{
+    return (context == NULL || context->last_change_needs_relayout) ? 1 : 0;
 }
 
 void AppControls_SetFocusCallbacks(AppControlsContext *context,
@@ -4255,7 +4271,9 @@ int AppControls_HandleCommand(AppControlsContext *context, WPARAM wparam,
             (void) AppScript_DispatchNativeEditInput(context->script,
                     item->target_token, NULL, x, y, NULL, NULL);
         }
-        app_controls_notify(context);
+        /* Native EDIT paints typed text directly and Core value updates do
+         * not change box geometry; JS DOM mutations post CONTROLS_REFRESH. */
+        app_controls_notify_ex(context, 0);
     }
     free(value);
     return 1;

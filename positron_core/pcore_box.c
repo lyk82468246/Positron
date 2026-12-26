@@ -8928,19 +8928,229 @@ PCORE_API int PCore_ListItemGeometry(HANDLE hDoc, unsigned int index,
     return have_first ? 0 : 1;
 }
 
-/* Deepest box (absolute coords via box_coords) containing point (px,py). */
+static int pcore_hit_box_visible(const struct box *b)
+{
+    const struct box *cur;
+
+    for (cur = b; cur != NULL; cur = cur->parent) {
+        if (cur->style != NULL) {
+            return css_computed_visibility(cur->style) ==
+                    CSS_VISIBILITY_VISIBLE ? 1 : 0;
+        }
+    }
+    return 1;
+}
+
+static int pcore_hit_parent_allows_z_index(const struct box *parent)
+{
+    uint8_t display;
+
+    if (parent == NULL) {
+        return 0;
+    }
+    if (parent->type == BOX_FLEX || parent->type == BOX_INLINE_FLEX) {
+        return 1;
+    }
+    if (parent->style != NULL) {
+        display = css_computed_display(parent->style, false);
+        if (display == CSS_DISPLAY_GRID ||
+                display == CSS_DISPLAY_INLINE_GRID) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* Classify a child box into CSS hit-test stacking buckets (higher is on top):
+ * 3 = positive z-index, 2 = positioned or z-index: 0, 1 = normal flow,
+ * 0 = negative z-index. */
+static int pcore_hit_child_layer(const struct box *parent,
+        const struct box *child, int32_t *out_z)
+{
+    int positioned;
+    int32_t z_value;
+
+    if (out_z != NULL) {
+        *out_z = 0;
+    }
+    if (child == NULL || child->style == NULL) {
+        return 1;
+    }
+    positioned = (css_computed_position(child->style) !=
+            CSS_POSITION_STATIC) ? 1 : 0;
+    if ((positioned || pcore_hit_parent_allows_z_index(parent)) &&
+            css_computed_z_index(child->style, &z_value) ==
+            CSS_Z_INDEX_SET) {
+        if (out_z != NULL) {
+            *out_z = z_value;
+        }
+        if (z_value > 0) {
+            return 3;
+        }
+        if (z_value < 0) {
+            return 0;
+        }
+        return 2;
+    }
+    return positioned ? 2 : 1;
+}
+
+static struct box *pcore_hit_last_child(struct box *b)
+{
+    struct box *tail;
+
+    if (b == NULL || b->children == NULL) {
+        return NULL;
+    }
+    if (b->last != NULL && b->last->next == NULL &&
+            b->last->parent == b) {
+        return b->last;
+    }
+    tail = b->children;
+    while (tail->next != NULL) {
+        tail = tail->next;
+    }
+    return tail;
+}
+
+static struct box *pcore_hit_prev_child(struct box *b, struct box *c)
+{
+    struct box *cur;
+
+    if (b == NULL || c == NULL || c == b->children) {
+        return NULL;
+    }
+    if (c->prev != NULL) {
+        return c->prev;
+    }
+    cur = b->children;
+    while (cur != NULL && cur->next != c) {
+        cur = cur->next;
+    }
+    return cur;
+}
+
+static struct box *pcore_hit_layer_reverse(struct box *b, struct box *tail,
+        int px, int py, int wanted_layer)
+{
+    struct box *c;
+
+    for (c = tail; c != NULL; c = pcore_hit_prev_child(b, c)) {
+        if (pcore_hit_child_layer(b, c, NULL) == wanted_layer) {
+            struct box *r = pcore_hit(c, px, py);
+            if (r != NULL) {
+                return r;
+            }
+        }
+    }
+    return NULL;
+}
+
+static struct box *pcore_hit_z_bucket(struct box *b, struct box *tail,
+        int px, int py, int wanted_layer)
+{
+    int have_upper;
+    int32_t upper_z;
+
+    have_upper = 0;
+    upper_z = 0;
+    for (;;) {
+        int found;
+        int32_t best_z;
+        struct box *c;
+
+        found = 0;
+        best_z = 0;
+        for (c = b->children; c != NULL; c = c->next) {
+            int32_t z_value;
+
+            if (pcore_hit_child_layer(b, c, &z_value) != wanted_layer) {
+                continue;
+            }
+            if (have_upper && z_value >= upper_z) {
+                continue;
+            }
+            if (!found || z_value > best_z) {
+                found = 1;
+                best_z = z_value;
+            }
+        }
+        if (!found) {
+            break;
+        }
+        for (c = tail; c != NULL; c = pcore_hit_prev_child(b, c)) {
+            int32_t z_value;
+
+            if (pcore_hit_child_layer(b, c, &z_value) == wanted_layer &&
+                    z_value == best_z) {
+                struct box *r = pcore_hit(c, px, py);
+                if (r != NULL) {
+                    return r;
+                }
+            }
+        }
+        have_upper = 1;
+        upper_z = best_z;
+    }
+    return NULL;
+}
+
+/* Deepest visible box (reverse CSS paint order) containing point (px,py). */
 static struct box *pcore_hit(struct box *b, int px, int py)
 {
     struct box *c;
-    int ax = 0;
-    int ay = 0;
+    struct box *tail;
+    struct box *r;
+    unsigned int layers;
+    int ax;
+    int ay;
 
-    for (c = b->children; c != NULL; c = c->next) {
-        struct box *r = pcore_hit(c, px, py);
-        if (r != NULL) {
-            return r;   /* children first: report the deepest match */
+    if (b == NULL) {
+        return NULL;
+    }
+    if (b->style != NULL) {
+        css_fixed opacity = 0;
+        if (css_computed_opacity(b->style, &opacity) == CSS_OPACITY_SET &&
+                opacity <= 0) {
+            return NULL;
         }
     }
+    tail = pcore_hit_last_child(b);
+    if (tail != NULL) {
+        layers = 0;
+        for (c = b->children; c != NULL; c = c->next) {
+            layers |= (1U << (unsigned int) pcore_hit_child_layer(b, c, NULL));
+        }
+        if ((layers & (1U << 3)) != 0) {
+            r = pcore_hit_z_bucket(b, tail, px, py, 3);
+            if (r != NULL) {
+                return r;
+            }
+        }
+        if ((layers & (1U << 2)) != 0) {
+            r = pcore_hit_layer_reverse(b, tail, px, py, 2);
+            if (r != NULL) {
+                return r;
+            }
+        }
+        if ((layers & (1U << 1)) != 0) {
+            r = pcore_hit_layer_reverse(b, tail, px, py, 1);
+            if (r != NULL) {
+                return r;
+            }
+        }
+        if ((layers & (1U << 0)) != 0) {
+            r = pcore_hit_z_bucket(b, tail, px, py, 0);
+            if (r != NULL) {
+                return r;
+            }
+        }
+    }
+    if (!pcore_hit_box_visible(b)) {
+        return NULL;
+    }
+    ax = 0;
+    ay = 0;
     box_coords(b, &ax, &ay);
     if (px >= ax && px < ax + b->width &&
             py >= ay && py < ay + b->height) {

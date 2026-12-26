@@ -377,10 +377,21 @@ static int app_effective_page_dpi(int is_web_page)
             g_viewport_scale_override :
             g_settings_values.viewport_scale_pct;
     if (pct == 0) {
-        if (g_page_width > 0) {
-            css_width = MulDiv(g_page_width, 96, base_dpi);
+        int ref_width;
+        RECT outer;
+
+        /* Derive Auto scale from the outer page window width so toggling
+         * WS_VSCROLL never oscillates effective_dpi and rescales the page. */
+        ref_width = g_page_width;
+        if (!g_headless_mode && g_page_window != NULL &&
+                GetWindowRect(g_page_window, &outer) &&
+                outer.right - outer.left > 0) {
+            ref_width = outer.right - outer.left;
+        }
+        if (ref_width > 0) {
+            css_width = MulDiv(ref_width, 96, base_dpi);
             if (css_width < 360) {
-                effective_dpi = MulDiv(g_page_width, 96, 360);
+                effective_dpi = MulDiv(ref_width, 96, 360);
                 if (effective_dpi < 36) {
                     effective_dpi = 36;
                 }
@@ -1317,7 +1328,6 @@ static int app_update_scrollbars(HWND hwnd)
     int client_height;
     int needed_horz;
     int needed_vert;
-    int pass;
     int size_changed;
     LONG style;
     LONG next_style;
@@ -1333,10 +1343,10 @@ static int app_update_scrollbars(HWND hwnd)
     }
     size_changed = 0;
     g_scrollbar_settle_depth++;
-    for (pass = 0; pass < 3; pass++) {
-        if (!GetClientRect(hwnd, &client)) {
-            break;
-        }
+    /* Evaluate scrollbars once against the current layout metrics so toggling
+     * WS_VSCROLL does not re-check a stale document width and falsely flash
+     * WS_HSCROLL before the caller re-lays out at the updated client width. */
+    if (GetClientRect(hwnd, &client)) {
         client_width = client.right - client.left;
         client_height = client.bottom - client.top;
         needed_horz = g_document_width > client_width;
@@ -1353,13 +1363,12 @@ static int app_update_scrollbars(HWND hwnd)
         } else {
             next_style &= ~WS_VSCROLL;
         }
-        if (next_style == style) {
-            break;
+        if (next_style != style) {
+            SetWindowLong(hwnd, GWL_STYLE, next_style);
+            SetWindowPos(hwnd, NULL, 0, 0, 0, 0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER |
+                    SWP_NOACTIVATE | SWP_FRAMECHANGED);
         }
-        SetWindowLong(hwnd, GWL_STYLE, next_style);
-        SetWindowPos(hwnd, NULL, 0, 0, 0, 0,
-                SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER |
-                SWP_NOACTIVATE | SWP_FRAMECHANGED);
     }
     if (!GetClientRect(hwnd, &client)) {
         g_scrollbar_settle_depth--;
@@ -1805,11 +1814,14 @@ static void app_controls_changed(void *pw)
     if (host->page_kind == APP_I18N_PAGE_HISTORY)
         (void) PCore_NodeValueById(host->document, "visits-query", g_tab->visits_input,
                 sizeof(g_tab->visits_input), NULL);
+    if (!AppControls_LastChangeNeedsRelayout(g_controls)) {
+        return;
+    }
     if (app_relayout() != 0) {
         app_set_status(APP_TEXT_STATUS_LAYOUT);
         return;
     }
-    InvalidateRect(host->page_window, NULL, TRUE);
+    InvalidateRect(host->page_window, NULL, FALSE);
 }
 
 static int app_script_scroll(void *pw, AppScriptContext *context,
@@ -7779,55 +7791,6 @@ static int app_navigation_advance(HWND hwnd, AppNavigationRequest *request)
                 request->history_mode == APP_HISTORY_REFRESH)) {
             app_history_restore_scroll(PBrowser_HistoryIndex(g_history));
         }
-        if (g_script != NULL) {
-            (void) AppScript_SetVisibility(g_script,
-                    IsWindowVisible(g_window) ? 0 : 1);
-            (void) AppScript_SetFocus(g_script,
-                    GetForegroundWindow() == g_window ? 1 : 0);
-            (void) AppScript_PageLifecycleComplete(g_script);
-            if (g_startup_script_armed && request->generation ==
-                    g_startup_script_generation && request->owner_tab_id ==
-                    g_startup_script_tab_id) {
-                int startup_result;
-                int native_click;
-#ifdef _DEBUG
-                char startup_detail[64];
-#endif
-
-                native_click = 0;
-                if (g_startup_click_armed) {
-                    native_click = app_startup_click_form_selector(
-                            g_startup_click_selector);
-                }
-                if (native_click) {
-                    startup_result = PSCRIPT_OK;
-                    g_startup_click_armed = 0;
-#ifdef _DEBUG
-                    app_navigation_debug_log_request(request, "startup-script",
-                            "native-button");
-#endif
-                } else {
-                    startup_result = AppScript_Evaluate(g_script,
-                            g_startup_script, (int) strlen(g_startup_script));
-                    g_startup_click_armed = 0;
-                }
-                g_startup_script_armed = 0;
-#ifdef _DEBUG
-                if (!native_click) {
-                    _snprintf(startup_detail, sizeof(startup_detail) - 1,
-                            "result=%d", startup_result);
-                    startup_detail[sizeof(startup_detail) - 1] = '\0';
-                    app_navigation_debug_log_request(request, "startup-script",
-                            startup_result == PSCRIPT_OK ? "executed" :
-                            startup_detail);
-                }
-#endif
-            }
-            if (AppScript_HasPendingNavigation(g_script)) {
-                PostMessage(g_window, APP_WM_SCRIPT_NAVIGATE, g_app.tab_id,
-                        (LPARAM) g_script);
-            }
-        }
         app_navigation_loading_phase(request, APP_LOADING_PAINT);
         InvalidateRect(g_page_window, NULL, TRUE);
         /* First paint is synchronous, without pumping navigation messages.
@@ -7856,6 +7819,62 @@ static int app_navigation_advance(HWND hwnd, AppNavigationRequest *request)
         }
 #endif
         if (request->method == PCORE_FORM_METHOD_GET) app_visits_record();
+        if (g_script != NULL) {
+            (void) AppScript_SetVisibility(g_script,
+                    IsWindowVisible(g_window) ? 0 : 1);
+            (void) AppScript_SetFocus(g_script,
+                    GetForegroundWindow() == g_window ? 1 : 0);
+            (void) AppScript_PageLifecycleComplete(g_script);
+            if (g_startup_script_armed && request->generation ==
+                    g_startup_script_generation && request->owner_tab_id ==
+                    g_startup_script_tab_id) {
+                int startup_result;
+                int native_click;
+#ifdef _DEBUG
+                char startup_detail[64];
+#endif
+
+                native_click = 0;
+                if (g_startup_click_armed) {
+                    native_click = app_startup_click_form_selector(
+                            g_startup_click_selector);
+                }
+                if (native_click) {
+                    startup_result = PSCRIPT_OK;
+                    g_startup_click_armed = 0;
+#ifdef _DEBUG
+                    if (g_navigation_request == request) {
+                        app_navigation_debug_log_request(request,
+                                "startup-script", "native-button");
+                    }
+#endif
+                } else {
+                    startup_result = AppScript_Evaluate(g_script,
+                            g_startup_script, (int) strlen(g_startup_script));
+                    g_startup_click_armed = 0;
+                }
+                g_startup_script_armed = 0;
+#ifdef _DEBUG
+                if (!native_click && g_navigation_request == request) {
+                    _snprintf(startup_detail, sizeof(startup_detail) - 1,
+                            "result=%d", startup_result);
+                    startup_detail[sizeof(startup_detail) - 1] = '\0';
+                    app_navigation_debug_log_request(request, "startup-script",
+                            startup_result == PSCRIPT_OK ? "executed" :
+                            startup_detail);
+                }
+#endif
+                if (g_navigation_request != request) {
+                    /* Startup click/script synchronously began a new navigation
+                     * and already retired/destroyed this request. */
+                    return 0;
+                }
+            }
+            if (g_script != NULL && AppScript_HasPendingNavigation(g_script)) {
+                PostMessage(g_window, APP_WM_SCRIPT_NAVIGATE, g_app.tab_id,
+                        (LPARAM) g_script);
+            }
+        }
         return 1;
     }
 }
