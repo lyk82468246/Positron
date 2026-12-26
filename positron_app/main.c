@@ -271,11 +271,15 @@ typedef struct AppInstanceGuard {
 } AppInstanceGuard;
 
 static AppInstanceGuard g_instance_guard;
+static HANDLE g_script_warmup_thread;
+static LONG g_script_warmup_cancel;
 
 static void app_instance_apply_policy(AppInstanceGuard *guard,
         int allow_multi, int settings_ready);
 static void app_instance_release(AppInstanceGuard *guard);
 static int app_handle_instance_url(HWND hwnd, const COPYDATASTRUCT *cds);
+static void app_script_warmup_start(void);
+static void app_script_warmup_stop(void);
 
 #ifdef _DEBUG
 static int g_script_debug_single_step;
@@ -12991,12 +12995,55 @@ static int app_handle_instance_url(HWND hwnd, const COPYDATASTRUCT *cds)
     return 1;
 }
 
+static int app_script_warmup_should_cancel(void *pw)
+{
+    (void) pw;
+    return InterlockedCompareExchange(&g_script_warmup_cancel, 0, 0) != 0;
+}
+
+static DWORD WINAPI app_script_warmup_proc(LPVOID parameter)
+{
+    (void) parameter;
+    app_worker_probe_stack_step(12);
+    (void) PBrowser_WarmupScriptBootstrap(app_script_warmup_should_cancel,
+            NULL);
+    return 0;
+}
+
+static void app_script_warmup_start(void)
+{
+    HANDLE thread;
+
+    if (g_script_warmup_thread != NULL) return;
+#ifdef _DEBUG
+    if (g_settings_live_mode || g_downloads_ui_mode || g_ui_selftest_active) {
+        return;
+    }
+#endif
+    InterlockedExchange(&g_script_warmup_cancel, 0);
+    thread = CreateThread(NULL, 0, app_script_warmup_proc, NULL, 0, NULL);
+    if (thread != NULL) {
+        (void) SetThreadPriority(thread, THREAD_PRIORITY_IDLE);
+        g_script_warmup_thread = thread;
+    }
+}
+
+static void app_script_warmup_stop(void)
+{
+    if (g_script_warmup_thread == NULL) return;
+    InterlockedExchange(&g_script_warmup_cancel, 1);
+    (void) WaitForSingleObject(g_script_warmup_thread, 8000);
+    CloseHandle(g_script_warmup_thread);
+    g_script_warmup_thread = NULL;
+}
+
 /* Even partial startup owns a DB worker now. Use ordinary close/drain, not
  * direct DestroyWindow or process return while it still owns the database. */
 static void app_abort_startup(HWND hwnd)
 {
     MSG message;
 
+    app_script_warmup_stop();
     SendMessage(hwnd, WM_CLOSE, 0, 0);
     while (GetMessage(&message, NULL, 0, 0) > 0)
         app_dispatch_ui_message(&message);
@@ -14059,6 +14106,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous,
         SetTimer(hwnd, APP_HEADLESS_TIMER_ID, (UINT) g_headless_timeout_ms,
                 NULL);
     }
+    if (g_settings_values.javascript_enabled) {
+        app_script_warmup_start();
+    }
     result = app_load_page_from(hwnd, initial_url,
             APP_HISTORY_NEW, -1, APP_NAV_SOURCE_STARTUP) ? 0 : 1;
     if (result != 0) {
@@ -14107,6 +14157,7 @@ startup_ready:
     while (GetMessage(&message, NULL, 0, 0) > 0) {
         app_dispatch_ui_message(&message);
     }
+    app_script_warmup_stop();
     app_instance_release(&g_instance_guard);
     AppShell_Shutdown();
     PositronAccel_Shutdown();

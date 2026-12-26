@@ -80,6 +80,12 @@ PSCRIPT_API void PScript_Destroy(HANDLE hScript);
 PSCRIPT_API int PScript_Evaluate(HANDLE hScript, const char *source,
         int source_len);
 
+/* Compile UTF-8 source into the DLL's process-private trusted bytecode cache
+ * without executing it. Intended for background warmup of static bootstrap
+ * scripts. No external bytecode enters the ABI. */
+PSCRIPT_API int PScript_PrecompileToCache(HANDLE hScript, const char *source,
+        int source_len);
+
 /* Run a full Duktape collection and compact the heap. This is a synchronous
  * maintenance boundary for long-lived embedders that evaluate many small
  * programs; it does not change globals or module state. */

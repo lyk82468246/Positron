@@ -2683,6 +2683,15 @@ PBROWSER_API HANDLE PBrowser_ScriptSessionCreate(unsigned long budget_ms);
 PBROWSER_API HANDLE PBrowser_ScriptSessionCreateEx(unsigned long budget_ms,
         unsigned long memory_limit_bytes);
 PBROWSER_API void PBrowser_ScriptSessionDestroy(HANDLE hSession);
+
+/* Optional cooperative cancellation callback for background bootstrap warmup.
+ * Return non-zero to stop warmup between stages. */
+typedef int (*PBrowserWarmupCancelFn)(void *pw);
+/* Pre-compile the static browser DOM/WebAPI bootstrap scripts into
+ * positron_script.dll's process-private trusted bytecode cache without
+ * executing them. Safe to invoke on a background worker thread. */
+PBROWSER_API int PBrowser_WarmupScriptBootstrap(
+        PBrowserWarmupCancelFn should_cancel, void *pw);
 PBROWSER_API int PBrowser_ScriptSessionRegisterJsonFunction(HANDLE hSession,
         const char *name, PBrowserScriptJsonFunctionFn fn, void *pw);
 PBROWSER_API int PBrowser_ScriptSessionUnregisterJsonFunction(HANDLE hSession,

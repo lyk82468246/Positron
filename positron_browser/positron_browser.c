@@ -19810,3 +19810,30 @@ PBROWSER_API HANDLE PBrowser_ScriptSessionRuntime(HANDLE hSession)
     session = p_script_session(hSession);
     return p_script_session_valid(session) ? session->runtime : NULL;
 }
+
+PBROWSER_API int PBrowser_WarmupScriptBootstrap(
+        PBrowserWarmupCancelFn should_cancel, void *pw)
+{
+    HANDLE script;
+    size_t i;
+    size_t count;
+
+    script = PScript_CreateEx(5000UL, 1536UL * 1024UL);
+    if (script == NULL) {
+        return PBROWSER_ERROR_MEMORY;
+    }
+    count = sizeof(P_BROWSER_BOOTSTRAP_STAGES) /
+            sizeof(P_BROWSER_BOOTSTRAP_STAGES[0]);
+    for (i = 0; i < count; i++) {
+        if (should_cancel != NULL && should_cancel(pw) != 0) {
+            PScript_Destroy(script);
+            return PBROWSER_ERROR_STATE;
+        }
+        if (P_BROWSER_BOOTSTRAP_STAGES[i].source != NULL) {
+            (void) PScript_PrecompileToCache(script,
+                    P_BROWSER_BOOTSTRAP_STAGES[i].source, -1);
+        }
+    }
+    PScript_Destroy(script);
+    return PBROWSER_OK;
+}

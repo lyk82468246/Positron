@@ -363,13 +363,40 @@ static void pcache_append_hdr(char* dst, size_t dst_cap, const char* src, size_t
     dst[cur + len] = '\0';
 }
 
+static int pcache_content_type_is_static_asset(const char* ct)
+{
+    const char* p;
+    const char* end;
+    size_t len;
+
+    if (ct == NULL || ct[0] == '\0') return 0;
+    p = ct;
+    while (*p == ' ' || *p == '\t') ++p;
+    end = p;
+    while (*end != '\0' && *end != ';' && *end != ' ' && *end != '\t') ++end;
+    len = (size_t)(end - p);
+    if (len == 0) return 0;
+    if (pcache_ci_eq(p, len, "text/css") ||
+            pcache_ci_eq(p, len, "application/javascript") ||
+            pcache_ci_eq(p, len, "text/javascript") ||
+            pcache_ci_eq(p, len, "application/x-javascript")) {
+        return 1;
+    }
+    if (len > 6 && pcache_ci_eq(p, 6, "image/")) return 1;
+    if (len > 5 && pcache_ci_eq(p, 5, "font/")) return 1;
+    return 0;
+}
+
 void phttp_cache_parse_raw_headers(const char* raw_headers, size_t hdr_len,
         int cookie_sent, PHttpCookieJarHandle jar,
         phttp_cache_policy* out_policy)
 {
     char cc[512];
     char vary[256];
+    char content_type[128];
+    char pragma[128];
     int has_set_cookie;
+    int has_validator;
     size_t pos;
     size_t end;
     size_t colon;
@@ -380,7 +407,10 @@ void phttp_cache_parse_raw_headers(const char* raw_headers, size_t hdr_len,
     if (raw_headers == NULL || hdr_len == 0) return;
     cc[0] = '\0';
     vary[0] = '\0';
+    content_type[0] = '\0';
+    pragma[0] = '\0';
     has_set_cookie = 0;
+    has_validator = 0;
     pos = 0;
     while (pos < hdr_len) {
         end = pos;
@@ -398,12 +428,36 @@ void phttp_cache_parse_raw_headers(const char* raw_headers, size_t hdr_len,
                 pcache_append_hdr(vary, sizeof(vary), raw_headers + vstart, vend - vstart);
             } else if (pcache_ci_eq(raw_headers + pos, colon - pos, "Set-Cookie")) {
                 has_set_cookie = 1;
+            } else if (pcache_ci_eq(raw_headers + pos, colon - pos, "Content-Type")) {
+                if (content_type[0] == '\0') {
+                    pcache_append_hdr(content_type, sizeof(content_type),
+                            raw_headers + vstart, vend - vstart);
+                }
+            } else if (pcache_ci_eq(raw_headers + pos, colon - pos, "Pragma")) {
+                pcache_append_hdr(pragma, sizeof(pragma), raw_headers + vstart, vend - vstart);
+            } else if (pcache_ci_eq(raw_headers + pos, colon - pos, "Last-Modified") ||
+                    pcache_ci_eq(raw_headers + pos, colon - pos, "ETag")) {
+                if (vend > vstart) has_validator = 1;
             }
         }
         pos = end;
         while (pos < hdr_len && (raw_headers[pos] == '\r' || raw_headers[pos] == '\n')) ++pos;
     }
     phttp_cache_parse_headers(cc, vary, has_set_cookie, cookie_sent, jar, out_policy);
+    /* RFC 9111 s4.2.2 conservative heuristic freshness for static assets
+     * (JS/CSS/image/font) carrying Last-Modified/ETag without Cache-Control
+     * opt-out or cookies (e.g. nginx/Apache default static resources). */
+    if (!out_policy->cacheable && !has_set_cookie && !cookie_sent &&
+            has_validator && cc[0] == '\0' &&
+            !pcache_has_token_ci(pragma, "no-cache") &&
+            !(vary[0] != '\0' && (pcache_has_token_ci(vary, "*") ||
+                pcache_has_token_ci(vary, "Cookie") ||
+                pcache_has_token_ci(vary, "Authorization"))) &&
+            pcache_content_type_is_static_asset(content_type)) {
+        out_policy->cacheable = 1;
+        out_policy->is_public = 1;
+        out_policy->ttl_ms = 300000UL;
+    }
 }
 
 int phttp_cache_lookup(const char* url, BOOL insecure,

@@ -73,10 +73,10 @@ static unsigned long pscript_elapsed(DWORD start)
  * loaded; no external bytecode input is exposed through the public ABI.
  * Cache hits verify the process ABI version and exact UTF-8 source bytes.
  * Each context still loads into its own isolated heap and global environment. */
-#define PSCRIPT_BC_MIN_SOURCE_BYTES 1024UL
-#define PSCRIPT_BC_MAX_ENTRIES      48
+#define PSCRIPT_BC_MIN_SOURCE_BYTES 512UL
+#define PSCRIPT_BC_MAX_ENTRIES      64
 #define PSCRIPT_BC_MAX_ENTRY_BYTES  (384UL * 1024UL)
-#define PSCRIPT_BC_MAX_TOTAL_BYTES  (1536UL * 1024UL)
+#define PSCRIPT_BC_MAX_TOTAL_BYTES  (2048UL * 1024UL)
 
 typedef struct pscript_bc_entry {
     int in_use;
@@ -1271,6 +1271,92 @@ PSCRIPT_API int PScript_Evaluate(HANDLE hScript, const char *source,
     duk_set_top(ctx->duk, 0);
     pscript_performance_evaluated(ctx, start, native_calls,
             native_ms, callback_ms, compile_ms, execute_ms, PSCRIPT_OK);
+    return PSCRIPT_OK;
+}
+
+PSCRIPT_API int PScript_PrecompileToCache(HANDLE hScript, const char *source,
+        int source_len)
+{
+    pscript_context *ctx;
+    size_t length;
+    unsigned long bc_hash[4];
+    pscript_bc_entry *bc_entry;
+    int rc;
+
+    ctx = (pscript_context *) hScript;
+    if (ctx == NULL || ctx->duk == NULL || ctx->poisoned || source == NULL) {
+        return PSCRIPT_ERROR_ARGUMENT;
+    }
+    if (source_len < 0) {
+        length = strlen(source);
+    } else {
+        length = (size_t) source_len;
+    }
+    if (length > PSCRIPT_MAX_SOURCE_BYTES) {
+        return PSCRIPT_ERROR_SOURCE_TOO_LARGE;
+    }
+    if (!g_bc_lock_ready || length < PSCRIPT_BC_MIN_SOURCE_BYTES) {
+        return PSCRIPT_OK;
+    }
+    pscript_bc_hash(source, length, bc_hash);
+    bc_entry = pscript_bc_acquire(source, length, bc_hash);
+    if (bc_entry != NULL) {
+        pscript_bc_release(bc_entry);
+        return PSCRIPT_OK;
+    }
+    ctx->result[0] = '\0';
+    ctx->error[0] = '\0';
+    ctx->timed_out = 0;
+    ctx->memory_limited = 0;
+    ctx->deadline = (ctx->budget_ms != 0) ?
+            (GetTickCount() + ctx->budget_ms) : 0;
+    ctx->fatal_jmp_active = 1;
+    if (setjmp(ctx->fatal_jmp) != 0) {
+        ctx->fatal_jmp_active = 0;
+        ctx->poisoned = 1;
+        ctx->duk = NULL;
+        ctx->deadline = 0;
+        return PSCRIPT_ERROR_FATAL;
+    }
+    rc = duk_pcompile_lstring(ctx->duk, DUK_COMPILE_EVAL, source,
+            (duk_size_t) length);
+    if (rc == 0) {
+        pscript_bc_dump_args dump_args;
+        int saved_memory_limited;
+        int saved_timed_out;
+        int dump_rc;
+
+        dump_args.bytecode = NULL;
+        dump_args.bytecode_len = 0;
+        saved_memory_limited = ctx->memory_limited;
+        saved_timed_out = ctx->timed_out;
+        duk_dup_top(ctx->duk);
+        dump_rc = duk_safe_call(ctx->duk, pscript_dump_bc_safe,
+                &dump_args, 1, 0);
+        if (dump_rc != 0) {
+            ctx->memory_limited = saved_memory_limited;
+            ctx->timed_out = saved_timed_out;
+            if (dump_args.bytecode != NULL) {
+                free(dump_args.bytecode);
+                dump_args.bytecode = NULL;
+            }
+        } else if (dump_args.bytecode != NULL) {
+            pscript_bc_store(source, length, bc_hash,
+                    dump_args.bytecode, dump_args.bytecode_len);
+        }
+    }
+    duk_set_top(ctx->duk, 0);
+    ctx->fatal_jmp_active = 0;
+    ctx->deadline = 0;
+    if (rc != 0) {
+        if (ctx->memory_limited) {
+            return PSCRIPT_ERROR_MEMORY_LIMIT;
+        }
+        if (ctx->timed_out) {
+            return PSCRIPT_ERROR_TIMEOUT;
+        }
+        return PSCRIPT_ERROR_EVALUATION;
+    }
     return PSCRIPT_OK;
 }
 
