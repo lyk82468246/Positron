@@ -221,10 +221,26 @@ PCORE_API int PCore_FetchScriptResourcesEx(HANDLE hDoc,
  * zero length with strlen. Legacy fetch calls still count only nonempty
  * scripts, including when inspecting a cache previously populated by Ex2.
  * This API does not execute scripts, classify MIME/type or grant services. */
+#define PCORE_FETCH_SCRIPTS_SKIP_ASYNC 0x01u
+
 PCORE_API int PCore_FetchScriptResourcesEx2(HANDLE hDoc,
         const char *document_url, PCoreResolveUrlFn resolve,
         PCoreFetchFn fetch, PCoreFreeFn freefn, void *pw_fetch,
         int *out_found, int *out_fetched);
+/* Like PCore_FetchScriptResourcesEx2, with optional flags (for example
+ * PCORE_FETCH_SCRIPTS_SKIP_ASYNC to skip non-render-blocking <script async>
+ * external fetches during the initial blocking pass). */
+PCORE_API int PCore_FetchScriptResourcesEx3(HANDLE hDoc,
+        const char *document_url, PCoreResolveUrlFn resolve,
+        PCoreFetchFn fetch, PCoreFreeFn freefn, void *pw_fetch,
+        unsigned int flags, int *out_found, int *out_fetched);
+/* Walk non-disabled, non-alternate <link rel="stylesheet" href> elements and
+ * invoke fetch for each resolved URL so embedders can prefetch stylesheets in
+ * parallel with scripts before PCore_StyleDocumentEx2 runs. */
+PCORE_API int PCore_PrefetchStylesheetResources(HANDLE hDoc,
+        const char *document_url, PCoreResolveUrlFn resolve,
+        PCoreFetchFn fetch, PCoreFreeFn freefn, void *pw_fetch,
+        int *out_found);
 
 typedef struct PCoreScriptResourceInfo {
     int available;
@@ -275,11 +291,18 @@ typedef struct PCoreScriptInfo {
  * data should be found in that document cache. The returned external data is
  * borrowed until the document is freed. */
 PCORE_API int PCore_GetScriptCount(HANDLE hDoc);
+#define PCORE_SCRIPT_FLAG_ASYNC 0x01u
+#define PCORE_SCRIPT_FLAG_DEFER 0x02u
+
 PCORE_API int PCore_GetScript(HANDLE hDoc, unsigned int index,
         const char *document_url, PCoreResolveUrlFn resolve, void *pw,
         PCoreScriptInfo *out_info, char *source, int source_capacity,
         char *url, int url_capacity, char *type, int type_capacity,
         const char **out_data);
+/* Query HTML boolean script scheduling flags (PCORE_SCRIPT_FLAG_ASYNC /
+ * PCORE_SCRIPT_FLAG_DEFER) for the script at DOM index. Returns 0 on success. */
+PCORE_API int PCore_GetScriptFlags(HANDLE hDoc, unsigned int index,
+        unsigned int *out_flags);
 
 /* Minimal DOM text boundary for an external script/runtime host. IDs and text
  * are UTF-8. The getter reports the full byte count even when the caller only

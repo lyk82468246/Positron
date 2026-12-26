@@ -5231,9 +5231,11 @@ typedef struct pcore_script_fetch_ctx {
     int found;
     int fetched;
     int allow_empty;
+    unsigned int flags;
     dom_string *script_name;
     dom_string *src_name;
     dom_string *type_name;
+    dom_string *async_name;
 } pcore_script_fetch_ctx;
 
 static int pcore_script_type_is_classic_js(const char *data, size_t len)
@@ -5385,6 +5387,7 @@ static void pcore_fetch_scripts_walk(pcore_script_fetch_ctx *sc,
         }
         if (is_script) {
             int classic_script = 1;
+            bool skip_async = false;
             if (sc->type_name != NULL) {
                 dom_string *script_type = NULL;
                 if (dom_element_get_attribute(node, sc->type_name,
@@ -5396,6 +5399,14 @@ static void pcore_fetch_scripts_walk(pcore_script_fetch_ctx *sc,
                 }
             }
             if (classic_script &&
+                    (sc->flags & PCORE_FETCH_SCRIPTS_SKIP_ASYNC) != 0 &&
+                    sc->async_name != NULL) {
+                if (dom_element_has_attribute(node, sc->async_name,
+                        &skip_async) != DOM_NO_ERR) {
+                    skip_async = false;
+                }
+            }
+            if (classic_script && !skip_async &&
                     dom_element_get_attribute(node, sc->src_name, &src) ==
                     DOM_NO_ERR && src != NULL) {
                 src_data = dom_string_data(src);
@@ -5427,7 +5438,8 @@ static void pcore_fetch_scripts_walk(pcore_script_fetch_ctx *sc,
 static int pcore_fetch_script_resources(HANDLE hDoc,
         const char *document_url, PCoreResolveUrlFn resolve,
         PCoreFetchFn fetch, PCoreFreeFn freefn, void *pw_fetch,
-        int *out_found, int *out_fetched, int allow_empty);
+        int *out_found, int *out_fetched, int allow_empty,
+        unsigned int flags);
 
 PCORE_API int PCore_FetchScriptResources(HANDLE hDoc, PCoreFetchFn fetch,
         PCoreFreeFn freefn, void *pw_fetch, int *out_found, int *out_fetched)
@@ -5442,7 +5454,7 @@ PCORE_API int PCore_FetchScriptResourcesEx(HANDLE hDoc,
         int *out_found, int *out_fetched)
 {
     return pcore_fetch_script_resources(hDoc, document_url, resolve, fetch,
-            freefn, pw_fetch, out_found, out_fetched, 0);
+            freefn, pw_fetch, out_found, out_fetched, 0, 0U);
 }
 
 PCORE_API int PCore_FetchScriptResourcesEx2(HANDLE hDoc,
@@ -5451,13 +5463,183 @@ PCORE_API int PCore_FetchScriptResourcesEx2(HANDLE hDoc,
         int *out_found, int *out_fetched)
 {
     return pcore_fetch_script_resources(hDoc, document_url, resolve, fetch,
-            freefn, pw_fetch, out_found, out_fetched, 1);
+            freefn, pw_fetch, out_found, out_fetched, 1, 0U);
+}
+
+PCORE_API int PCore_FetchScriptResourcesEx3(HANDLE hDoc,
+        const char *document_url, PCoreResolveUrlFn resolve,
+        PCoreFetchFn fetch, PCoreFreeFn freefn, void *pw_fetch,
+        unsigned int flags, int *out_found, int *out_fetched)
+{
+    return pcore_fetch_script_resources(hDoc, document_url, resolve, fetch,
+            freefn, pw_fetch, out_found, out_fetched, 1, flags);
+}
+
+typedef struct pcore_prefetch_css_ctx {
+    PCoreFetchFn fetch;
+    PCoreFreeFn freefn;
+    PCoreResolveUrlFn resolve;
+    void *pw;
+    const char *document_url;
+    int found;
+    dom_string *link_name;
+    dom_string *rel_name;
+    dom_string *href_name;
+    dom_string *disabled_name;
+} pcore_prefetch_css_ctx;
+
+static void pcore_prefetch_css_walk(pcore_prefetch_css_ctx *pc, dom_node *node)
+{
+    dom_node_type type;
+    dom_exception err;
+    dom_node *child;
+    dom_node *next;
+    dom_string *name;
+
+    err = dom_node_get_node_type(node, &type);
+    if (err == DOM_NO_ERR && type == DOM_ELEMENT_NODE) {
+        bool is_link = false;
+
+        name = NULL;
+        if (dom_node_get_node_name(node, &name) == DOM_NO_ERR && name != NULL) {
+            is_link = dom_string_caseless_isequal(name, pc->link_name);
+            dom_string_unref(name);
+        }
+        if (is_link) {
+            dom_string *rel = NULL;
+            dom_string *href = NULL;
+            bool is_sheet = false;
+            bool is_disabled = false;
+
+            if (pc->disabled_name != NULL &&
+                    dom_element_has_attribute(node, pc->disabled_name,
+                    &is_disabled) != DOM_NO_ERR) {
+                is_disabled = false;
+            }
+            if (is_disabled) {
+                return;
+            }
+            if (dom_element_get_attribute(node, pc->rel_name, &rel) ==
+                    DOM_NO_ERR && rel != NULL) {
+                is_sheet = pcore_rel_has_token(rel, "stylesheet") &&
+                        !pcore_rel_has_token(rel, "alternate");
+                dom_string_unref(rel);
+            }
+            if (is_sheet &&
+                    dom_element_get_attribute(node, pc->href_name, &href) ==
+                    DOM_NO_ERR && href != NULL) {
+                const char *hu8 = dom_string_data(href);
+                size_t hl = dom_string_byte_length(href);
+                if (hu8 != NULL && hl > 0 && hl < 1024U) {
+                    char *ref_buf = (char *) malloc(hl + 1U);
+                    char *url_buf = (char *) malloc(2048U);
+                    if (ref_buf != NULL && url_buf != NULL) {
+                        const char *resolved;
+                        char *data = NULL;
+                        int len = 0;
+
+                        memcpy(ref_buf, hu8, hl);
+                        ref_buf[hl] = '\0';
+                        url_buf[0] = '\0';
+                        resolved = ref_buf;
+                        if (pc->resolve != NULL && pc->document_url != NULL) {
+                            if (pc->resolve(pc->pw, pc->document_url, ref_buf,
+                                    url_buf, 2048) == 0) {
+                                resolved = url_buf;
+                            } else {
+                                resolved = NULL;
+                            }
+                        }
+                        if (resolved != NULL && resolved[0] != '\0') {
+                            pc->found++;
+                            if (pc->fetch != NULL) {
+                                (void) pc->fetch(pc->pw, resolved, &data, &len);
+                                if (data != NULL && pc->freefn != NULL) {
+                                    pc->freefn(pc->pw, data);
+                                }
+                            }
+                        }
+                    }
+                    free(ref_buf);
+                    free(url_buf);
+                }
+                dom_string_unref(href);
+            }
+            return;
+        }
+    }
+
+    child = NULL;
+    if (dom_node_get_first_child(node, &child) != DOM_NO_ERR) {
+        return;
+    }
+    while (child != NULL) {
+        pcore_prefetch_css_walk(pc, child);
+        if (dom_node_get_next_sibling(child, &next) != DOM_NO_ERR) {
+            dom_node_unref(child);
+            return;
+        }
+        dom_node_unref(child);
+        child = next;
+    }
+}
+
+PCORE_API int PCore_PrefetchStylesheetResources(HANDLE hDoc,
+        const char *document_url, PCoreResolveUrlFn resolve,
+        PCoreFetchFn fetch, PCoreFreeFn freefn, void *pw_fetch,
+        int *out_found)
+{
+    dom_document *doc;
+    dom_node *root;
+    pcore_prefetch_css_ctx pc;
+    int rc;
+
+    if (out_found != NULL) {
+        *out_found = 0;
+    }
+    doc = (dom_document *) hDoc;
+    if (doc == NULL) {
+        return 1;
+    }
+    memset(&pc, 0, sizeof(pc));
+    pc.fetch = fetch;
+    pc.freefn = freefn;
+    pc.resolve = resolve;
+    pc.pw = pw_fetch;
+    pc.document_url = document_url;
+    root = NULL;
+    rc = 1;
+    dom_string_create((const uint8_t *) "link", 4, &pc.link_name);
+    dom_string_create((const uint8_t *) "rel", 3, &pc.rel_name);
+    dom_string_create((const uint8_t *) "href", 4, &pc.href_name);
+    dom_string_create((const uint8_t *) "disabled", 8, &pc.disabled_name);
+    if (pc.link_name == NULL || pc.rel_name == NULL || pc.href_name == NULL) {
+        goto cleanup;
+    }
+    if (dom_document_get_document_element(doc, &root) != DOM_NO_ERR ||
+            root == NULL) {
+        goto cleanup;
+    }
+    pcore_prefetch_css_walk(&pc, root);
+    if (out_found != NULL) {
+        *out_found = pc.found;
+    }
+    rc = 0;
+
+cleanup:
+    if (root != NULL) dom_node_unref(root);
+    if (pc.link_name != NULL) dom_string_unref(pc.link_name);
+    if (pc.rel_name != NULL) dom_string_unref(pc.rel_name);
+    if (pc.href_name != NULL) dom_string_unref(pc.href_name);
+    if (pc.disabled_name != NULL) dom_string_unref(pc.disabled_name);
+    return rc;
 }
 
 static int pcore_fetch_script_resources(HANDLE hDoc,
         const char *document_url, PCoreResolveUrlFn resolve,
         PCoreFetchFn fetch, PCoreFreeFn freefn, void *pw_fetch,
-        int *out_found, int *out_fetched, int allow_empty)
+        int *out_found, int *out_fetched, int allow_empty,
+        unsigned int flags)
 {
     dom_document *doc;
     dom_node *root;
@@ -5482,10 +5664,12 @@ static int pcore_fetch_script_resources(HANDLE hDoc,
     sc.pw = pw_fetch;
     sc.document_url = document_url;
     sc.allow_empty = allow_empty;
+    sc.flags = flags;
     sc.cache = pcore_script_cache_get(doc, 1);
     sc.script_name = NULL;
     sc.src_name = NULL;
     sc.type_name = NULL;
+    sc.async_name = NULL;
     root = NULL;
     rc = 1;
     if (sc.cache == NULL) {
@@ -5494,6 +5678,9 @@ static int pcore_fetch_script_resources(HANDLE hDoc,
     dom_string_create((const uint8_t *) "script", 6, &sc.script_name);
     dom_string_create((const uint8_t *) "src", 3, &sc.src_name);
     dom_string_create((const uint8_t *) "type", 4, &sc.type_name);
+    if ((flags & PCORE_FETCH_SCRIPTS_SKIP_ASYNC) != 0) {
+        dom_string_create((const uint8_t *) "async", 5, &sc.async_name);
+    }
     if (sc.script_name == NULL || sc.src_name == NULL) {
         goto cleanup;
     }
@@ -5522,6 +5709,9 @@ cleanup:
     }
     if (sc.type_name != NULL) {
         dom_string_unref(sc.type_name);
+    }
+    if (sc.async_name != NULL) {
+        dom_string_unref(sc.async_name);
     }
     return rc;
 }
@@ -6050,6 +6240,52 @@ PCORE_API int PCore_GetScriptCount(HANDLE hDoc)
         return -1;
     }
     return (int) scan.count;
+}
+
+PCORE_API int PCore_GetScriptFlags(HANDLE hDoc, unsigned int index,
+        unsigned int *out_flags)
+{
+    pcore_script_sequence_scan scan;
+    dom_string *async_name;
+    dom_string *defer_name;
+    bool has_async;
+    bool has_defer;
+    unsigned int flags;
+
+    if (out_flags == NULL) {
+        return 1;
+    }
+    *out_flags = 0U;
+    memset(&scan, 0, sizeof(scan));
+    if (pcore_script_sequence_scan_document((dom_document *) hDoc,
+            index, &scan) != 0 || !scan.found || scan.element == NULL) {
+        pcore_script_sequence_release(&scan);
+        return 1;
+    }
+    flags = 0U;
+    async_name = NULL;
+    defer_name = NULL;
+    has_async = false;
+    has_defer = false;
+    if (dom_string_create((const uint8_t *) "async", 5, &async_name) ==
+            DOM_NO_ERR && async_name != NULL) {
+        if (dom_element_has_attribute(scan.element, async_name,
+                &has_async) == DOM_NO_ERR && has_async) {
+            flags |= PCORE_SCRIPT_FLAG_ASYNC;
+        }
+        dom_string_unref(async_name);
+    }
+    if (dom_string_create((const uint8_t *) "defer", 5, &defer_name) ==
+            DOM_NO_ERR && defer_name != NULL) {
+        if (dom_element_has_attribute(scan.element, defer_name,
+                &has_defer) == DOM_NO_ERR && has_defer) {
+            flags |= PCORE_SCRIPT_FLAG_DEFER;
+        }
+        dom_string_unref(defer_name);
+    }
+    pcore_script_sequence_release(&scan);
+    *out_flags = flags;
+    return 0;
 }
 
 PCORE_API int PCore_GetScript(HANDLE hDoc, unsigned int index,

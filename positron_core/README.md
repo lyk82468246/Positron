@@ -43,7 +43,8 @@ buffer 和 `out_len=0`：空 `<link>`/`@import` 是有效空样式表，按原�
 fallback 不等于 Browser 的 required 资源取得成功，宿主仍须检查 Browser commit gate。
 
 外部脚本选择追加的 `PCore_FetchScriptResourcesEx2(document, document_url, resolve,
-fetch, freefn, pw, &found, &fetched)`，它接受同样的非 NULL/0 成功，缓存并计为 fetched。
+fetch, freefn, pw, &found, &fetched)`，它接受同样的非 NULL/0 成功，缓存并计为 fetched；
+`PCore_FetchScriptResourcesEx3(..., flags, ...)` 支持 `PCORE_FETCH_SCRIPTS_SKIP_ASYNC` 跳过非阻塞的 `<script async>` 外部拉取，`PCore_GetScriptFlags()` 查询脚本的 `async`/`defer` 标志，`PCore_PrefetchStylesheetResources()` 允许宿主在与脚本同一网络阶段预注册 `<link rel="stylesheet">` 样式表并行拉取。
 旧 `FetchScriptResources[Ex]` 继续仅计非空正文，包括随后查询同一份 Ex2 cache 时。
 `GetScriptResource` 和 DOM 顺序的 `GetScript` 对已取得的空脚本返回 `available=1`、
 `data_bytes=0` 与 document-owned 非 NULL 借用指针；宿主按这个显式长度执行 classic

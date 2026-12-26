@@ -6924,20 +6924,32 @@ static int app_navigation_fetch_subresource_concurrent(
             return 0;
         }
         index = resource->index;
-        if (batch->has_deadline &&
-                (LONG) (GetTickCount() - batch->deadline_tick) >= 0) {
-            (void) app_navigation_resource_fail(request, index,
-                    PBROWSER_NAVIGATION_FAILURE_TRANSPORT);
-            LeaveCriticalSection(&batch->lock);
-            continue;
-        }
-        if (request->worker_resume_stage == APP_NAV_COMMIT_SCRIPTS &&
-                request->runtime_app == NULL &&
-                request->script_resource_bytes >= APP_NAV_SCRIPT_BYTES_CAP) {
-            (void) app_navigation_resource_fail(request, index,
-                    PBROWSER_NAVIGATION_FAILURE_BUDGET);
-            LeaveCriticalSection(&batch->lock);
-            continue;
+        {
+            PBrowserNavigationResourceInfo rinfo;
+            int is_script_res = 0;
+
+            memset(&rinfo, 0, sizeof(rinfo));
+            rinfo.size = sizeof(rinfo);
+            if (PBrowser_NavigationResourceGet(request->resource_transaction,
+                    index, &rinfo) == PBROWSER_OK &&
+                    (rinfo.role_mask & PBROWSER_NAVIGATION_RESOURCE_ROLE_SCRIPT) != 0) {
+                is_script_res = 1;
+            }
+            if (batch->has_deadline &&
+                    (LONG) (GetTickCount() - batch->deadline_tick) >= 0) {
+                (void) app_navigation_resource_fail(request, index,
+                        PBROWSER_NAVIGATION_FAILURE_TRANSPORT);
+                LeaveCriticalSection(&batch->lock);
+                continue;
+            }
+            if (is_script_res &&
+                    request->runtime_app == NULL &&
+                    request->script_resource_bytes >= APP_NAV_SCRIPT_BYTES_CAP) {
+                (void) app_navigation_resource_fail(request, index,
+                        PBROWSER_NAVIGATION_FAILURE_BUDGET);
+                LeaveCriticalSection(&batch->lock);
+                continue;
+            }
         }
         urls->resolved_url[0] = '\0';
         if (AppResources_Resolve(request, request->url, resource->url,
@@ -7001,65 +7013,76 @@ static int app_navigation_fetch_subresource_concurrent(
                 response = NULL;
                 break;
             }
-            if (response != NULL && response->status_code >= 200 &&
-                    response->status_code < 300 && response->body != NULL &&
-                    response->body_len > 0 &&
-                    response->body_len <= (int)
-                    PBROWSER_NAVIGATION_RESOURCE_BYTES_MAX &&
-                    !(request->worker_resume_stage == APP_NAV_COMMIT_SCRIPTS &&
-                    request->runtime_app == NULL &&
-                    (response->body_len > APP_NAV_SCRIPT_SINGLE_MAX ||
-                    request->script_resource_bytes + response->body_len >
-                    APP_NAV_SCRIPT_BYTES_CAP))) {
-                urls->final_url[0] = '\0';
-                if (PHttp_ResponseGetFinalUrl(response, urls->final_url,
-                        sizeof(urls->final_url)) != 0) {
+            {
+                PBrowserNavigationResourceInfo rinfo;
+                int is_script_res = 0;
+
+                memset(&rinfo, 0, sizeof(rinfo));
+                rinfo.size = sizeof(rinfo);
+                if (PBrowser_NavigationResourceGet(request->resource_transaction,
+                        index, &rinfo) == PBROWSER_OK &&
+                        (rinfo.role_mask & PBROWSER_NAVIGATION_RESOURCE_ROLE_SCRIPT) != 0) {
+                    is_script_res = 1;
+                }
+                if (response != NULL && response->status_code >= 200 &&
+                        response->status_code < 300 && response->body != NULL &&
+                        response->body_len > 0 &&
+                        response->body_len <= (int)
+                        PBROWSER_NAVIGATION_RESOURCE_BYTES_MAX &&
+                        !(is_script_res &&
+                        request->runtime_app == NULL &&
+                        (response->body_len > APP_NAV_SCRIPT_SINGLE_MAX ||
+                        request->script_resource_bytes + response->body_len >
+                        APP_NAV_SCRIPT_BYTES_CAP))) {
+                    urls->final_url[0] = '\0';
+                    if (PHttp_ResponseGetFinalUrl(response, urls->final_url,
+                            sizeof(urls->final_url)) != 0) {
+                        request->worker_failure_class =
+                                PBROWSER_NAVIGATION_FAILURE_TRANSPORT;
+                        (void) app_navigation_resource_fail(request, index,
+                                PBROWSER_NAVIGATION_FAILURE_TRANSPORT);
+                    } else if (strlen(urls->final_url) >= APP_HOST_URL_MAX) {
+                        request->worker_failure_class =
+                                PBROWSER_NAVIGATION_FAILURE_BUDGET;
+                        (void) app_navigation_resource_fail(request, index,
+                                PBROWSER_NAVIGATION_FAILURE_BUDGET);
+                    } else if (AppResources_SetEffectiveUrl(request, index,
+                            urls->final_url) != 0) {
+                        request->worker_failure_class =
+                                PBROWSER_NAVIGATION_FAILURE_MEMORY;
+                        (void) app_navigation_resource_fail(request, index,
+                                PBROWSER_NAVIGATION_FAILURE_MEMORY);
+                    } else if (PBrowser_NavigationResourceSetData(
+                            request->resource_transaction, index, response->body,
+                            response->body_len) != PBROWSER_OK) {
+                        request->worker_failure_class =
+                                PBROWSER_NAVIGATION_FAILURE_MEMORY;
+                        (void) app_navigation_resource_fail(request, index,
+                                PBROWSER_NAVIGATION_FAILURE_MEMORY);
+                    } else if (is_script_res) {
+                        request->script_resource_bytes += response->body_len;
+                    }
+                } else if (transport_failure) {
                     request->worker_failure_class =
                             PBROWSER_NAVIGATION_FAILURE_TRANSPORT;
                     (void) app_navigation_resource_fail(request, index,
                             PBROWSER_NAVIGATION_FAILURE_TRANSPORT);
-                } else if (strlen(urls->final_url) >= APP_HOST_URL_MAX) {
+                } else if (response != NULL && (response->body_len >
+                        (int) PBROWSER_NAVIGATION_RESOURCE_BYTES_MAX ||
+                        (is_script_res &&
+                        request->runtime_app == NULL &&
+                        response->status_code >= 200 &&
+                        response->status_code < 300))) {
                     request->worker_failure_class =
                             PBROWSER_NAVIGATION_FAILURE_BUDGET;
                     (void) app_navigation_resource_fail(request, index,
                             PBROWSER_NAVIGATION_FAILURE_BUDGET);
-                } else if (AppResources_SetEffectiveUrl(request, index,
-                        urls->final_url) != 0) {
+                } else {
                     request->worker_failure_class =
-                            PBROWSER_NAVIGATION_FAILURE_MEMORY;
+                            PBROWSER_NAVIGATION_FAILURE_HTTP;
                     (void) app_navigation_resource_fail(request, index,
-                            PBROWSER_NAVIGATION_FAILURE_MEMORY);
-                } else if (PBrowser_NavigationResourceSetData(
-                        request->resource_transaction, index, response->body,
-                        response->body_len) != PBROWSER_OK) {
-                    request->worker_failure_class =
-                            PBROWSER_NAVIGATION_FAILURE_MEMORY;
-                    (void) app_navigation_resource_fail(request, index,
-                            PBROWSER_NAVIGATION_FAILURE_MEMORY);
-                } else if (request->worker_resume_stage ==
-                        APP_NAV_COMMIT_SCRIPTS) {
-                    request->script_resource_bytes += response->body_len;
+                            PBROWSER_NAVIGATION_FAILURE_HTTP);
                 }
-            } else if (transport_failure) {
-                request->worker_failure_class =
-                        PBROWSER_NAVIGATION_FAILURE_TRANSPORT;
-                (void) app_navigation_resource_fail(request, index,
-                        PBROWSER_NAVIGATION_FAILURE_TRANSPORT);
-            } else if (response != NULL && (response->body_len >
-                    (int) PBROWSER_NAVIGATION_RESOURCE_BYTES_MAX ||
-                    (request->worker_resume_stage == APP_NAV_COMMIT_SCRIPTS &&
-                    request->runtime_app == NULL &&
-                    response->status_code >= 200 &&
-                    response->status_code < 300))) {
-                request->worker_failure_class =
-                        PBROWSER_NAVIGATION_FAILURE_BUDGET;
-                (void) app_navigation_resource_fail(request, index,
-                        PBROWSER_NAVIGATION_FAILURE_BUDGET);
-            } else {
-                request->worker_failure_class =
-                        PBROWSER_NAVIGATION_FAILURE_HTTP;
-                (void) app_navigation_resource_fail(request, index,
-                        PBROWSER_NAVIGATION_FAILURE_HTTP);
             }
             LeaveCriticalSection(&batch->lock);
             PHttp_FreeResponse(response);
@@ -7423,9 +7446,27 @@ static int app_navigation_advance(HWND hwnd, AppNavigationRequest *request)
                     PBROWSER_NAVIGATION_RESOURCE_OPTIONAL;
             request->resource_role_mask =
                     PBROWSER_NAVIGATION_RESOURCE_ROLE_SCRIPT;
-            result = PCore_FetchScriptResourcesEx2(request->document_candidate,
+            /* Skip non-render-blocking <script async> external fetches on web
+             * pages so third-party analytics/ad scripts do not stall first
+             * paint or exhaust the worker/JS compile budget. */
+            result = PCore_FetchScriptResourcesEx3(request->document_candidate,
                     request->url, AppResources_Resolve, AppResources_Fetch,
-                    AppResources_Free, request, NULL, NULL);
+                    AppResources_Free, request,
+                    request->runtime_app == NULL ?
+                    PCORE_FETCH_SCRIPTS_SKIP_ASYNC : 0U, NULL, NULL);
+            if (request->runtime_app == NULL) {
+                /* Prefetch initial <link rel="stylesheet"> sheets in the same
+                 * parallel network pass as synchronous scripts so styling runs
+                 * with zero extra network wait after JS completes. */
+                request->resource_policy =
+                        PBROWSER_NAVIGATION_RESOURCE_OPTIONAL;
+                request->resource_role_mask =
+                        PBROWSER_NAVIGATION_RESOURCE_ROLE_STYLESHEET;
+                (void) PCore_PrefetchStylesheetResources(
+                        request->document_candidate, request->url,
+                        AppResources_Resolve, AppResources_Fetch,
+                        AppResources_Free, request, NULL);
+            }
             request->resource_policy =
                     PBROWSER_NAVIGATION_RESOURCE_OPTIONAL;
             request->resource_role_mask =
