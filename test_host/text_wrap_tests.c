@@ -486,6 +486,7 @@ BOOL test1396_web_layout_compat(void)
     HANDLE doc13 = NULL;
     HANDLE doc14 = NULL;
     HANDLE doc15 = NULL;
+    HANDLE doc16 = NULL;
     HDC screen = NULL;
     HDC dc = NULL;
     HBITMAP bmp = NULL;
@@ -2415,6 +2416,166 @@ BOOL test1396_web_layout_compat(void)
         }
     }
 
+    /* 23. Visual/layout batch:
+     *     - Unrounded boxes must NOT get accidental 2px border-radius rounding,
+     *       while explicit border-radius:12px still rounds and border-radius:0
+     *       resets back to sharp corners.
+     *     - position:absolute <img> (both display:block and display:inline)
+     *       inside a padding-bottom responsive card aligns to right:0 with
+     *       padding-box percentage width/height.
+     *     - Static CSS transform:translate(-50%,-50%) centers absolute boxes
+     *       and transform:none resets translate back to 0.
+     *     - scrollbar-width:none and ::-webkit-scrollbar{display:none}
+     *       suppress scrollbar chrome and bottom padding reservation. */
+    {
+        static const char k_html16[] =
+            "<!doctype html><html><head><style>"
+            "html,body{margin:0;padding:0;background:#ffffff;}"
+            "#b16_sharp{width:60px;height:30px;background:#0000ff;}"
+            "#b16_reset{width:60px;height:30px;background:#0000ff;"
+            "border-radius:12px;border-radius:0;}"
+            "#b16_rad{width:60px;height:30px;background:#0000ff;border-radius:12px;}"
+            ".card{position:relative;width:300px;padding-bottom:100px;background:#eeeeee;}"
+            ".card img.blk{display:block;position:absolute;top:0;right:0;width:30%;height:100%;}"
+            ".card img.inl{position:absolute;bottom:0;right:0;width:60px;height:40px;}"
+            ".trwrap{position:relative;width:400px;height:100px;background:#fafafa;}"
+            "#b16_tr{position:absolute;left:50%;top:50%;width:100px;height:40px;"
+            "transform:translate(-50%,-50%);background:#cc0000;}"
+            "#b16_tr0{position:absolute;left:50%;top:0;width:80px;height:20px;"
+            "transform:translate(-50%);transform:none;background:#008800;}"
+            "#b16_sb1{width:120px;height:30px;overflow-x:scroll;scrollbar-width:none;"
+            "background:#00cc00;}"
+            "#b16_sb2{width:120px;height:30px;overflow-x:scroll;background:#00cc00;}"
+            "#b16_sb2::-webkit-scrollbar{display:none;}"
+            ".wide{width:300px;height:8px;}"
+            "</style></head><body>"
+            "<div id='b16_sharp'></div>"
+            "<div id='b16_reset'></div>"
+            "<div id='b16_rad'></div>"
+            "<div class='card'>"
+            "<img id='b16_img_blk' class='blk' width='20' height='20' "
+            "src='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEklEQVR4nGO8IyLCwMDAxAAGAA0iAQi1toQdAAAAAElFTkSuQmCC'>"
+            "<img id='b16_img_inl' class='inl' width='20' height='20' "
+            "src='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEklEQVR4nGO8IyLCwMDAxAAGAA0iAQi1toQdAAAAAElFTkSuQmCC'>"
+            "</div>"
+            "<div class='trwrap'>"
+            "<div id='b16_tr'></div>"
+            "<div id='b16_tr0'></div>"
+            "</div>"
+            "<div id='b16_sb1'><div class='wide'></div></div>"
+            "<div id='b16_sb2'><div class='wide'></div></div>"
+            "</body></html>";
+        RECT fill16;
+        COLORREF px_c;
+        int img_x = 0, img_y = 0, img_w = 0, img_h = 0;
+
+        PCore_SetDeviceViewport(480, 640, 96);
+        doc16 = PCore_ParseHTML(k_html16, (unsigned int) strlen(k_html16));
+        if (doc16 == NULL ||
+                PCore_StyleDocument(doc16, NULL) != 0 ||
+                PCore_LayoutDocument(doc16, 480, 640) != 0) {
+            strcpy(g_compat1396_error, "doc16 visual/layout batch failed");
+            goto done;
+        }
+        fill16.left = 0; fill16.top = 0; fill16.right = 480; fill16.bottom = 640;
+        FillRect(dc, &fill16, (HBRUSH) GetStockObject(WHITE_BRUSH));
+        PCore_PaintDocument(doc16, dc, 0, 0);
+
+        /* 1a. Unrounded box must keep sharp blue pixel at exact (x1, y1). */
+        if (!compat1396_rect(doc16, "b16_sharp", &x1, &y1, &w1, &h1)) {
+            strcpy(g_compat1396_error, "doc16 b16_sharp rect missing");
+            goto done;
+        }
+        px_c = GetPixel(dc, x1, y1);
+        if (GetRValue(px_c) > 30 || GetGValue(px_c) > 30 || GetBValue(px_c) < 220) {
+            _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                    "doc16 unrounded box corner rounded unexpectedly at (%d,%d): 0x%06lx",
+                    x1, y1, (unsigned long) px_c);
+            goto done;
+        }
+        /* 1b. border-radius:0 override resets corner back to sharp blue. */
+        if (!compat1396_rect(doc16, "b16_reset", &x1, &y1, &w1, &h1)) {
+            strcpy(g_compat1396_error, "doc16 b16_reset rect missing");
+            goto done;
+        }
+        px_c = GetPixel(dc, x1, y1);
+        if (GetRValue(px_c) > 30 || GetGValue(px_c) > 30 || GetBValue(px_c) < 220) {
+            _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                    "doc16 border-radius:0 reset failed at (%d,%d): 0x%06lx",
+                    x1, y1, (unsigned long) px_c);
+            goto done;
+        }
+        /* 1c. Explicit border-radius:12px leaves white outer corner (even at +2,+1). */
+        if (!compat1396_rect(doc16, "b16_rad", &x1, &y1, &w1, &h1)) {
+            strcpy(g_compat1396_error, "doc16 b16_rad rect missing");
+            goto done;
+        }
+        px_c = GetPixel(dc, x1 + 2, y1 + 1);
+        if (GetRValue(px_c) < 240 || GetGValue(px_c) < 240 || GetBValue(px_c) < 240) {
+            _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                    "doc16 border-radius:12px corner not rounded at (%d,%d): 0x%06lx",
+                    x1 + 2, y1 + 1, (unsigned long) px_c);
+            goto done;
+        }
+
+        /* 2. position:absolute <img> (block & inline) align to right:0. */
+        if (!compat1396_rect(doc16, "b16_img_blk", &img_x, &img_y, &img_w, &img_h) ||
+                img_x < 205 || img_x > 215 || img_w < 86 || img_w > 94 ||
+                img_h < 96 || img_h > 104) {
+            _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                    "doc16 abs block img rect mismatch: (%d,%d %dx%d) expected ~(210,*,90x100)",
+                    img_x, img_y, img_w, img_h);
+            goto done;
+        }
+        if (!compat1396_rect(doc16, "b16_img_inl", &img_x, &img_y, &img_w, &img_h) ||
+                img_x < 236 || img_x > 244 || img_w < 58 || img_w > 62 ||
+                img_h < 38 || img_h > 42) {
+            _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                    "doc16 abs inline img rect mismatch: (%d,%d %dx%d) expected ~(240,*,60x40)",
+                    img_x, img_y, img_w, img_h);
+            goto done;
+        }
+
+        /* 3. transform:translate(-50%,-50%) centers box; transform:none stays at 50%. */
+        if (!compat1396_rect(doc16, "b16_tr", &x1, &y1, &w1, &h1) ||
+                !compat1396_rect(doc16, "b16_tr0", &x2, &y2, &w2, &h2) ||
+                x1 < 146 || x1 > 154 || (y1 - y2) < 26 || (y1 - y2) > 34 ||
+                x2 < 196 || x2 > 204) {
+            _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                    "doc16 transform translate mismatch: tr=(%d,%d %dx%d) tr0=(%d,%d %dx%d)",
+                    x1, y1, w1, h1, x2, y2, w2, h2);
+            goto done;
+        }
+
+        /* 4. scrollbar-width:none & ::-webkit-scrollbar{display:none} hide chrome. */
+        if (!compat1396_rect(doc16, "b16_sb1", &x1, &y1, &w1, &h1) ||
+                h1 < 28 || h1 > 32) {
+            _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                    "doc16 scrollbar-width:none box height inflated: h=%d (expected 30)", h1);
+            goto done;
+        }
+        px_c = GetPixel(dc, x1 + 60, y1 + h1 - 3);
+        if (GetGValue(px_c) < 180 || GetRValue(px_c) > 40 || GetBValue(px_c) > 40) {
+            _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                    "doc16 scrollbar-width:none painted chrome at (%d,%d): 0x%06lx",
+                    x1 + 60, y1 + h1 - 3, (unsigned long) px_c);
+            goto done;
+        }
+        if (!compat1396_rect(doc16, "b16_sb2", &x2, &y2, &w2, &h2) ||
+                h2 < 28 || h2 > 32) {
+            _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                    "doc16 webkit-scrollbar:none box height inflated: h=%d (expected 30)", h2);
+            goto done;
+        }
+        px_c = GetPixel(dc, x2 + 60, y2 + h2 - 3);
+        if (GetGValue(px_c) < 180 || GetRValue(px_c) > 40 || GetBValue(px_c) > 40) {
+            _snprintf(g_compat1396_error, sizeof(g_compat1396_error) - 1,
+                    "doc16 webkit-scrollbar:none painted chrome at (%d,%d): 0x%06lx",
+                    x2 + 60, y2 + h2 - 3, (unsigned long) px_c);
+            goto done;
+        }
+    }
+
     ok = 1;
 
 done:
@@ -2422,6 +2583,7 @@ done:
     if (bmp != NULL) { DeleteObject(bmp); }
     if (dc != NULL) { DeleteDC(dc); }
     if (screen != NULL) { ReleaseDC(NULL, screen); }
+    if (doc16 != NULL) { PCore_FreeDocument(doc16); }
     if (doc15 != NULL) { PCore_FreeDocument(doc15); }
     if (doc14 != NULL) { PCore_FreeDocument(doc14); }
     if (doc13 != NULL) { PCore_FreeDocument(doc13); }

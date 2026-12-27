@@ -74,10 +74,10 @@ static int html_redraw_border_radius_px(const css_computed_style *style,
 	if (style == NULL || unit_len_ctx == NULL) {
 		return 0;
 	}
-	if (css_computed_column_rule_width(style, &rval, &runit) !=
-			CSS_COLUMN_RULE_WIDTH_WIDTH) {
+	if (css_computed_column_fill(style) != CSS_COLUMN_FILL_AUTO) {
 		return 0;
 	}
+	css_computed_column_rule_width(style, &rval, &runit);
 	rpx = (int) (FIXTOFLT(css_unit_len2device_px(style, unit_len_ctx,
 			rval, runit)) * scale + 0.5);
 	return (rpx > 0) ? rpx : 0;

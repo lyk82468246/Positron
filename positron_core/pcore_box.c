@@ -274,19 +274,27 @@ static int pcore_is_inline_level(css_computed_style *style, int is_root)
             d == CSS_DISPLAY_INLINE_GRID) ? 1 : 0;
 }
 
-/* NetSurf blockifies an out-of-flow inline into an inline-block. Without this
- * conversion layout_position_absolute() cannot consume the box because its
- * positioning path intentionally excludes BOX_INLINE markers. */
-static int pcore_is_positioned_inline(css_computed_style *style, uint8_t d)
+static int pcore_is_out_of_flow_positioned(css_computed_style *style)
 {
     uint8_t position;
 
-    if (style == NULL || d != CSS_DISPLAY_INLINE) {
+    if (style == NULL) {
         return 0;
     }
     position = css_computed_position(style);
     return (position == CSS_POSITION_ABSOLUTE ||
             position == CSS_POSITION_FIXED) ? 1 : 0;
+}
+
+/* NetSurf blockifies an out-of-flow inline into an inline-block. Without this
+ * conversion layout_position_absolute() cannot consume the box because its
+ * positioning path intentionally excludes BOX_INLINE markers. */
+static int pcore_is_positioned_inline(css_computed_style *style, uint8_t d)
+{
+    if (style == NULL || d != CSS_DISPLAY_INLINE) {
+        return 0;
+    }
+    return pcore_is_out_of_flow_positioned(style);
 }
 
 /* True if display is none (box not generated), or if the element uses the
@@ -2847,14 +2855,6 @@ static void pcore_construct_inline(dom_node *node, css_computed_style *style,
                         if (flt != NULL) {
                             pcore_box_add_child(cont, flt);
                         }
-                    } else if (pcore_is_positioned_inline(cs, d) &&
-                            !pcore_is_visual_button(child, gadget_type)) {
-                        struct box *ib = pcore_construct_block(child, cs, 0,
-                                ctx, stats);
-                        if (ib != NULL) {
-                            ib->type = BOX_INLINE_BLOCK;
-                            pcore_box_add_child(cont, ib);
-                        }
                     } else if (gadget_type != 0) {
                         struct box *gadget;
                         if (pcore_is_visual_button(child, gadget_type)) {
@@ -2866,6 +2866,10 @@ static void pcore_construct_inline(dom_node *node, css_computed_style *style,
                                     ctx, gadget_type);
                         }
                         if (gadget != NULL) {
+                            if (pcore_is_out_of_flow_positioned(cs) &&
+                                    gadget->type == BOX_INLINE) {
+                                gadget->type = BOX_INLINE_BLOCK;
+                            }
                             pcore_box_add_child(cont, gadget);
                         }
                     } else if (pcore_node_name_is(child, "img")) {
@@ -2876,13 +2880,28 @@ static void pcore_construct_inline(dom_node *node, css_computed_style *style,
                                     ctx);
                         }
                         if (img != NULL) {
+                            if (pcore_is_out_of_flow_positioned(cs) &&
+                                    img->type == BOX_INLINE) {
+                                img->type = BOX_INLINE_BLOCK;
+                            }
                             pcore_box_add_child(cont, img);
                         }
                     } else if (pcore_node_name_is(child, "svg")) {
                         struct box *svgb = pcore_make_inline_svg_box(child,
                                 cs, ctx, stats);
                         if (svgb != NULL) {
+                            if (pcore_is_out_of_flow_positioned(cs) &&
+                                    svgb->type == BOX_INLINE) {
+                                svgb->type = BOX_INLINE_BLOCK;
+                            }
                             pcore_box_add_child(cont, svgb);
+                        }
+                    } else if (pcore_is_positioned_inline(cs, d)) {
+                        struct box *ib = pcore_construct_block(child, cs, 0,
+                                ctx, stats);
+                        if (ib != NULL) {
+                            ib->type = BOX_INLINE_BLOCK;
+                            pcore_box_add_child(cont, ib);
                         }
                     } else if (d == CSS_DISPLAY_INLINE_FLEX ||
                             d == CSS_DISPLAY_FLEX ||
@@ -3025,19 +3044,6 @@ static void pcore_construct_block_children(dom_node *parent_node,
                         if (flt != NULL) {
                             pcore_box_add_child(inline_cont, flt);
                         }
-                    } else if (pcore_is_positioned_inline(cs, d) &&
-                            !pcore_is_visual_button(child, gadget_type)) {
-                        struct box *ib;
-                        if (inline_cont == NULL) {
-                            inline_cont = pcore_box_new(BOX_INLINE_CONTAINER,
-                                    NULL, ctx);
-                            pcore_box_add_child(box, inline_cont);
-                        }
-                        ib = pcore_construct_block(child, cs, 0, ctx, stats);
-                        if (ib != NULL) {
-                            ib->type = BOX_INLINE_BLOCK;
-                            pcore_box_add_child(inline_cont, ib);
-                        }
                     } else if (gadget_type != 0) {
                         struct box *gadget;
                         if (inline_cont == NULL) {
@@ -3054,29 +3060,65 @@ static void pcore_construct_block_children(dom_node *parent_node,
                                     ctx, gadget_type);
                         }
                         if (gadget != NULL) {
+                            if (pcore_is_out_of_flow_positioned(cs) &&
+                                    gadget->type == BOX_INLINE) {
+                                gadget->type = BOX_INLINE_BLOCK;
+                            }
                             pcore_box_add_child(inline_cont, gadget);
                         }
                     } else if (pcore_node_name_is(child, "img")) {
-                        struct box *img;
-                        if (inline_cont == NULL) {
-                            inline_cont = pcore_box_new(BOX_INLINE_CONTAINER,
-                                    NULL, ctx);
-                            pcore_box_add_child(box, inline_cont);
-                        }
-                        img = pcore_make_cached_image_box(child, cs, ctx,
-                                stats);
-                        if (img == NULL) {
-                            img = pcore_make_image_fallback_box(child, cs,
-                                    ctx);
-                        }
+                        struct box *img = pcore_make_cached_image_box(child,
+                                cs, ctx, stats);
+                        int as_block = (d == CSS_DISPLAY_BLOCK ||
+                                pcore_is_out_of_flow_positioned(cs));
                         if (img != NULL) {
-                            pcore_box_add_child(inline_cont, img);
+                            if (as_block) {
+                                inline_cont = NULL;
+                                img->type = BOX_BLOCK;
+                                pcore_box_add_child(box, img);
+                            } else {
+                                if (inline_cont == NULL) {
+                                    inline_cont = pcore_box_new(
+                                            BOX_INLINE_CONTAINER, NULL, ctx);
+                                    pcore_box_add_child(box, inline_cont);
+                                }
+                                pcore_box_add_child(inline_cont, img);
+                            }
+                        } else {
+                            struct box *fb = pcore_make_image_fallback_box(
+                                    child, cs, ctx);
+                            if (as_block) {
+                                struct box *blk = pcore_box_new(BOX_BLOCK,
+                                        cs, ctx);
+                                if (blk != NULL) {
+                                    inline_cont = NULL;
+                                    blk->node = child;
+                                    if (fb != NULL) {
+                                        struct box *ic = pcore_box_new(
+                                                BOX_INLINE_CONTAINER, NULL,
+                                                ctx);
+                                        if (ic != NULL) {
+                                            pcore_box_add_child(ic, fb);
+                                            pcore_box_add_child(blk, ic);
+                                        }
+                                    }
+                                    pcore_box_add_child(box, blk);
+                                }
+                            } else if (fb != NULL) {
+                                if (inline_cont == NULL) {
+                                    inline_cont = pcore_box_new(
+                                            BOX_INLINE_CONTAINER, NULL, ctx);
+                                    pcore_box_add_child(box, inline_cont);
+                                }
+                                pcore_box_add_child(inline_cont, fb);
+                            }
                         }
                     } else if (pcore_node_name_is(child, "svg")) {
                         struct box *svgb = pcore_make_inline_svg_box(child,
                                 cs, ctx, stats);
                         if (svgb != NULL) {
-                            if (d == CSS_DISPLAY_BLOCK) {
+                            if (d == CSS_DISPLAY_BLOCK ||
+                                    pcore_is_out_of_flow_positioned(cs)) {
                                 inline_cont = NULL;
                                 svgb->type = BOX_BLOCK;
                                 pcore_box_add_child(box, svgb);
@@ -3088,6 +3130,18 @@ static void pcore_construct_block_children(dom_node *parent_node,
                                 }
                                 pcore_box_add_child(inline_cont, svgb);
                             }
+                        }
+                    } else if (pcore_is_positioned_inline(cs, d)) {
+                        struct box *ib;
+                        if (inline_cont == NULL) {
+                            inline_cont = pcore_box_new(BOX_INLINE_CONTAINER,
+                                    NULL, ctx);
+                            pcore_box_add_child(box, inline_cont);
+                        }
+                        ib = pcore_construct_block(child, cs, 0, ctx, stats);
+                        if (ib != NULL) {
+                            ib->type = BOX_INLINE_BLOCK;
+                            pcore_box_add_child(inline_cont, ib);
                         }
                     } else if (pcore_is_inline_level(cs, 0)) {
                         if (inline_cont == NULL) {
@@ -5614,6 +5668,85 @@ static void pcore_mask_fixed_auto_hscroll_extent(struct box *box)
     }
 }
 
+static int pcore_resolve_translate_delta(const struct box *box,
+        const css_unit_ctx *unit_len_ctx, char unit_tag, int centi, int is_y)
+{
+    double val;
+    int ref_dim;
+    css_fixed fx;
+    css_unit unit;
+
+    if (centi == 0 || box == NULL) {
+        return 0;
+    }
+    val = (double) centi / 100.0;
+    if (unit_tag == 'p') {
+        if (is_y) {
+            ref_dim = box->border[TOP].width + box->padding[TOP] +
+                    box->height + box->padding[BOTTOM] +
+                    box->border[BOTTOM].width;
+        } else {
+            ref_dim = box->border[LEFT].width + box->padding[LEFT] +
+                    box->width + box->padding[RIGHT] +
+                    box->border[RIGHT].width;
+        }
+        val = (double) ref_dim * val / 100.0;
+        return (int) (val >= 0.0 ? (val + 0.5) : (val - 0.5));
+    }
+    if (box->style == NULL || unit_len_ctx == NULL) {
+        return (int) (val >= 0.0 ? (val + 0.5) : (val - 0.5));
+    }
+    fx = FLTTOFIX((float) val);
+    if (unit_tag == 'r') {
+        unit = CSS_UNIT_REM;
+    } else if (unit_tag == 'e') {
+        unit = CSS_UNIT_EM;
+    } else {
+        unit = CSS_UNIT_PX;
+    }
+    return FIXTOINT(css_unit_len2device_px(box->style, unit_len_ctx,
+            fx, unit));
+}
+
+/* Apply bounded static CSS transform: translate/translateX/translateY/
+ * translate3d offsets encoded via counter-increment:__ptx<u1>/__pty<u2>. */
+static void pcore_apply_translate_transforms(struct box *box,
+        const css_unit_ctx *unit_len_ctx)
+{
+    struct box *child;
+
+    if (box == NULL) {
+        return;
+    }
+    if (box->parent != NULL && box->style != NULL &&
+            box->type != BOX_TEXT && box->type != BOX_INLINE_END) {
+        const css_computed_counter *entries = NULL;
+        if (css_computed_counter_increment(box->style, &entries) ==
+                CSS_COUNTER_INCREMENT_NAMED && entries != NULL) {
+            int dx = 0;
+            int dy = 0;
+            while (entries->name != NULL) {
+                const char *nm = lwc_string_data(entries->name);
+                size_t nlen = lwc_string_length(entries->name);
+                int raw_v = FIXTOINT(entries->value);
+                if (nlen == 6U && memcmp(nm, "__ptx", 5) == 0) {
+                    dx = pcore_resolve_translate_delta(box, unit_len_ctx,
+                            nm[5], raw_v, 0);
+                } else if (nlen == 6U && memcmp(nm, "__pty", 5) == 0) {
+                    dy = pcore_resolve_translate_delta(box, unit_len_ctx,
+                            nm[5], raw_v, 1);
+                }
+                entries++;
+            }
+            box->x += dx;
+            box->y += dy;
+        }
+    }
+    for (child = box->children; child != NULL; child = child->next) {
+        pcore_apply_translate_transforms(child, unit_len_ctx);
+    }
+}
+
 PCORE_API int PCore_LayoutDocument(HANDLE hDoc, int viewport_w, int viewport_h)
 {
     dom_document *doc = (dom_document *) hDoc;
@@ -5708,6 +5841,7 @@ PCORE_API int PCore_LayoutDocument(HANDLE hDoc, int viewport_w, int viewport_h)
         pcore_mask_fixed_auto_hscroll_extent(tree);
         layout_document(&st->content, viewport_w, viewport_h);
     }
+    pcore_apply_translate_transforms(tree, &st->content.unit_len_ctx);
     stats.settling_ms = GetTickCount() - started;
 
     started = GetTickCount();

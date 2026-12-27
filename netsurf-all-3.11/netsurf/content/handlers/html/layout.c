@@ -1731,7 +1731,8 @@ static void layout_block_add_scrollbar(struct box *box, int which)
 	assert(box->type == BOX_BLOCK && (which == RIGHT || which == BOTTOM));
 
 	if (box->style == NULL || box->parent == NULL ||
-			layout_box_propagates_body_overflow(box))
+			layout_box_propagates_body_overflow(box) ||
+			css_computed_column_span(box->style) == CSS_COLUMN_SPAN_ALL)
 		return;
 
 	overflow_x = css_computed_overflow_x(box->style);
@@ -2964,14 +2965,19 @@ layout_float_find_dimensions(
 	border = box->border;
 	overflow_x = css_computed_overflow_x(style);
 	overflow_y = css_computed_overflow_y(style);
-	scrollbar_width_x =
-			(overflow_x == CSS_OVERFLOW_SCROLL ||
-			 overflow_x == CSS_OVERFLOW_AUTO) ?
-			SCROLLBAR_WIDTH : 0;
-	scrollbar_width_y =
-			(overflow_y == CSS_OVERFLOW_SCROLL ||
-			 overflow_y == CSS_OVERFLOW_AUTO) ?
-			SCROLLBAR_WIDTH : 0;
+	if (css_computed_column_span(style) == CSS_COLUMN_SPAN_ALL) {
+		scrollbar_width_x = 0;
+		scrollbar_width_y = 0;
+	} else {
+		scrollbar_width_x =
+				(overflow_x == CSS_OVERFLOW_SCROLL ||
+				 overflow_x == CSS_OVERFLOW_AUTO) ?
+				SCROLLBAR_WIDTH : 0;
+		scrollbar_width_y =
+				(overflow_y == CSS_OVERFLOW_SCROLL ||
+				 overflow_y == CSS_OVERFLOW_AUTO) ?
+				SCROLLBAR_WIDTH : 0;
+	}
 
 	layout_find_dimensions(unit_len_ctx, available_width, -1, box, style,
 			&width, &height, &max_width, &min_width,
@@ -5184,6 +5190,7 @@ layout_absolute(struct box *box,
 				containing_block->padding[RIGHT];
 		containing_block->height += containing_block->padding[TOP] +
 				containing_block->padding[BOTTOM];
+		available_width = containing_block->width;
 	}
 
 	layout_compute_offsets(&content->unit_len_ctx, box, containing_block,
@@ -5198,6 +5205,13 @@ layout_absolute(struct box *box,
 			&max_width, &min_width, 0, 0,
 			margin, padding, border);
 	box->float_container = NULL;
+
+	if (box->object && !(box->flags & REPLACE_DIM) &&
+			content_get_type(box->object) != CONTENT_HTML &&
+			(width == AUTO || height == AUTO)) {
+		layout_get_object_dimensions(box, &width, &height,
+				min_width, max_width, -1, -1);
+	}
 
 	/* 10.3.7 */
 	NSLOG(layout, DEBUG,

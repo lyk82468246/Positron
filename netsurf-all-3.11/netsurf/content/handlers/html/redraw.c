@@ -828,10 +828,13 @@ static int html_redraw_border_radius_px(const css_computed_style *style,
 	if (style == NULL || unit_len_ctx == NULL) {
 		return 0;
 	}
-	if (css_computed_column_rule_width(style, &rval, &runit) !=
-			CSS_COLUMN_RULE_WIDTH_WIDTH) {
+	/* border-radius is carried via column-fill:auto + column-rule-width:<r>.
+	 * Unset boxes keep initial column-fill:balance (column-rule-width alone
+	 * maps initial MEDIUM to 2px in libcss, which would round every box). */
+	if (css_computed_column_fill(style) != CSS_COLUMN_FILL_AUTO) {
 		return 0;
 	}
+	css_computed_column_rule_width(style, &rval, &runit);
 	rpx = (int) (FIXTOFLT(css_unit_len2device_px(style, unit_len_ctx,
 			rval, runit)) * scale + 0.5);
 	return (rpx > 0) ? rpx : 0;
@@ -2290,9 +2293,11 @@ bool html_redraw_box(const html_content *html, struct box *box,
 			return false;
 	}
 
-	/* scrollbars */
+	/* scrollbars (suppressed when author specifies scrollbar-width:none or
+	 * ::-webkit-scrollbar{display:none}, encoded via column-span:all) */
 	if (((box->style && box->type != BOX_BR &&
 	      box->type != BOX_TABLE && box->type != BOX_INLINE &&
+	      css_computed_column_span(box->style) != CSS_COLUMN_SPAN_ALL &&
 	      (box->gadget == NULL || box->gadget->type != GADGET_TEXTAREA) &&
 	      (overflow_x == CSS_OVERFLOW_SCROLL ||
 	       overflow_x == CSS_OVERFLOW_AUTO ||

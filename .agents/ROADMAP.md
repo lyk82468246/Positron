@@ -214,7 +214,7 @@ Browser 的默认页面 JS 预算维持 `1.5 MiB`，应用级/上限已借 `0x42
 
 #### Performance. 全栈性能改进纵切
 
-**状态：Waves 1–3、Phase 4–6、Core CSS 缓存（`TEST 1393`）、四大 `0x42000000+` 池、JS 6 MiB/加固、`WM_HIBERNATE`、CSS Grid、WebP/懒图/超时、`object-fit`/`background-size`/SVG `fill`、旧版 Flexbox、内联变量与特指度/伪图、`flex` 简写、百分比高图居中、WM6 >4× PNG 回退、v8 视口缩放、渲染批（Flex §4.5、`PCore_TextInputHasBorder`、`sr-only`、`display:contents`、`aspect-ratio`、`border-radius`）与 CSS 命中层叠/输入滚动条 Auto DPI 稳态（`TEST 1396 doc15`）已落地并过四配置与 Win32 25/25 回归。** 下一步真机复测新版 Release CAB 输入与表单提交，并评估非对称圆角/`position:sticky` 与真机触摸旋转，见 [性能路线图](../docs/PERFORMANCE_PLAN.md)。
+**状态：Waves 1–3、Phase 4–6、CSS 缓存（`TEST 1393`）、四大 `0x42000000+` 池、JS 6 MiB/加固、`WM_HIBERNATE`、现代布局/视觉批（Grid、WebP/懒图、`object-fit`/`background-size`/SVG `fill`、旧版 Flexbox、`display:contents`、`aspect-ratio`、`border-radius` 精确载体、绝对定位图像、静态 `translate*`、滚动条隐藏、CSS 命中层叠与输入/DPI 稳态，`TEST 1396 doc16`）已落地并过四配置与 Win32 25/25 + SVG 7/7 回归。** 下一步继续以 Win32 `--headless` 实站对照排查高频渲染缺口，评估单边圆角/`box-shadow`/`position:sticky` 与真机触摸旋转，见 [性能路线图](../docs/PERFORMANCE_PLAN.md)。
 
 #### Engineering. WM/CE 工程基建与 VS2008 Win32 双目标敏捷迭代
 
@@ -588,7 +588,7 @@ live collection、MutationObserver、Range/Selection、shadow DOM、worker/modul
 
 ### Layout、绘制与字体
 
-- 用真实页面（配合 Win32 x86 同画幅/同 UA Edge 对照）优先修复严重错位、内容不可达、错误滚动和交互几何；不做脱离语料的全面 CSS 扩张。当前已补齐浮动、表现属性、`<br>`、实体合并、`gdi_font_split`、隐藏/`0x0` 表单抑制、`mask-image` 回退、`body` 溢出视口传播、无 `alt` 静默、文档/块级 CSS 变量、Color 4 `rgb/hsl`、`calc/min/max/clamp`、`@layer`/正向 `@supports` 解包、`:is()/:where()` 展平、LTR 逻辑属性、`-webkit-line-clamp`、离屏 `transform` 抽屉隐藏、Flex `justify-content`/`align-content`/`gap`/列交叉轴隔离、`BOX_FLEX`/`BOX_TABLE` 外边距隔离、512 KiB 样式缓存与内联 `<svg>`（`TEST1396`）；后续待取证方向：有限 CSS Grid、Flex 按钮内文本绘制（`go.dev`）、`position:sticky`/`border-radius` 及资源事务预算策略。
+- 用真实页面（配合 Win32 x86 `--headless` 同画幅 Edge 对照）优先修复严重错位、内容不可达、错误滚动和交互几何，不做脱离语料的全面 CSS 扩张；已落地现代 CSS/布局/渲染能力统一见 [HANDOFF.md](HANDOFF.md) 与 [CAPABILITIES.md](../docs/CAPABILITIES.md)。后续待取证方向：单边 `border-radius`/`box-shadow` 轻近似、Flex 按钮内文本绘制（`go.dev`）、`position:sticky` 及资源事务预算策略。
 - 继续保护 nested overflow 的有限 reveal、坐标换算、layout/paint 资源峰值和失败清理。
 - 多 viewport/DPI 截图应与语义断言分开；字体、触摸和 OEM 视觉进入人工矩阵。
 

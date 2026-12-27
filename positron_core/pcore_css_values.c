@@ -1460,6 +1460,177 @@ static int pcore_prelude_starts_at_word(const char *css, unsigned int start,
     return 1;
 }
 
+static int pcore_split_decl_tokens(const char *s, unsigned int len,
+        pcore_sel_span *out, int max_out, int *out_important);
+
+/* Rewrite `X::-webkit-scrollbar { display:none / width:0 / height:0 }` rules
+ * into `X { column-span:all }` so LibCSS preserves scrollbar-hiding intent on
+ * the parent scroll container without breaking sibling rules. */
+static int pcore_rewrite_webkit_scrollbar_rule(const char *css,
+        unsigned int len, unsigned int seg, unsigned int brace_pos,
+        pcore_value_buffer *out, unsigned int *out_after_close)
+{
+    unsigned int close_pos;
+    unsigned int depth = 1U;
+    int quote = 0;
+    int comment = 0;
+    unsigned int p;
+    int hides_sb = 0;
+    int important = 0;
+    pcore_sel_span sels[32];
+    int nsels;
+    int sidx;
+    int emitted = 0;
+
+    if (!pcore_str_ci_contains(css, seg, brace_pos, "-webkit-scrollbar")) {
+        return 0;
+    }
+    close_pos = brace_pos + 1U;
+    while (close_pos < len && depth > 0U) {
+        char c = css[close_pos];
+        if (comment) {
+            if (c == '*' && close_pos + 1U < len && css[close_pos + 1U] == '/') {
+                comment = 0;
+                close_pos += 2U;
+                continue;
+            }
+            close_pos++;
+            continue;
+        }
+        if (quote != 0) {
+            if (c == '\\' && close_pos + 1U < len) {
+                close_pos += 2U;
+                continue;
+            }
+            if (c == quote) { quote = 0; }
+            close_pos++;
+            continue;
+        }
+        if (c == '/' && close_pos + 1U < len && css[close_pos + 1U] == '*') {
+            comment = 1;
+            close_pos += 2U;
+            continue;
+        }
+        if (c == '\'' || c == '"') { quote = c; close_pos++; continue; }
+        if (c == '{') { depth++; }
+        else if (c == '}') {
+            depth--;
+            if (depth == 0U) { break; }
+        }
+        close_pos++;
+    }
+    if (depth != 0U || close_pos >= len) {
+        return 0;
+    }
+
+    /* Check if the declaration block hides the scrollbar. */
+    p = brace_pos + 1U;
+    while (p < close_pos) {
+        unsigned int dstart;
+        unsigned int dend;
+        unsigned int colon;
+        unsigned int vstart;
+        unsigned int vend;
+        pcore_sel_span tok[2];
+        int ntok;
+        int dimp = 0;
+
+        while (p < close_pos && (pcore_value_space(css[p]) || css[p] == ';')) {
+            p++;
+        }
+        if (p >= close_pos) { break; }
+        dstart = p;
+        dend = dstart;
+        while (dend < close_pos && css[dend] != ';') { dend++; }
+        colon = dstart;
+        while (colon < dend && css[colon] != ':') { colon++; }
+        if (colon < dend) {
+            unsigned int nend = colon;
+            while (nend > dstart && pcore_value_space(css[nend - 1U])) {
+                nend--;
+            }
+            vstart = colon + 1U;
+            vend = dend;
+            ntok = pcore_split_decl_tokens(css + vstart, vend - vstart,
+                    tok, 2, &dimp);
+            if (ntok == 1) {
+                const char *tv = css + vstart + tok[0].start;
+                unsigned int tl = tok[0].len;
+                if (nend - dstart == 7U &&
+                        pcore_value_ci_word(css, nend, dstart, "display", 7U) &&
+                        tl == 4U &&
+                        pcore_value_ci_word(tv, tl, 0U, "none", 4U)) {
+                    hides_sb = 1;
+                    if (dimp) { important = 1; }
+                } else if (((nend - dstart == 5U &&
+                             pcore_value_ci_word(css, nend, dstart, "width", 5U)) ||
+                            (nend - dstart == 6U &&
+                             pcore_value_ci_word(css, nend, dstart, "height", 6U)))) {
+                    unsigned int np = 0;
+                    double v = 1.0;
+                    if (pcore_value_number(tv, tl, &np, &v) && v == 0.0) {
+                        hides_sb = 1;
+                        if (dimp) { important = 1; }
+                    }
+                }
+            }
+        }
+        p = dend + 1U;
+    }
+    if (!hides_sb) {
+        return 0;
+    }
+
+    nsels = pcore_split_top_commas(css + seg, brace_pos - seg, sels, 32);
+    if (nsels <= 0) {
+        return 0;
+    }
+    for (sidx = 0; sidx < nsels; sidx++) {
+        const char *sel = css + seg + sels[sidx].start;
+        unsigned int slen = sels[sidx].len;
+        unsigned int strip_end = 0U;
+
+        if (slen > 19U && sel[slen - 19U] == ':' && sel[slen - 18U] == ':' &&
+                pcore_value_ci_word(sel, slen, slen - 17U,
+                        "-webkit-scrollbar", 17U)) {
+            strip_end = slen - 19U;
+        } else if (slen > 18U && sel[slen - 18U] == ':' &&
+                pcore_value_ci_word(sel, slen, slen - 17U,
+                        "-webkit-scrollbar", 17U)) {
+            strip_end = slen - 18U;
+        } else {
+            continue;
+        }
+        while (strip_end > 0U && pcore_value_space(sel[strip_end - 1U])) {
+            strip_end--;
+        }
+        if (strip_end == 0U) {
+            continue;
+        }
+        if (emitted > 0 && !pcore_value_append(out, ",", 1U)) {
+            return -1;
+        }
+        if (!pcore_value_append(out, sel, strip_end)) {
+            return -1;
+        }
+        emitted++;
+    }
+    if (emitted == 0) {
+        return 0;
+    }
+    if (important) {
+        if (!pcore_value_append(out, "{column-span:all !important}", 28U)) {
+            return -1;
+        }
+    } else {
+        if (!pcore_value_append(out, "{column-span:all}", 17U)) {
+            return -1;
+        }
+    }
+    *out_after_close = close_pos + 1U;
+    return 1;
+}
+
 char *pcore_css_compat_structure(const char *css, unsigned int len,
         unsigned int *out_len)
 {
@@ -1484,7 +1655,8 @@ char *pcore_css_compat_structure(const char *css, unsigned int len,
             !pcore_str_ci_contains(css, 0U, len, "@supports") &&
             !pcore_str_ci_contains(css, 0U, len, "@property") &&
             !pcore_str_ci_contains(css, 0U, len, ":is(") &&
-            !pcore_str_ci_contains(css, 0U, len, ":where(")) {
+            !pcore_str_ci_contains(css, 0U, len, ":where(") &&
+            !pcore_str_ci_contains(css, 0U, len, "-webkit-scrollbar")) {
         return NULL;
     }
     limit = (unsigned long) len * 4UL + 8192UL;
@@ -1627,6 +1799,19 @@ char *pcore_css_compat_structure(const char *css, unsigned int len,
                         return NULL;
                     }
                 } else {
+                    unsigned int sb_next = 0;
+                    int sb_rc = pcore_rewrite_webkit_scrollbar_rule(css, len,
+                            seg, i, &out, &sb_next);
+                    if (sb_rc < 0) {
+                        free(out.data);
+                        return NULL;
+                    }
+                    if (sb_rc > 0) {
+                        conversions++;
+                        i = sb_next;
+                        seg = sb_next;
+                        continue;
+                    }
                     mode = 0U;
                     if (pcore_flatten_is_where_prelude(css + seg, i - seg,
                             &out)) {
@@ -2075,10 +2260,54 @@ static int pcore_value_rewrite_line_clamp(const char *css, unsigned int len,
     return 1;
 }
 
+/* Parse a single translate component (<number>[%|px|rem|em] or 0) into a
+ * 1-char unit tag ('p','l','r','e') and centi-units (fits LibCSS 22.10 fixed). */
+static int pcore_parse_translate_arg(const char *s, unsigned int len,
+        char *out_unit, long *out_centi)
+{
+    unsigned int p = 0;
+    double v = 0.0;
+    long m;
+
+    if (len == 0U) {
+        return 0;
+    }
+    if (!pcore_value_signed_number(s, len, &p, &v)) {
+        return 0;
+    }
+    if (p == len) {
+        if (v != 0.0) {
+            return 0;
+        }
+        *out_unit = 'l';
+        *out_centi = 0L;
+        return 1;
+    }
+    if (len - p == 1U && s[p] == '%') {
+        *out_unit = 'p';
+    } else if (len - p == 2U && s[p] == 'p' && s[p + 1U] == 'x') {
+        *out_unit = 'l';
+    } else if (len - p == 3U && s[p] == 'r' && s[p + 1U] == 'e' &&
+            s[p + 2U] == 'm') {
+        *out_unit = 'r';
+    } else if (len - p == 2U && s[p] == 'e' && s[p + 1U] == 'm') {
+        *out_unit = 'e';
+    } else {
+        return 0;
+    }
+    if (v > 10000.0) { v = 10000.0; }
+    if (v < -10000.0) { v = -10000.0; }
+    m = (long) (v >= 0.0 ? (v * 100.0 + 0.5) : (v * 100.0 - 0.5));
+    *out_centi = m;
+    return 1;
+}
+
 /* Map exact off-screen hide transforms (closed mobile navigation drawers such
  * as transform:translateX(100%)/translateX(-100%)/scale(0)) to
- * visibility:hidden, and exact drawer-open translateX(0)/translateY(0) back to
- * visibility:visible. Never called inside @keyframes. */
+ * visibility:hidden, drawer-open translateX(0)/translateY(0) back to
+ * visibility:visible, and static translate/translateX/translateY/translate3d
+ * offsets to counter-increment:__ptx<u1> <m1> __pty<u2> <m2>.
+ * Never called inside @keyframes. */
 static int pcore_value_rewrite_transform(const char *css, unsigned int len,
         unsigned int pos, char *rep, unsigned int rep_cap,
         unsigned int *rep_len, unsigned int *out_close)
@@ -2092,7 +2321,7 @@ static int pcore_value_rewrite_transform(const char *css, unsigned int len,
     pcore_sel_span tok[2];
     int ntok;
     int important = 0;
-    char norm[64];
+    char norm[96];
     unsigned int nlen = 0;
     const char *vis = NULL;
     int wrote;
@@ -2163,11 +2392,104 @@ static int pcore_value_rewrite_transform(const char *css, unsigned int len,
             strcmp(norm, "translatey(0px)") == 0 ||
             strcmp(norm, "translatey(0%)") == 0) {
         vis = "visible";
+    } else if (strcmp(norm, "none") == 0) {
+        wrote = _snprintf(rep, rep_cap - 1U,
+                important ? "counter-increment:none!important"
+                          : "counter-increment:none");
+        rep[rep_cap - 1U] = '\0';
+        if (wrote <= 0 || (unsigned int) wrote >= rep_cap) {
+            return 0;
+        }
+        *rep_len = (unsigned int) wrote;
+        *out_close = vend - 1U;
+        return 1;
+    } else if (nlen > 10U && norm[nlen - 1U] == ')') {
+        const char *args = NULL;
+        unsigned int alen = 0;
+        int kind = 0; /* 1=translate, 2=translatex, 3=translatey, 4=translate3d */
+        char ux = 'l';
+        char uy = 'l';
+        long mx = 0L;
+        long my = 0L;
+
+        if (nlen > 12U && memcmp(norm, "translate3d(", 12) == 0) {
+            kind = 4; args = norm + 12; alen = nlen - 13U;
+        } else if (nlen > 11U && memcmp(norm, "translatex(", 11) == 0) {
+            kind = 2; args = norm + 11; alen = nlen - 12U;
+        } else if (nlen > 11U && memcmp(norm, "translatey(", 11) == 0) {
+            kind = 3; args = norm + 11; alen = nlen - 12U;
+        } else if (nlen > 10U && memcmp(norm, "translate(", 10) == 0) {
+            kind = 1; args = norm + 10; alen = nlen - 11U;
+        }
+        if (kind != 0 && alen > 0U) {
+            const char *c1 = (const char *) memchr(args, ',', alen);
+            int ok = 0;
+            if (kind == 2 && c1 == NULL) {
+                ok = pcore_parse_translate_arg(args, alen, &ux, &mx);
+            } else if (kind == 3 && c1 == NULL) {
+                ok = pcore_parse_translate_arg(args, alen, &uy, &my);
+            } else if (kind == 1) {
+                if (c1 == NULL) {
+                    ok = pcore_parse_translate_arg(args, alen, &ux, &mx);
+                } else {
+                    unsigned int l1 = (unsigned int) (c1 - args);
+                    unsigned int rlen = alen - l1 - 1U;
+                    if (memchr(c1 + 1, ',', rlen) == NULL) {
+                        ok = pcore_parse_translate_arg(args, l1, &ux, &mx) &&
+                             pcore_parse_translate_arg(c1 + 1, rlen, &uy, &my);
+                    }
+                }
+            } else if (kind == 4 && c1 != NULL) {
+                unsigned int l1 = (unsigned int) (c1 - args);
+                unsigned int rlen = alen - l1 - 1U;
+                const char *c2 = (const char *) memchr(c1 + 1, ',', rlen);
+                if (c2 != NULL) {
+                    unsigned int l2 = (unsigned int) (c2 - (c1 + 1));
+                    ok = pcore_parse_translate_arg(args, l1, &ux, &mx) &&
+                         pcore_parse_translate_arg(c1 + 1, l2, &uy, &my);
+                }
+            }
+            if (ok) {
+                if (mx == 0L && my == 0L) {
+                    wrote = _snprintf(rep, rep_cap - 1U,
+                            important ? "counter-increment:none!important"
+                                      : "counter-increment:none");
+                } else if (mx != 0L && my != 0L) {
+                    wrote = _snprintf(rep, rep_cap - 1U,
+                            important ? "counter-increment:__ptx%c %ld __pty%c %ld!important"
+                                      : "counter-increment:__ptx%c %ld __pty%c %ld",
+                            ux, mx, uy, my);
+                } else if (mx != 0L) {
+                    wrote = _snprintf(rep, rep_cap - 1U,
+                            important ? "counter-increment:__ptx%c %ld!important"
+                                      : "counter-increment:__ptx%c %ld",
+                            ux, mx);
+                } else {
+                    wrote = _snprintf(rep, rep_cap - 1U,
+                            important ? "counter-increment:__pty%c %ld!important"
+                                      : "counter-increment:__pty%c %ld",
+                            uy, my);
+                }
+                rep[rep_cap - 1U] = '\0';
+                if (wrote > 0 && (unsigned int) wrote < rep_cap) {
+                    *rep_len = (unsigned int) wrote;
+                    *out_close = vend - 1U;
+                    return 1;
+                }
+            }
+        }
+        return 0;
     } else {
         return 0;
     }
-    wrote = _snprintf(rep, rep_cap - 1U,
-            important ? "visibility:%s!important" : "visibility:%s", vis);
+    if (strcmp(vis, "visible") == 0) {
+        wrote = _snprintf(rep, rep_cap - 1U,
+                important ? "visibility:visible!important;counter-increment:none!important"
+                          : "visibility:visible;counter-increment:none");
+    } else {
+        wrote = _snprintf(rep, rep_cap - 1U,
+                important ? "visibility:%s!important" : "visibility:%s", vis);
+    }
     rep[rep_cap - 1U] = '\0';
     if (wrote <= 0 || (unsigned int) wrote >= rep_cap) {
         return 0;
@@ -3851,15 +4173,16 @@ static int pcore_value_rewrite_visual_compat(const char *css, unsigned int len,
                 }
             } else if (np < l0 && l0 < sizeof(rad_buf)) {
                 unsigned int ulen = l0 - np;
-                if ((ulen == 2U && (pcore_value_ci_word(t0, l0, np, "px", 2U) ||
-                        pcore_value_ci_word(t0, l0, np, "em", 2U) ||
-                        pcore_value_ci_word(t0, l0, np, "pt", 2U) ||
-                        pcore_value_ci_word(t0, l0, np, "cm", 2U) ||
-                        pcore_value_ci_word(t0, l0, np, "mm", 2U) ||
-                        pcore_value_ci_word(t0, l0, np, "in", 2U) ||
-                        pcore_value_ci_word(t0, l0, np, "vw", 2U) ||
-                        pcore_value_ci_word(t0, l0, np, "vh", 2U))) ||
-                    (ulen == 3U && pcore_value_ci_word(t0, l0, np, "rem", 3U))) {
+                const char *u = t0 + np;
+                if ((ulen == 2U && (pcore_value_ci_word(u, ulen, 0U, "px", 2U) ||
+                        pcore_value_ci_word(u, ulen, 0U, "em", 2U) ||
+                        pcore_value_ci_word(u, ulen, 0U, "pt", 2U) ||
+                        pcore_value_ci_word(u, ulen, 0U, "cm", 2U) ||
+                        pcore_value_ci_word(u, ulen, 0U, "mm", 2U) ||
+                        pcore_value_ci_word(u, ulen, 0U, "in", 2U) ||
+                        pcore_value_ci_word(u, ulen, 0U, "vw", 2U) ||
+                        pcore_value_ci_word(u, ulen, 0U, "vh", 2U))) ||
+                    (ulen == 3U && pcore_value_ci_word(u, ulen, 0U, "rem", 3U))) {
                     memcpy(rad_buf, t0, l0);
                     rad_buf[l0] = '\0';
                 } else {
@@ -3870,7 +4193,56 @@ static int pcore_value_rewrite_visual_compat(const char *css, unsigned int len,
             }
         }
         if (rad_buf[0] == '\0') { return 0; }
-        n = _snprintf(out, out_cap - 1U, "column-rule-width:%s%s", rad_buf,
+        if (strcmp(rad_buf, "0px") == 0) {
+            n = _snprintf(out, out_cap - 1U,
+                    important ? "column-fill:balance !important;column-rule-width:0px !important"
+                              : "column-fill:balance;column-rule-width:0px");
+        } else {
+            n = _snprintf(out, out_cap - 1U,
+                    important ? "column-fill:auto !important;column-rule-width:%s !important"
+                              : "column-fill:auto;column-rule-width:%s",
+                    rad_buf);
+        }
+        if (n <= 0 || (unsigned int) n >= out_cap) { return 0; }
+        out[n] = '\0';
+        *out_len = (unsigned int) n;
+        *out_close = vend - 1U;
+        return 1;
+    }
+
+    /* scrollbar-width: none / -ms-overflow-style: none -> column-span:all */
+    if (pcore_value_ci_word(css, len, i, "scrollbar-width", 15U) ||
+            pcore_value_ci_word(css, len, i, "-ms-overflow-style", 18U)) {
+        unsigned int plen = (css[i] == '-') ? 18U : 15U;
+        pcore_sel_span toks[2];
+        int ntoks;
+        const char *mapped = NULL;
+        int n;
+
+        p = i + plen;
+        while (p < len && pcore_value_space(css[p])) { p++; }
+        if (p >= len || css[p] != ':') { return 0; }
+        p++;
+        while (p < len && pcore_value_space(css[p])) { p++; }
+        vend = p;
+        while (vend < len && css[vend] != ';' && css[vend] != '}') { vend++; }
+        ntoks = pcore_split_decl_tokens(css + p, vend - p, toks, 2, &important);
+        if (ntoks != 1) { return 0; }
+        if (toks[0].len == 4U &&
+                pcore_value_ci_word(css + p + toks[0].start, 4U, 0U,
+                        "none", 4U)) {
+            mapped = "all";
+        } else if ((toks[0].len == 4U &&
+                    pcore_value_ci_word(css + p + toks[0].start, 4U, 0U,
+                            "auto", 4U)) ||
+                   (toks[0].len == 4U &&
+                    pcore_value_ci_word(css + p + toks[0].start, 4U, 0U,
+                            "thin", 4U))) {
+            mapped = "none";
+        } else {
+            return 0;
+        }
+        n = _snprintf(out, out_cap - 1U, "column-span:%s%s", mapped,
                 important ? " !important" : "");
         if (n <= 0 || (unsigned int) n >= out_cap) { return 0; }
         out[n] = '\0';
@@ -4171,7 +4543,10 @@ char *pcore_css_compat_values(const char *css, unsigned int len,
                      (css[scan + 3U] == 'b' || css[scan + 3U] == 'B')) ||
                     ((css[scan + 1U] == 'm' || css[scan + 1U] == 'M') &&
                      (css[scan + 2U] == 'o' || css[scan + 2U] == 'O') &&
-                     (css[scan + 3U] == 'z' || css[scan + 3U] == 'Z')))) {
+                     (css[scan + 3U] == 'z' || css[scan + 3U] == 'Z')) ||
+                    ((css[scan + 1U] == 'm' || css[scan + 1U] == 'M') &&
+                     (css[scan + 2U] == 's' || css[scan + 2U] == 'S') &&
+                     css[scan + 3U] == '-'))) {
                 has_fn = 1;
                 break;
             }
@@ -4255,6 +4630,12 @@ char *pcore_css_compat_values(const char *css, unsigned int len,
                      (css[scan + 3U] == 'e' || css[scan + 3U] == 'E') &&
                      (css[scan + 4U] == 'c' || css[scan + 4U] == 'C') &&
                      (css[scan + 5U] == 't' || css[scan + 5U] == 'T')) ||
+                    ((ch == 's' || ch == 'S') &&
+                     (css[scan + 1U] == 'c' || css[scan + 1U] == 'C') &&
+                     (css[scan + 2U] == 'r' || css[scan + 2U] == 'R') &&
+                     (css[scan + 3U] == 'o' || css[scan + 3U] == 'O') &&
+                     (css[scan + 4U] == 'l' || css[scan + 4U] == 'L') &&
+                     (css[scan + 5U] == 'l' || css[scan + 5U] == 'L')) ||
                     (scan + 7U < len &&
                      (ch == 'c' || ch == 'C') &&
                      (css[scan + 1U] == 'o' || css[scan + 1U] == 'O') &&
