@@ -2821,7 +2821,7 @@ void AppScript_BindSettings(AppScriptContext *context, AppSettingsStore *store,
 int AppScript_BindRuntime(AppScriptContext *context, AppRuntimeApp *app,
         unsigned long tab_id, unsigned long generation)
 {
-    if (!AppRuntimeApp_HasServices(app) && AppRuntimeApp_ApiVersion(app) != 2) return 0;
+    if (!AppRuntimeApp_HasServices(app) && AppRuntimeApp_ApiVersion(app) < PRUNTIME_API_VERSION_2) return 0;
     if (AppRuntimeApp_State(app) != APP_RUNTIME_READY &&
             AppRuntimeApp_State(app) != APP_RUNTIME_OPEN) return 1;
     if (context == NULL || !context->bootstrap_pending || context->runtime_bound ||
@@ -2836,6 +2836,11 @@ void AppScript_RevokeRuntime(AppScriptContext *context)
     if (context == NULL || !context->runtime_bound) return;
     context->runtime_bound = 0;
     AppRuntimeServices_Revoke(&context->runtime_services);
+}
+
+AppRuntimeServices *AppScript_RuntimeServices(AppScriptContext *context)
+{
+    return context && context->runtime_bound ? &context->runtime_services : NULL;
 }
 
 void AppScript_RevokeSettings(AppScriptContext *context)

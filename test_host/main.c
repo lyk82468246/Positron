@@ -189,6 +189,8 @@ extern const char *test1341_browser_service_last_error(void);
 extern BOOL test1399_browser_service_v2_contract(void);
 extern BOOL test1400_runtime_v2_and_budgets_contract(void);
 extern const char *test1400_runtime_v2_and_budgets_last_error(void);
+extern BOOL test_runtime_v3_launch_mode(void);
+extern const char *test1401_runtime_v3_last_error(void);
 extern const char *test1399_browser_service_v2_last_error(void);
 extern BOOL test1342_http_stream_contract(void);
 extern BOOL test1398_http_stream_request_contract(void);
@@ -1540,7 +1542,7 @@ static BOOL test1395_image_arena_guarded(void)
     return ok;
 }
 
-#define TEST_MAX_NUMBER 1400
+#define TEST_MAX_NUMBER 1401
 #define TEST_COMPLETION_BEEP_NUMBER 999
 
 /* The Browser native-EDIT transaction stores input data in a bounded
@@ -118768,6 +118770,11 @@ static int run_configured_tests(const unsigned char *selected,
             ok = test1400_runtime_v2_and_budgets_contract();
             if (ok) { show_info(L"TEST 1400 OK", "Runtime v2 permissions, heap queues, SQL and atomic HTML budgets passed."); }
             else { show_error(L"TEST 1400 FAIL", test1400_runtime_v2_and_budgets_last_error()); }
+            break;
+        case 1401:
+            ok = test_runtime_v3_launch_mode();
+            if (ok) { show_info(L"TEST 1401 OK", "Runtime v3 launch modes, icons and standalone lifecycle passed."); }
+            else { show_error(L"TEST 1401 FAIL", test1401_runtime_v3_last_error()); }
             break;
         case 1342:
             ok = test1342_http_stream_contract();

@@ -96,7 +96,7 @@ For INI modes, automated vs. manual verification, and rolling pre-release channe
 | `positron_cab/` | VS2008 Smart Device CAB deployment project |
 | `assets/` | Official icons (`assets/icons/`: Positron & `.pxi` SVG/ICO) and bundled fonts (`assets/fonts/`) |
 | `test_host/` | Regression harness, device fixtures, and example consumer |
-| `positron_app/examples/` | Pure-resource `.pxi` app examples ([`notes`](positron_app/examples/notes/README.md) v1, [`chatbox`](positron_app/examples/chatbox/README.md) v2) |
+| `positron_app/examples/` | Pure-resource `.pxi` app examples ([`notes`](positron_app/examples/notes/README.md) v1 tab mode, [`chatbox`](positron_app/examples/chatbox/README.md) v3 standalone window mode) |
 | `samples/` | Standalone DLL consumer examples |
 | `compat/` | WinCE / VS2008 missing CRT and C99 compatibility shims |
 | `netsurf-all-3.11/` | Pinned NetSurf and supporting library sources |

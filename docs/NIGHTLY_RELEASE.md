@@ -42,7 +42,7 @@ fixtures\...
 ## 四种测试方式
 
 - **ARMV4I ZIP** 的 `test_host.ini` 默认由脚本从 `test_host/main.c` 的 `run_configured_tests` 动态生成全部可自动运行编号（`auto=1`、`javascript=0`，补上 `7b` 与 `999`），并自动排除明确标记为 `manual-only` 的编号（如 TEST232、TEST263、TEST1310）。
-- **Win32 x86 ZIP** 的 `test_host.ini` 默认使用已验证的桌面宿主回归集合（`auto=1`、`javascript=1`，含 `TEST 1397` 加速插件与 `TEST 1398`–`1400` 流式/服务 v2 合同），可直接双击或命令行运行 `test_host.exe` 完成宿主机自检。
+- **Win32 x86 ZIP** 的 `test_host.ini` 默认使用已验证的桌面宿主回归集合（`auto=1`、`javascript=1`，含 `TEST 1397` 加速插件与 `TEST 1398`–`1401` 流式/服务 v2/v3 双模式合同），可直接双击或命令行运行 `test_host.exe` 完成宿主机自检。
 
 自动模式不弹测试确认框，结果写入同目录的 `test_host.log`，失败会在日志中留下 `ERROR`/`FAIL`。可以直接编辑或移走 INI：
 

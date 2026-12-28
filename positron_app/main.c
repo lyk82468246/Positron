@@ -33,6 +33,9 @@
 #endif
 #include "app_runtime_platform.h"
 #include "app_runtime_app.h"
+#include "app_runtime_icon.h"
+#include "app_runtime_shortcut.h"
+#include "../positron_archive/positron_archive.h"
 #include "app_pxi.h"
 #include "app_settings_store.h"
 #include "app_downloads.h"
@@ -133,6 +136,14 @@ static int g_tab_count;
 static int g_tabs_enabled;
 static int g_tabs_closing;
 static AppRuntimeApp *g_runtime_app;
+static int g_standalone_mode;
+static char g_standalone_id[64];
+static WCHAR g_standalone_title[128]=L"App";
+static HICON g_standalone_small_icon;
+static HICON g_standalone_big_icon;
+static AppRuntimeSoftkeys g_standalone_softkeys;
+static HMENU g_standalone_left_popup;
+static AppRuntimeServices *g_standalone_softkeys_owner;
 static unsigned long g_apps_open_tab;
 static HANDLE g_apps_open_document;
 static int g_apps_redrawing;
@@ -254,6 +265,7 @@ static int g_viewport_scale_override = -1;
 
 #define APP_INSTANCE_SHARED_MAGIC 0x504F5349UL
 #define APP_INSTANCE_COPYDATA_URL 0x504F5331UL
+#define APP_INSTANCE_COPYDATA_APP 0x504F5332UL
 
 typedef struct AppInstanceSharedState {
     DWORD magic;
@@ -542,6 +554,11 @@ static void app_download_prepare_sync(int read_name);
 static void app_download_prepare_tick(void);
 static void app_download_save_post(void);
 static void app_tabs_update_menu(void);
+static int app_standalone_softkeys_apply(void *pw, const AppRuntimeSoftkeys *softkeys);
+static void app_address_refresh(void);
+static int app_probe_startup_pxi_mode(int kind,const char *target,unsigned int *mode,char id[64]);
+static int app_spawn_installed_app(const char *id);
+static int app_handle_instance_app(HWND hwnd,const COPYDATASTRUCT *cds);
 static int app_tabs_select(int slot);
 static int app_tabs_new(void);
 static void app_show_error(AppTextId message);
@@ -562,7 +579,38 @@ static DWORD WINAPI app_uninstall_worker(void *parameter)
                 expected.generation!=job->row.generation ||
                 expected.approval.app_version!=job->row.version)
             job->result=PRUNTIME_STATE;
-        else job->result=AppRuntimeRegistry_Revoke(registry,&expected,NULL,NULL);
+        else {
+            unsigned int mode;
+            char id[64];
+            WCHAR name[128];
+            PRuntimeManifestHandle manifest;
+            PRuntimeManifestInfo info;
+            char json[8192];
+            WCHAR path[1024];
+            HANDLE file;
+            DWORD bytes;
+            name[0]=0; manifest=NULL;
+            (void)app_probe_startup_pxi_mode(APP_RUNTIME_INSTALLED,job->row.id,&mode,id);
+            if(mode==PRUNTIME_LAUNCH_STANDALONE &&
+                    MultiByteToWideChar(CP_UTF8,0,expected.directory,-1,path,1008)) {
+                wcscat(path,L"\\manifest.json");
+                file=CreateFileW(path,GENERIC_READ,FILE_SHARE_READ,NULL,OPEN_EXISTING,0,NULL);
+                if(file!=INVALID_HANDLE_VALUE) {
+                    bytes=0;
+                    if(ReadFile(file,json,sizeof(json),&bytes,NULL) &&
+                            PRuntime_ManifestCreate(json,bytes,&manifest)==PRUNTIME_OK) {
+                        info.size=sizeof(info); info.version=PRUNTIME_VERSION;
+                        if(PRuntime_ManifestGetInfo(manifest,&info)==PRUNTIME_OK)
+                            MultiByteToWideChar(CP_UTF8,0,info.name,-1,name,128);
+                    }
+                    CloseHandle(file);
+                }
+                (void)PRuntime_ManifestClose(&manifest);
+            }
+            job->result=AppRuntimeRegistry_Revoke(registry,&expected,NULL,NULL);
+            if(job->result==PRUNTIME_OK && mode==PRUNTIME_LAUNCH_STANDALONE && name[0])
+                (void)AppRuntimeShortcut_Remove(name,job->row.id,NULL);
+        }
     }
     free(registry);
     return 0;
@@ -885,6 +933,7 @@ static void app_set_status(AppTextId text_id)
 {
     WCHAR wide[APP_WIDE_TEXT_MAX];
 
+    if(g_standalone_mode) { app_address_refresh(); return; }
     if (g_window == NULL) {
         return;
     }
@@ -901,6 +950,7 @@ static void app_navigation_loading_render(AppNavigationRequest *request)
 {
     LONG phase;
 
+    if(g_standalone_mode) { app_address_refresh(); return; }
     if (request == NULL || request != g_navigation_request ||
             request->generation != (unsigned long) g_navigation_generation ||
             g_navigation_closing) return;
@@ -939,7 +989,7 @@ static void app_address_refresh(void)
     static WCHAR wide[PCORE_DOCUMENT_TITLE_MAX_BYTES + 1U];
     int bytes;
 
-    if (g_address_bar == NULL) return;
+    if (g_address_bar == NULL && !g_standalone_mode) return;
     AppAddressBar_SetLoading(g_address_bar,
             g_navigation_request != NULL && !g_navigation_closing);
     title[0] = '\0';
@@ -951,11 +1001,16 @@ static void app_address_refresh(void)
     } else {
         AppAddressBar_SetTitle(g_address_bar, L"");
     }
+    if(g_standalone_mode && g_window) {
+        if(title[0]) app_utf8_to_wide(title,wide,sizeof(wide)/sizeof(wide[0]));
+        SetWindowTextW(g_window,title[0] ? wide : g_standalone_title);
+    }
 }
 
 static void app_restore_page_status(void)
 {
     app_address_refresh();
+    if(g_standalone_mode) return;
     if (g_navigation_request != NULL && !g_navigation_closing) {
         app_navigation_loading_render(g_navigation_request);
         return;
@@ -1149,6 +1204,7 @@ static int app_address_height(void)
     int padding;
     int client_height;
 
+    if(g_standalone_mode) return 0;
     font_height = app_address_font_height(g_address);
     if (font_height < 1) {
         /* This is only a pre-control/failure fallback.  The normal path uses
@@ -1259,6 +1315,7 @@ static void app_reposition_controls(HWND hwnd)
     top_offset = app_top_chrome_height();
     address_height = app_address_height();
     width = client.right - client.left;
+    if(g_standalone_mode) { AppAddressBar_SetVisible(g_address_bar,0); return; }
     if (width < 1) {
         width = 1;
     }
@@ -2705,7 +2762,9 @@ static int app_parse_startup_arguments(LPWSTR command_line,
             g_headless_metrics_path[0] != L'\0') && !g_headless_mode) {
         return 1;
     }
-    if (g_headless_mode && g_startup_app_directory[0]) {
+    if (g_headless_mode && g_startup_app_directory[0] &&
+            g_startup_runtime_kind!=APP_RUNTIME_INSTALL_PXI &&
+            g_startup_runtime_kind!=APP_RUNTIME_INSTALL_DIRECTORY) {
         return 1;
     }
     return 0;
@@ -4927,9 +4986,16 @@ static int app_settings_start(HWND hwnd)
         wcscpy(dll, L"\\Windows\\positron_db.dll");
     if (!SetTimer(hwnd, APP_SETTINGS_TIMER_ID, 50, NULL))
         return APP_SETTINGS_PLATFORM_FAILED;
-    rc = AppSettingsStore_Create(dll, database, &g_settings_store);
-    if (rc == APP_SETTINGS_OK) g_downloads = AppDownloads_Create(g_settings_store);
-    g_visits_enabled = rc == APP_SETTINGS_OK;
+    /* Headless installers already bypass the browser-instance mutex; use the
+     * same serialized shared DB admission as standalone applications rather
+     * than failing its exclusive lease while the interactive browser runs. */
+    rc = (g_standalone_mode || (g_headless_mode &&
+            (g_startup_runtime_kind==APP_RUNTIME_INSTALL_PXI ||
+             g_startup_runtime_kind==APP_RUNTIME_INSTALL_DIRECTORY))) ?
+            AppSettingsStore_CreateShared(dll,database,&g_settings_store) :
+            AppSettingsStore_Create(dll, database, &g_settings_store);
+    if (rc == APP_SETTINGS_OK && !g_standalone_mode) g_downloads = AppDownloads_Create(g_settings_store);
+    g_visits_enabled = rc == APP_SETTINGS_OK && !g_standalone_mode;
     if (rc != APP_SETTINGS_OK) KillTimer(hwnd, APP_SETTINGS_TIMER_ID);
 #ifdef _DEBUG
     {
@@ -7510,7 +7576,7 @@ static int app_navigation_advance(HWND hwnd, AppNavigationRequest *request)
                     request->document_candidate, request->url, 1,
                     AppResources_Resolve, request)) ||
                     AppRuntimeApp_HasServices(request->runtime_app) ||
-                    AppRuntimeApp_ApiVersion(request->runtime_app) == 2 ||
+                    AppRuntimeApp_ApiVersion(request->runtime_app) >= PRUNTIME_API_VERSION_2 ||
                     (g_startup_script_armed &&
                     request->generation == g_startup_script_generation &&
                     request->owner_tab_id == g_startup_script_tab_id)) {
@@ -7589,6 +7655,14 @@ static int app_navigation_advance(HWND hwnd, AppNavigationRequest *request)
                 if (request->script_candidate != NULL) {
                     if (AppScript_BindRuntime(request->script_candidate,
                             request->runtime_app, request->owner_tab_id, request->generation)) return -1;
+                    if (g_standalone_mode) {
+                        AppRuntimeServices *services;
+                        services=AppScript_RuntimeServices(request->script_candidate);
+                        if (services) {
+                            services->softkeys_host=app_standalone_softkeys_apply;
+                            services->softkeys_pw=services;
+                        }
+                    }
                     request->commit_stage = APP_NAV_COMMIT_SCRIPT_INIT;
                     return app_navigation_schedule_script(request) == 0 ? 0 : -1;
 #ifdef _DEBUG
@@ -7599,7 +7673,7 @@ static int app_navigation_advance(HWND hwnd, AppNavigationRequest *request)
                 }
             }
             if (AppRuntimeApp_HasServices(request->runtime_app) ||
-                    AppRuntimeApp_ApiVersion(request->runtime_app) == 2) return -1;
+                    AppRuntimeApp_ApiVersion(request->runtime_app) >= PRUNTIME_API_VERSION_2) return -1;
             request->commit_stage = APP_NAV_COMMIT_STYLE;
             continue;
         }
@@ -7641,7 +7715,7 @@ static int app_navigation_advance(HWND hwnd, AppNavigationRequest *request)
                     AppScript_Destroy(request->script_candidate);
                     request->script_candidate = NULL;
                     if (AppRuntimeApp_HasServices(request->runtime_app) ||
-                            AppRuntimeApp_ApiVersion(request->runtime_app) == 2) return -1;
+                            AppRuntimeApp_ApiVersion(request->runtime_app) >= PRUNTIME_API_VERSION_2) return -1;
                     request->commit_stage = APP_NAV_COMMIT_STYLE;
                     break;
                 }
@@ -8321,7 +8395,14 @@ static int app_load_page_from(HWND hwnd, const char *url, int history_mode,
     if (source==APP_NAV_SOURCE_DOCUMENT && g_page_kind==APP_I18N_PAGE_APPS &&
             url && !strncmp(url,"#app-open-",10)) {
         int i;
+        unsigned int mode;
+        char id[64];
         if (!g_tab->installed_loaded || g_tabs_closing || g_navigation_request) return 0;
+        for(i=0;i<g_tab->installed.count;++i)
+            if(!strcmp(url+10,g_tab->installed.rows[i].id)) break;
+        if(i==g_tab->installed.count) return 0;
+        (void)app_probe_startup_pxi_mode(APP_RUNTIME_INSTALLED,g_tab->installed.rows[i].id,&mode,id);
+        if(mode==PRUNTIME_LAUNCH_STANDALONE) return app_spawn_installed_app(id);
         if (g_runtime_app) {
             app_set_status(APP_TEXT_STATUS_APP_BUSY);
             if (app_can_show_modal()) {
@@ -11396,6 +11477,8 @@ static LRESULT CALLBACK app_window_proc(HWND hwnd, UINT message,
         }
         return 0;
     case WM_COPYDATA:
+        if(lparam && ((const COPYDATASTRUCT *)lparam)->dwData==APP_INSTANCE_COPYDATA_APP)
+            return app_handle_instance_app(hwnd,(const COPYDATASTRUCT *)lparam);
         return app_handle_instance_url(hwnd, (const COPYDATASTRUCT *) lparam);
     case WM_PAINT:
         {
@@ -11415,6 +11498,15 @@ static LRESULT CALLBACK app_window_proc(HWND hwnd, UINT message,
         /* EDIT notifications must never be interpreted as menu/navigation
          * commands. Enter submission is a separate, explicit WM_APP message. */
         if (g_tabs_closing) return 0;
+        if (g_standalone_mode && (lparam==0 || (HWND)lparam==g_menu_bar)) {
+            char command_id[33];
+            if (AppRuntimeSoftkeys_FindCommand(&g_standalone_softkeys,LOWORD(wparam),command_id)) {
+                (void)AppRuntimeServices_EmitSoftkeyCommand(g_standalone_softkeys_owner,command_id);
+                return 0;
+            }
+        }
+        if(g_standalone_mode && LOWORD(wparam)!=APP_CMD_REFRESH &&
+                LOWORD(wparam)!=APP_CMD_DPAD_MODE && LOWORD(wparam)!=APP_CMD_EXIT && lparam==0) return 0;
         if (lparam != 0 && (HWND) lparam == g_address) {
 #ifdef _DEBUG
             if (HIWORD(wparam) == EN_SETFOCUS && g_navigation_request != NULL)
@@ -11634,7 +11726,14 @@ static LRESULT CALLBACK app_window_proc(HWND hwnd, UINT message,
                     rc=state==APP_RUNTIME_READY && !AppRuntimeApp_InstallationAction(g_runtime_app) ?
                         AppRuntimeApp_Accept(g_runtime_app,&info,url,sizeof(url)) : PRUNTIME_STATE;
                     if (rc==PRUNTIME_OK) {
+                        if(AppRuntimeApp_LaunchMode(g_runtime_app)==PRUNTIME_LAUNCH_STANDALONE) {
+                            (void)app_spawn_installed_app(info.id);
+                            AppRuntimeApp_RequestClose(g_runtime_app);
+                            return 0;
+                        }
                         g_runtime_tab_id=g_app.tab_id;
+                        if(AppRuntimeApp_ApiVersion(g_runtime_app)>=PRUNTIME_API_VERSION_2)
+                            SetTimer(hwnd,APP_SCRIPT_TIMER_ID,16,NULL);
                         if (app_load_page_from(hwnd,url,APP_HISTORY_NEW,-1,APP_NAV_SOURCE_MENU)) return 0;
                         g_runtime_tab_id=0;
                     }
@@ -11728,6 +11827,9 @@ static LRESULT CALLBACK app_window_proc(HWND hwnd, UINT message,
         /* Navigation has already drained before WM_DESTROY.  The private
          * host context is the single owner of the remaining page, history,
          * command bar and DLL shutdown sequence. */
+        SendMessageW(hwnd,WM_SETICON,ICON_SMALL,0);
+        SendMessageW(hwnd,WM_SETICON,ICON_BIG,0);
+        AppRuntimeIcon_Destroy(&g_standalone_small_icon,&g_standalone_big_icon);
         KillTimer(hwnd, APP_SCRIPT_TIMER_ID);
         KillTimer(hwnd, APP_RUNTIME_TIMER_ID);
         KillTimer(hwnd, APP_LOADING_TIMER_ID);
@@ -11761,6 +11863,7 @@ static int app_create_controls(HWND hwnd)
     WNDPROC original_proc;
 
     g_address_bar = AppAddressBar_Create(g_instance, hwnd, APP_ID_ADDRESS);
+    if(g_standalone_mode) AppAddressBar_SetVisible(g_address_bar,0);
     address = AppAddressBar_Edit(g_address_bar);
     if (address == NULL) {
         return 1;
@@ -11827,6 +11930,30 @@ static int app_create_page_window(HWND hwnd)
 
 /* Tabs are a platform owner, not a second history or navigation engine.
  * Stable slots keep callback pw valid until every worker has been joined. */
+static int app_standalone_softkeys_apply(void *pw, const AppRuntimeSoftkeys *softkeys)
+{
+    AppRuntimeSoftkeys defaults;
+    if (!g_standalone_mode || !IsWindow(g_window)) return 0;
+    if (!softkeys) {
+        if (g_standalone_softkeys_owner!=(AppRuntimeServices *)pw) return 1;
+        /* Reattach the saved popup before the root menu or page is destroyed.
+         * The root owns it again; no detached HMENU is leaked or double-freed. */
+        memset(&defaults,0,sizeof(defaults)); defaults.configured=1;
+        strcpy(defaults.left.label,"App"); strcpy(defaults.right.label,"Menu");
+        (void)AppRuntimeSoftkeys_Apply(&defaults,g_window,g_menu_bar,
+                g_menu_bar_is_ce5_cmdbar,g_dpad_scroll_mode,&g_standalone_left_popup);
+        memset(&g_standalone_softkeys,0,sizeof(g_standalone_softkeys));
+        g_standalone_softkeys_owner=NULL; g_standalone_left_popup=NULL;
+        app_tabs_update_menu();
+        return 1;
+    }
+    if (!AppRuntimeSoftkeys_Apply(softkeys,g_window,g_menu_bar,
+            g_menu_bar_is_ce5_cmdbar,g_dpad_scroll_mode,&g_standalone_left_popup)) return 0;
+    g_standalone_softkeys=*softkeys;
+    g_standalone_softkeys_owner=(AppRuntimeServices *)pw;
+    return 1;
+}
+
 static void app_tabs_update_menu(void)
 {
     HMENU menu;
@@ -11842,12 +11969,64 @@ static void app_tabs_update_menu(void)
     UINT flags;
 
     if (!g_tabs_enabled || g_menu_bar == NULL) return;
+    if (g_standalone_mode && g_standalone_softkeys.configured) {
+        (void)AppRuntimeSoftkeys_Apply(&g_standalone_softkeys,g_window,g_menu_bar,
+                g_menu_bar_is_ce5_cmdbar,g_dpad_scroll_mode,&g_standalone_left_popup);
+        return;
+    }
     menu = app_menu_bar_get_submenu(g_menu_bar, APP_CMD_TABS);
     if (menu == NULL) return;
     /* GetMenuItemCount is not exported by the WM6 SDK. Bounded positional
      * deletion works with the native two-softkey menu implementation. */
     for (i = 0; i < APP_TAB_MAX + 7; i++) {
         if (!DeleteMenu(menu, 0, MF_BYPOSITION)) break;
+    }
+    if(g_standalone_mode) {
+        HMENU right;
+        HMENU root;
+        AppI18n_LoadString(APP_TEXT_MENU_REFRESH,text,160);
+        AppendMenuW(menu,MF_STRING,APP_CMD_REFRESH,text);
+        right=app_menu_bar_get_submenu(g_menu_bar,APP_CMD_MENU);
+        if(right) {
+            for(i=0;i<32;++i) if(!DeleteMenu(right,0,MF_BYPOSITION)) break;
+            AppI18n_LoadString(g_dpad_scroll_mode ? APP_TEXT_DPAD_MENU_FOCUS : APP_TEXT_DPAD_MENU_SCROLL,text,160);
+            AppendMenuW(right,MF_STRING,APP_CMD_DPAD_MODE,text);
+            AppendMenuW(right,MF_SEPARATOR,0,NULL);
+            AppI18n_LoadString(APP_TEXT_MENU_EXIT,text,160);
+            AppendMenuW(right,MF_STRING,APP_CMD_EXIT,text);
+        }
+        root=NULL;
+#ifdef _WIN32_WCE
+        if(g_menu_bar_is_ce5_cmdbar) root=CommandBar_GetMenu(g_menu_bar,0);
+        else {
+            TBBUTTONINFO button;
+            memset(&button,0,sizeof(button)); button.cbSize=sizeof(button);
+            button.dwMask=TBIF_TEXT; button.pszText=g_standalone_title;
+            SendMessage(g_menu_bar,TB_SETBUTTONINFO,APP_CMD_TABS,(LPARAM)&button);
+        }
+#else
+        root=GetMenu(g_window);
+#endif
+        if(root) {
+#ifdef _WIN32_WCE
+            MENUITEMINFOW item;
+            memset(&item,0,sizeof(item)); item.cbSize=sizeof(item);
+            item.fMask=MIIM_TYPE; item.fType=MFT_STRING; item.dwTypeData=g_standalone_title;
+            SetMenuItemInfoW(root,0,TRUE,&item);
+            AppI18n_LoadString(APP_TEXT_MENU_MENU,text,160); item.dwTypeData=text;
+            SetMenuItemInfoW(root,1,TRUE,&item);
+#else
+            ModifyMenuW(root,0,MF_BYPOSITION|MF_POPUP|MF_STRING,(UINT_PTR)menu,g_standalone_title);
+            AppI18n_LoadString(APP_TEXT_MENU_MENU,text,160);
+            ModifyMenuW(root,1,MF_BYPOSITION|MF_POPUP|MF_STRING,(UINT_PTR)right,text);
+#endif
+#ifdef _WIN32_WCE
+            CommandBar_DrawMenuBar(g_menu_bar,0);
+#else
+            DrawMenuBar(g_window);
+#endif
+        }
+        return;
     }
     AppI18n_LoadString(APP_TEXT_MENU_BACK, text, 160);
     flags = PBrowser_HistoryBackTarget(g_history, &i) != NULL ?
@@ -12765,7 +12944,125 @@ static int app_instance_names(WCHAR inst_name[64], WCHAR multi_name[64],
     wsprintfW(inst_name, L"PositronInst-%08lx-%08lx", hash, second);
     wsprintfW(multi_name, L"PositronMulti-%08lx-%08lx", hash, second);
     wsprintfW(map_name, L"PositronHwnd-%08lx-%08lx", hash, second);
+    if(g_standalone_mode && g_standalone_id[0]) {
+        const unsigned char *id;
+        DWORD idhash;
+        idhash=2166136261UL;
+        for(id=(const unsigned char *)g_standalone_id;*id;++id) idhash=(idhash ^ *id)*16777619UL;
+        wsprintfW(inst_name,L"PositronAppInst-%08lx-%08lx-%08lx",hash,second,idhash);
+        wsprintfW(map_name,L"PositronAppHwnd-%08lx-%08lx-%08lx",hash,second,idhash);
+    }
     return 1;
+}
+
+static unsigned int app_probe_read_at(void *user,unsigned int offset,void *buffer,unsigned int bytes)
+{
+    HANDLE file;
+    DWORD got;
+    file=(HANDLE)user; got=0;
+    if(SetFilePointer(file,(LONG)offset,NULL,FILE_BEGIN)==INVALID_SET_FILE_POINTER ||
+            !ReadFile(file,buffer,bytes,&got,NULL)) return 0;
+    return (unsigned int)got;
+}
+
+/* Untrusted, read-only launch hint. Only the mutex namespace uses this;
+ * Runtime still verifies the complete immutable package and approval. */
+static int app_probe_startup_pxi_mode(int kind,const char *target,unsigned int *mode,char id[64])
+{
+    WCHAR path[1024];
+    char directory[1024];
+    char expected_id[64];
+    char *json;
+    HANDLE file;
+    PArchiveReader reader;
+    PArchiveSource source;
+    PArchiveEntry entry;
+    PRuntimeManifestHandle manifest;
+    PRuntimeManifestInfo info;
+    DWORD length,high,got;
+    unsigned int count,index,bytes,n;
+    int rc,result;
+    *mode=PRUNTIME_LAUNCH_BROWSER; id[0]=0;
+    expected_id[0]=0;
+    if(!target || !target[0]) return 1;
+    if(kind==APP_RUNTIME_INSTALLED) {
+        if(PRuntime_NormalizeId(target,(unsigned int)strlen(target),expected_id,sizeof(expected_id))!=PRUNTIME_OK ||
+                AppSettingsStore_ProbeInstalledDirectory(expected_id,directory,sizeof(directory))) return 1;
+        target=directory;
+    }
+    if(!MultiByteToWideChar(CP_UTF8,0,target,-1,path,1008)) return 1;
+    if(kind!=APP_RUNTIME_INSTALL_PXI) wcscat(path,L"\\manifest.json");
+    file=CreateFileW(path,GENERIC_READ,FILE_SHARE_READ,NULL,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,NULL);
+    if(file==INVALID_HANDLE_VALUE) return 1;
+    reader=NULL; manifest=NULL; bytes=0; result=1; json=(char *)malloc(8192);
+    if(!json) { CloseHandle(file); return 1; }
+    high=0; length=GetFileSize(file,&high);
+    if(high || length==INVALID_FILE_SIZE) goto done;
+    if(kind==APP_RUNTIME_INSTALL_PXI) {
+        memset(&source,0,sizeof(source)); source.size=sizeof(source); source.version=PARCHIVE_VERSION;
+        source.archive_bytes=length; source.read_at=app_probe_read_at; source.user_data=file;
+        if(PArchive_Open(&source,NULL,&reader)!=PARCHIVE_OK || PArchive_Count(reader,&count)!=PARCHIVE_OK) goto done;
+        for(index=0;index<count;++index) {
+            entry.size=sizeof(entry); entry.version=PARCHIVE_VERSION;
+            if(PArchive_Entry(reader,index,&entry)!=PARCHIVE_OK) goto done;
+            if(!strcmp(entry.path,"manifest.json")) break;
+        }
+        if(index==count || entry.is_directory || !entry.uncompressed_bytes || entry.uncompressed_bytes>8192 ||
+                PArchive_Begin(reader,index)!=PARCHIVE_OK) goto done;
+        do {
+            n=0;
+            if(bytes>=8192) goto done;
+            rc=PArchive_Read(reader,json+bytes,8192-bytes,&n); bytes+=n;
+        } while(rc==PARCHIVE_OK);
+        if(rc!=PARCHIVE_DONE || bytes!=entry.uncompressed_bytes) goto done;
+    } else {
+        if(!length || length>8192) goto done;
+        got=0;
+        if(!ReadFile(file,json,length,&got,NULL) || got!=length) goto done;
+        bytes=(unsigned int)got;
+    }
+    if(PRuntime_ManifestCreate(json,bytes,&manifest)!=PRUNTIME_OK) goto done;
+    info.size=sizeof(info); info.version=PRUNTIME_VERSION;
+    if(PRuntime_ManifestGetInfo(manifest,&info)!=PRUNTIME_OK) goto done;
+    /* An installed lookup must agree with the requested canonical identity. */
+    if(kind==APP_RUNTIME_INSTALLED && strcmp(expected_id,info.id)) goto done;
+    *mode=PRuntime_ManifestGetLaunchMode(manifest); strcpy(id,info.id); result=0;
+done:
+    (void)PRuntime_ManifestClose(&manifest); PArchive_Close(reader);
+    free(json); CloseHandle(file); return result;
+}
+
+static int app_spawn_installed_app(const char *id)
+{
+    WCHAR exe[MAX_PATH],wide_id[64],command[640];
+    char canonical[64];
+    PROCESS_INFORMATION process;
+    DWORD count;
+    int ok;
+#ifndef _WIN32_WCE
+    STARTUPINFOW startup;
+#endif
+    if(!id || PRuntime_NormalizeId(id,(unsigned int)strlen(id),canonical,sizeof(canonical))!=PRUNTIME_OK ||
+            !MultiByteToWideChar(CP_UTF8,0,canonical,-1,wide_id,64)) return 0;
+    count=GetModuleFileNameW(NULL,exe,MAX_PATH);
+    if(!count || count>=MAX_PATH) return 0;
+    /* CE passes lpCommandLine verbatim to WinMain; desktop includes argv[0]. */
+#ifdef _WIN32_WCE
+    _snwprintf(command,639,L"--app %s",wide_id);
+#else
+    _snwprintf(command,639,L"\"%s\" --app %s",exe,wide_id);
+#endif
+    command[639]=0;
+    memset(&process,0,sizeof(process));
+#ifdef _WIN32_WCE
+    ok=CreateProcessW(exe,command,NULL,NULL,FALSE,0,NULL,NULL,NULL,&process);
+#else
+    memset(&startup,0,sizeof(startup)); startup.cb=sizeof(startup);
+    ok=CreateProcessW(exe,command,NULL,NULL,FALSE,0,NULL,NULL,&startup,&process);
+#endif
+    if(ok) { CloseHandle(process.hThread); CloseHandle(process.hProcess); }
+    else app_set_status(APP_TEXT_INSTALL_FAILED);
+    return ok!=0;
 }
 
 static void app_instance_activate_window(HWND target, const char *startup_url)
@@ -12845,6 +13142,7 @@ static void app_instance_apply_policy(AppInstanceGuard *guard,
         int allow_multi, int settings_ready)
 {
     if (guard == NULL || !guard->owns_mutex) return;
+    if(g_standalone_mode) allow_multi=0;
     if (guard->multi_event != NULL) {
         if (allow_multi) (void) SetEvent(guard->multi_event);
         else (void) ResetEvent(guard->multi_event);
@@ -12877,7 +13175,7 @@ static int app_instance_try_acquire(AppInstanceGuard *guard,
     if (wait == WAIT_OBJECT_0 || wait == WAIT_ABANDONED) {
         guard->mutex = mutex;
         guard->owns_mutex = 1;
-        guard->multi_event = CreateEventW(NULL, TRUE, FALSE, multi_name);
+        guard->multi_event = g_standalone_mode ? NULL : CreateEventW(NULL, TRUE, FALSE, multi_name);
         if (guard->multi_event != NULL) (void) ResetEvent(guard->multi_event);
         guard->hwnd_map = CreateFileMappingW(INVALID_HANDLE_VALUE, NULL,
                 PAGE_READWRITE, 0, sizeof(AppInstanceSharedState), map_name);
@@ -12894,7 +13192,7 @@ static int app_instance_try_acquire(AppInstanceGuard *guard,
     /* Another primary instance holds the mutex. Check live multi-instance
      * policy event (and wait briefly if the primary is still bootstrapping
      * positron.db so a saved allow_multi_instance=1 is respected). */
-    multi_event = CreateEventW(NULL, TRUE, FALSE, multi_name);
+    multi_event = g_standalone_mode ? NULL : CreateEventW(NULL, TRUE, FALSE, multi_name);
     if (multi_event != NULL && WaitForSingleObject(multi_event, 0) == WAIT_OBJECT_0) {
         CloseHandle(multi_event);
         CloseHandle(mutex);
@@ -12964,15 +13262,46 @@ static int app_instance_try_acquire(AppInstanceGuard *guard,
                 target = candidate;
             }
         }
-        if (target == NULL) {
+        if (target == NULL && !g_standalone_mode) {
             target = FindWindowW(L"PositronBrowserWindow", NULL);
         }
         app_instance_activate_window(target, startup_url);
+        if(!g_standalone_mode && g_startup_runtime_kind==APP_RUNTIME_INSTALLED &&
+                g_startup_app_directory[0] && target) {
+            COPYDATASTRUCT cds;
+            char id[64];
+            DWORD_PTR sent;
+            if(PRuntime_NormalizeId(g_startup_app_directory,(unsigned int)strlen(g_startup_app_directory),
+                    id,sizeof(id))==PRUNTIME_OK) {
+                cds.dwData=APP_INSTANCE_COPYDATA_APP; cds.cbData=(DWORD)strlen(id); cds.lpData=id; sent=0;
+                (void)SendMessageTimeout(target,WM_COPYDATA,0,(LPARAM)&cds,SMTO_NORMAL,2000,&sent);
+            }
+        }
     }
     if (shared != NULL) UnmapViewOfFile(shared);
     if (map != NULL) CloseHandle(map);
     if (multi_event != NULL) CloseHandle(multi_event);
     CloseHandle(mutex);
+    return 1;
+}
+
+static int app_handle_instance_app(HWND hwnd,const COPYDATASTRUCT *cds)
+{
+    char raw[64],id[64];
+    if(!cds || cds->dwData!=APP_INSTANCE_COPYDATA_APP || !cds->lpData || !cds->cbData ||
+            cds->cbData>=sizeof(raw) || memchr(cds->lpData,0,cds->cbData) || g_standalone_mode ||
+            g_tabs_closing || g_settings_bootstrapping || !g_settings_store) return 0;
+    memcpy(raw,cds->lpData,cds->cbData); raw[cds->cbData]=0;
+    if(PRuntime_NormalizeId(raw,cds->cbData,id,sizeof(id))!=PRUNTIME_OK) return 0;
+    if(g_runtime_app) { app_set_status(APP_TEXT_STATUS_APP_BUSY); return 1; }
+    if(strcmp(g_current_url,APP_URL_NEWTAB)) {
+        if(g_tab_count>=APP_TAB_MAX) { app_set_status(APP_TEXT_STATUS_TAB_LIMIT); return 1; }
+        if(!app_tabs_new()) return 0;
+    }
+    if(!SetTimer(hwnd,APP_RUNTIME_TIMER_ID,100,NULL)) return 0;
+    g_runtime_app=AppRuntimeApp_StartKind(APP_RUNTIME_INSTALLED,id,g_settings_store);
+    if(!g_runtime_app) { KillTimer(hwnd,APP_RUNTIME_TIMER_ID); return 0; }
+    g_apps_open_tab=g_app.tab_id; g_apps_open_document=g_document;
     return 1;
 }
 
@@ -12989,7 +13318,7 @@ static int app_handle_instance_url(HWND hwnd, const COPYDATASTRUCT *cds)
     if (memchr(cds->lpData, '\0', (size_t) cds->cbData) != NULL) {
         return 0;
     }
-    if (g_tabs_closing || g_settings_bootstrapping || g_page_window == NULL) {
+    if (g_standalone_mode || g_tabs_closing || g_settings_bootstrapping || g_page_window == NULL) {
         return 0;
     }
     memcpy(raw_url, cds->lpData, (size_t) cds->cbData);
@@ -13214,7 +13543,7 @@ static int app_start_runtime(HWND hwnd, char *url, int capacity)
         else if(action==PRUNTIME_INTENT_NEW) confirmation=info.requested_permissions ? APP_TEXT_INSTALL_SQL_CONFIRM : APP_TEXT_INSTALL_CONFIRM;
         else confirmation=info.requested_permissions ? APP_TEXT_INSTALL_SQL_RECOVER : APP_TEXT_INSTALL_RECOVER;
     }
-    if (AppRuntimeApp_ApiVersion(g_runtime_app)==2) {
+    if (AppRuntimeApp_ApiVersion(g_runtime_app)>=PRUNTIME_API_VERSION_2) {
         if (g_startup_runtime_kind==APP_RUNTIME_DEVELOPMENT) confirmation=APP_TEXT_RUNTIME_V2_CONFIRM;
         else if (action==APP_RUNTIME_UPDATE_CONFIRM) confirmation=APP_TEXT_UPDATE_V2_CONFIRM;
         else if (action==APP_RUNTIME_RESTORE_CONFIRM) confirmation=APP_TEXT_RESTORE_CONFIRM;
@@ -13243,16 +13572,22 @@ static int app_start_runtime(HWND hwnd, char *url, int capacity)
     _snwprintf(message, 1023, format, name, id, info.app_version,
             AppRuntimeApp_CurrentVersion(g_runtime_app));
     message[1023] = L'\0';
-    if (AppRuntimeApp_ApiVersion(g_runtime_app)==2) {
+    if (AppRuntimeApp_ApiVersion(g_runtime_app)>=PRUNTIME_API_VERSION_2) {
         if (((info.requested_permissions & PRUNTIME_PERMISSION_SQL) &&
                 app_runtime_append_capability(message,1024,APP_TEXT_CAPABILITY_SQL)) ||
                 ((info.requested_permissions & PRUNTIME_PERMISSION_HTTP) &&
                 app_runtime_append_capability(message,1024,APP_TEXT_CAPABILITY_HTTP)) ||
                 ((info.requested_permissions & PRUNTIME_PERMISSION_CLIPBOARD) &&
-                app_runtime_append_capability(message,1024,APP_TEXT_CAPABILITY_CLIPBOARD))) {
+                app_runtime_append_capability(message,1024,APP_TEXT_CAPABILITY_CLIPBOARD)) ||
+                ((info.requested_permissions & PRUNTIME_PERMISSION_SOFTKEYS) &&
+                app_runtime_append_capability(message,1024,APP_TEXT_CAPABILITY_SOFTKEYS))) {
             AppRuntimeApp_RequestClose(g_runtime_app);
             return 0;
         }
+    }
+    if(AppRuntimeApp_LaunchMode(g_runtime_app)==PRUNTIME_LAUNCH_STANDALONE &&
+            app_runtime_append_capability(message,1024,APP_TEXT_LAUNCH_STANDALONE)) {
+        AppRuntimeApp_RequestClose(g_runtime_app); return 0;
     }
     if(g_startup_runtime_kind!=APP_RUNTIME_DEVELOPMENT && !action) decision=IDYES;
     else if(g_startup_runtime_kind==APP_RUNTIME_INSTALL_PXI && g_startup_approve_pxi) decision=IDYES;
@@ -13333,7 +13668,33 @@ static int app_start_runtime(HWND hwnd, char *url, int capacity)
         }
     }
     g_runtime_tab_id = g_app.tab_id;
-    if (AppRuntimeApp_ApiVersion(g_runtime_app)==2)
+    if(g_standalone_mode) {
+        void *icon_bytes;
+        unsigned int icon_length;
+        char icon_path[256];
+        if(AppRuntimeApp_LaunchMode(g_runtime_app)!=PRUNTIME_LAUNCH_STANDALONE ||
+                strcmp(info.id,g_standalone_id)) {
+            g_runtime_tab_id=0; AppRuntimeApp_RequestClose(g_runtime_app); return 0;
+        }
+        wcscpy(g_standalone_title,name);
+        app_address_refresh(); app_tabs_update_menu();
+        icon_bytes=NULL; icon_length=0;
+        if(!AppRuntimeApp_CopyIconPath(g_runtime_app,icon_path,sizeof(icon_path)) &&
+                AppRuntimeApp_ReadIconAlloc(g_runtime_app,&icon_bytes,&icon_length)==PRUNTIME_OK) {
+            if(!AppRuntimeIcon_CreateFromMemory((const unsigned char *)icon_bytes,icon_length,icon_path,
+                    &g_standalone_small_icon,&g_standalone_big_icon)) {
+                SendMessageW(hwnd,WM_SETICON,ICON_SMALL,(LPARAM)g_standalone_small_icon);
+                SendMessageW(hwnd,WM_SETICON,ICON_BIG,(LPARAM)g_standalone_big_icon);
+            }
+            free(icon_bytes);
+        }
+        if(action && (g_startup_runtime_kind==APP_RUNTIME_INSTALL_PXI ||
+                g_startup_runtime_kind==APP_RUNTIME_INSTALL_DIRECTORY))
+            (void)AppRuntimeShortcut_Write(name,info.id,NULL);
+    } else if(!g_headless_mode && AppRuntimeApp_LaunchMode(g_runtime_app)==PRUNTIME_LAUNCH_STANDALONE) {
+        g_runtime_tab_id=0; AppRuntimeApp_RequestClose(g_runtime_app); return 0;
+    }
+    if (AppRuntimeApp_ApiVersion(g_runtime_app)>=PRUNTIME_API_VERSION_2)
         SetTimer(hwnd, APP_SCRIPT_TIMER_ID, 16, NULL);
     /* Retain a low-frequency close poll even if browser storage is unavailable. */
     SetTimer(hwnd, APP_RUNTIME_TIMER_ID, 1000, NULL);
@@ -13862,6 +14223,19 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous,
     g_startup_script_armed = 0;
     g_startup_click_armed = 0;
     g_startup_script_generation = 0;
+    if(!g_headless_mode && g_startup_app_directory[0]
+#ifdef _DEBUG
+            && !startup_ui_selftest && !startup_cookie_selftest && !g_runtime_debug_mode &&
+            !g_settings_live_mode && !g_downloads_ui_mode
+#endif
+            ) {
+        unsigned int mode;
+        char id[64];
+        (void)app_probe_startup_pxi_mode(g_startup_runtime_kind,g_startup_app_directory,&mode,id);
+        if(mode==PRUNTIME_LAUNCH_STANDALONE && id[0]) {
+            g_standalone_mode=1; strcpy(g_standalone_id,id); g_visits_enabled=0;
+        }
+    }
     if (!g_headless_mode &&
             app_instance_try_acquire(&g_instance_guard,
                     startup_has_reference ? g_startup_reference : NULL) != 0) {
@@ -14008,10 +14382,12 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous,
     g_tabs_enabled = 1;
     /* Activate the empty shell once. DB bootstrap pumps normal UI messages,
      * then creates every menu/control/page in the selected startup locale. */
-    if (!g_headless_mode) {
-        ShowWindow(hwnd, show_command == 0 ? SW_SHOW : show_command);
-        (void) SetForegroundWindow(hwnd);
-        UpdateWindow(hwnd);
+    if (!g_headless_mode || g_startup_app_directory[0]) {
+        if (!g_headless_mode) {
+            ShowWindow(hwnd, show_command == 0 ? SW_SHOW : show_command);
+            (void) SetForegroundWindow(hwnd);
+            UpdateWindow(hwnd);
+        }
         g_settings_bootstrapping = 1;
         AppSettingsValues_Default(&g_settings_values);
         g_settings_values.javascript_enabled = 0;
@@ -14141,6 +14517,10 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous,
     }
     if (g_startup_app_directory[0]) {
         result = app_start_runtime(hwnd, initial_url, sizeof(initial_url));
+        if (g_standalone_mode && result == 0) {
+            app_abort_startup(hwnd);
+            return 0;
+        }
         if (result == -2) {
             app_abort_startup(hwnd);
             return 1;

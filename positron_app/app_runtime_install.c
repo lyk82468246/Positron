@@ -32,6 +32,8 @@ struct AppRuntimeInstall {
     PRuntimeStorageError error;
     char manifest_bytes[PRUNTIME_MANIFEST_BYTES];
     unsigned int manifest_length;
+    unsigned int launch_mode;
+    char icon_path[256];
     int action;
     int (*cancelled)(void *);
     void *cancel_user;
@@ -73,6 +75,12 @@ static int install_metadata(AppRuntimeInstall *i)
     if(rc==PRUNTIME_OK) rc=PRuntime_ManifestCreate(i->manifest_bytes,i->manifest_length,&i->manifest);
     i->info.size=sizeof(i->info); i->info.version=1;
     if(rc==PRUNTIME_OK) rc=PRuntime_ManifestGetInfo(i->manifest,&i->info);
+    if(rc==PRUNTIME_OK) {
+        unsigned int bytes;
+        i->launch_mode=PRuntime_ManifestGetLaunchMode(i->manifest);
+        i->icon_path[0]=0;
+        (void)PRuntime_ManifestGetIconPath(i->manifest,i->icon_path,sizeof(i->icon_path),&bytes);
+    }
     return rc;
 }
 static int install_open_revision(AppRuntimeInstall *i,AppRuntimePlatform *platform,
@@ -196,6 +204,13 @@ failed:
     install_debug(i,"open-failed",rc); AppRuntimeInstall_Close(&i); return rc;
 }
 int AppRuntimeInstall_Action(AppRuntimeInstall *i) { return i->action; }
+unsigned int AppRuntimeInstall_LaunchMode(AppRuntimeInstall *i)
+{ return i ? i->launch_mode : PRUNTIME_LAUNCH_BROWSER; }
+int AppRuntimeInstall_CopyIconPath(AppRuntimeInstall *i,char *path,unsigned int capacity)
+{
+    if(!i || !path || !i->icon_path[0] || strlen(i->icon_path)>=capacity) return 1;
+    strcpy(path,i->icon_path); return 0;
+}
 unsigned int AppRuntimeInstall_ApiVersion(AppRuntimeInstall *i)
 {
     unsigned int version;

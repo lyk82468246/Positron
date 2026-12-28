@@ -19,7 +19,8 @@ $inputs = @((Join-Path $PSScriptRoot 'positron_app.rc'),
     (Join-Path $PSScriptRoot '..\assets\icons\positron.ico'),
     (Join-Path $PSScriptRoot '..\assets\icons\pxi.ico'),
     (Join-Path $PSScriptRoot 'resources\positron-sdk-v1.js'),
-    (Join-Path $PSScriptRoot 'resources\positron-sdk-v2.js'))
+    (Join-Path $PSScriptRoot 'resources\positron-sdk-v2.js'),
+    (Join-Path $PSScriptRoot 'resources\positron-sdk-v3.js'))
 foreach ($language in @('en-US', 'zh-CN')) {
     foreach ($page in @('welcome', 'controls', 'about', 'newtab', 'history', 'downloads', 'settings', 'apps')) {
         $inputs += Join-Path $PSScriptRoot ('resources\' + $language + '\' + $page + '.html')

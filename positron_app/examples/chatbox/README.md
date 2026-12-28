@@ -1,6 +1,6 @@
 # Positron ChatBox
 
-A pure-resource PXI v2 chat app: HTML, CSS, strict ES5 JavaScript and one fixed SQLite migration. No native binaries. Requires a matching Positron runtime with SQL, HTTP streaming and clipboard services.
+A pure-resource PXI v3 standalone chat app: HTML, CSS, strict ES5 JavaScript, a tiny custom speech-bubble icon and one fixed SQLite migration. No native binaries. Requires a matching Positron runtime with SQL, HTTP streaming, clipboard and softkey services. It runs independently alongside the browser, without an address bar; the native window title shows live chat status.
 
 ## Run and package
 
@@ -17,9 +17,11 @@ Approve the native permissions dialog. Development directories have separate dat
 
 ## Use
 
+Native softkeys provide New Chat/Chats on the left and a Menu with view switching, Regenerate and Clear Chat on the right. Host D-Pad and Exit commands remain available. All in-page buttons still work with mouse or touch.
+
 Settings: enter a base URL, optional key and model, then Save Provider. OpenAI-compatible (`/chat/completions` — OpenAI, DeepSeek, OpenRouter, Ollama), OpenAI Responses (`/responses`), Anthropic Messages and Gemini GenerateContent are supported. OpenAI adapters omit Authorization for an empty key. Use HTTPS except for trusted loopback/local development. Save sets the default provider and applies system prompt, context turns and SSE toggle to the active chat; new chats inherit these defaults. Provider deletion requires two clicks and refuses providers still used by conversations.
 
-Chats supports title/message LIKE search (`%` and `_` are wildcards), eight-row pagination, pinning, rename and two-click atomic deletion. Chat shows up to twelve messages per page with timestamps, Clear requires two clicks, Regenerate replaces the latest assistant reply using the latest user context, Stop saves the partial reply, and clicking any message card copies its raw Markdown while flashing a toast in the browser title bar (which also shows `[Thinking]`/`[Replying]` live). HTTP failures retain the prompt and prior messages; sending it again retries the existing failed turn without duplicating its user message.
+Chats supports title/message LIKE search (`%` and `_` are wildcards), eight-row pagination, pinning, rename and two-click atomic deletion. Chat shows up to twelve messages per page with timestamps, Clear requires two clicks, Regenerate replaces the latest assistant reply using the latest user context, Stop saves the partial reply, and clicking any message card copies its raw Markdown while flashing a toast in the native title bar (which also shows `[Thinking]`/`[Replying]` live). HTTP failures retain the prompt and prior messages; sending it again retries the existing failed turn without duplicating its user message.
 
 ## Boundaries
 

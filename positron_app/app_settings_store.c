@@ -7,6 +7,7 @@
 #include "app_settings_store.h"
 #include "app_debug.h"
 #include "app_url_router.h"
+#include "app_runtime_db_retry.h"
 
 /* No import library dependency until the DB production device gates pass. */
 typedef struct AppSettingsDbApi {
@@ -50,6 +51,7 @@ struct AppSettingsStore {
     HANDLE wake;
     CRITICAL_SECTION lock;
     int closing;
+    int shared_access;
     unsigned long sequence;
     int outstanding;
     int job_head;
@@ -340,6 +342,14 @@ static int app_settings_db_load(HMODULE module, AppSettingsDbApi *api)
             GetProcAddress(module, TEXT("PDb_GetErrorInfo"));
     api->state = (int (*)(PDbHandle, PDbConnectionState *))
             GetProcAddress(module, TEXT("PDb_GetConnectionState"));
+    app_db_native_step=api->step;
+    app_db_native_prepare=api->prepare;
+    app_db_native_begin=api->begin;
+    app_db_native_commit=api->commit;
+    if(api->step) api->step=app_db_retry_step;
+    if(api->prepare) api->prepare=app_db_retry_prepare;
+    if(api->begin) api->begin=app_db_retry_begin;
+    if(api->commit) api->commit=app_db_retry_commit;
     return api->open != NULL && api->close != NULL &&
             api->prepare != NULL && api->bind_text != NULL && api->bind_int != NULL &&
             api->step != NULL && api->finalize != NULL &&
@@ -356,6 +366,17 @@ static void app_settings_db_failure(AppSettingsDbApi *api, PDbHandle db,
     result->result = APP_SETTINGS_DB_FAILED;
     result->db_result = rc;
     (void) api->error(db, &result->error);
+}
+
+static int app_settings_open_retry(AppSettingsDbApi *api,const char *path,
+        PDbHandle *db,PDbErrorInfo *error)
+{
+    int rc,attempt;
+    for(attempt=0;;++attempt) {
+        rc=api->open(path,PDB_OPEN_LOCAL_FULL_SQL,db,error);
+        if(rc==PDB_OK || (rc!=PDB_BUSY && error->category!=PDB_ERROR_CATEGORY_BUSY) || attempt==2) return rc;
+        Sleep(25);
+    }
 }
 
 static void app_settings_finish_statement(AppSettingsDbApi *api,
@@ -1104,7 +1125,7 @@ static HANDLE app_settings_owner_lease(const char *path)
     wsprintfW(name, L"PositronStore-%08lx-%08lx", hash, second);
     lease = CreateMutexW(NULL, FALSE, name);
     if (lease == NULL) return NULL;
-    wait = WaitForSingleObject(lease, 0);
+    wait = WaitForSingleObject(lease, 500);
     if (wait == WAIT_OBJECT_0 || wait == WAIT_ABANDONED) return lease;
     CloseHandle(lease);
     return NULL;
@@ -1136,7 +1157,7 @@ static DWORD WINAPI app_settings_worker(LPVOID argument)
     lease = strcmp(store->database_path, ":memory:") != 0 ?
             app_settings_owner_lease(store->database_path) : NULL;
     module = NULL;
-    if (lease == NULL && strcmp(store->database_path, ":memory:") != 0) {
+    if (lease == NULL && !store->shared_access && strcmp(store->database_path, ":memory:") != 0) {
         result.result = APP_SETTINGS_DB_FAILED;
         result.db_result = PDB_BUSY;
     } else module = LoadLibraryW(store->dll_path);
@@ -1144,17 +1165,20 @@ static DWORD WINAPI app_settings_worker(LPVOID argument)
     else if (module == NULL || !app_settings_db_load(module, &api)) {
         result.result = APP_SETTINGS_DLL_UNAVAILABLE;
     } else {
-        rc = api.open(store->database_path, PDB_OPEN_LOCAL_FULL_SQL,
-                &db, &result.error);
+        rc = app_settings_open_retry(&api,store->database_path,&db,&result.error);
         if (rc != PDB_OK) {
             result.result = APP_SETTINGS_DB_FAILED;
             result.db_result = rc;
         } else {
-            app_settings_initialize(&api, db, &result);
+            if(store->shared_access && lease==NULL) app_settings_read(&api,db,&result);
+            else app_settings_initialize(&api, db, &result);
             app_settings_cleanup_transaction(&api, db, &result);
         }
     }
     healthy = result.result == APP_SETTINGS_OK;
+    /* Standalone owns no browser transfers, so it must not retain the browser
+     * recovery lease and prevent a later primary browser from starting. */
+    if(store->shared_access && lease) { ReleaseMutex(lease); CloseHandle(lease); lease=NULL; }
     failure = result;
     app_settings_publish(store, &result);
     for (;;) {
@@ -1239,13 +1263,62 @@ static DWORD WINAPI app_settings_worker(LPVOID argument)
     return 0;
 }
 
+static int app_settings_create(const WCHAR *,const char *,AppSettingsStore **,int);
 static int app_settings_owner(AppSettingsStore *store)
 {
     return store != NULL && store->owner_thread == GetCurrentThreadId();
 }
 
-int AppSettingsStore_Create(const WCHAR *dll_path, const char *database_path,
-        AppSettingsStore **out_store)
+int AppSettingsStore_Create(const WCHAR *dll,const char *path,AppSettingsStore **out)
+{ return app_settings_create(dll,path,out,0); }
+int AppSettingsStore_CreateShared(const WCHAR *dll,const char *path,AppSettingsStore **out)
+{ return app_settings_create(dll,path,out,1); }
+
+int AppSettingsStore_ProbeInstalledDirectory(const char *id,char *directory,unsigned int capacity)
+{
+    AppSettingsDbApi api;
+    HMODULE module;
+    PDbHandle db;
+    PDbStmtHandle statement;
+    PDbErrorInfo error;
+    WCHAR path[APP_SETTINGS_PATH_MAX],dll[APP_SETTINGS_PATH_MAX],*slash;
+    char database[APP_SETTINGS_PATH_MAX];
+    const char *text;
+    DWORD count;
+    int rc,bytes,result;
+    result=1; db=NULL; statement=NULL; module=NULL;
+    count=GetModuleFileNameW(NULL,path,APP_SETTINGS_PATH_MAX);
+    if(!id || !directory || !capacity || !count || count>=APP_SETTINGS_PATH_MAX) return 1;
+    slash=wcsrchr(path,L'\\');
+    if(!slash || (unsigned int)(slash-path)+18>=APP_SETTINGS_PATH_MAX) return 1;
+    slash[1]=0; wcscpy(dll,path); wcscat(dll,L"positron_db.dll");
+    wcscat(path,L"positron.db");
+    if(GetFileAttributesW(path)==INVALID_FILE_ATTRIBUTES ||
+            !WideCharToMultiByte(CP_UTF8,0,path,-1,database,sizeof(database),NULL,NULL)) return 1;
+    if(GetFileAttributesW(dll)==INVALID_FILE_ATTRIBUTES) wcscpy(dll,L"\\Windows\\positron_db.dll");
+    module=LoadLibraryW(dll);
+    if(!module || !app_settings_db_load(module,&api)) goto done;
+    memset(&error,0,sizeof(error)); error.size=sizeof(error); error.version=PDB_ERROR_INFO_VERSION;
+    rc=app_settings_open_retry(&api,database,&db,&error);
+    if(rc!=PDB_OK) goto done;
+    rc=api.prepare(db,"SELECT directory FROM app_installs WHERE app_id=?1 AND state=2",&statement);
+    if(rc==PDB_OK) rc=api.bind_text(statement,1,id,(int)strlen(id));
+    if(rc==PDB_OK) rc=api.step(statement);
+    if(rc==PDB_STEP_ROW && api.column_type(statement,0)==PDB_VALUE_TEXT) {
+        bytes=api.column_bytes(statement,0); text=api.column_text(statement,0);
+        if(text && bytes>0 && (unsigned int)bytes<capacity && !memchr(text,0,bytes)) {
+            memcpy(directory,text,bytes); directory[bytes]=0; result=0;
+        }
+    }
+done:
+    if(statement) api.finalize(statement);
+    if(db) api.close(db);
+    if(module) FreeLibrary(module);
+    return result;
+}
+
+static int app_settings_create(const WCHAR *dll_path, const char *database_path,
+        AppSettingsStore **out_store,int shared_access)
 {
     AppSettingsStore *store;
     size_t dll_length;
@@ -1270,6 +1343,7 @@ int AppSettingsStore_Create(const WCHAR *dll_path, const char *database_path,
     store = (AppSettingsStore *) calloc(1, sizeof(*store));
     if (store == NULL) return APP_SETTINGS_PLATFORM_FAILED;
     store->owner_thread = GetCurrentThreadId();
+    store->shared_access=shared_access;
     store->sequence = 1;
     store->outstanding = 1;
     memcpy(store->dll_path, dll_path, (dll_length + 1U) * sizeof(WCHAR));

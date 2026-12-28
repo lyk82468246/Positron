@@ -42,9 +42,13 @@ extern "C" {
 #define PRUNTIME_PERMISSION_SQL 1UL
 #define PRUNTIME_API_VERSION_1 1U
 #define PRUNTIME_API_VERSION_2 2U
+#define PRUNTIME_API_VERSION_3 3U
 #define PRUNTIME_PERMISSION_HTTP (1UL << 1)
 #define PRUNTIME_PERMISSION_CLIPBOARD (1UL << 2)
-#define PRUNTIME_PERMISSION_ALL (PRUNTIME_PERMISSION_SQL | PRUNTIME_PERMISSION_HTTP | PRUNTIME_PERMISSION_CLIPBOARD)
+#define PRUNTIME_PERMISSION_SOFTKEYS (1UL << 3)
+#define PRUNTIME_PERMISSION_ALL (PRUNTIME_PERMISSION_SQL | PRUNTIME_PERMISSION_HTTP | PRUNTIME_PERMISSION_CLIPBOARD | PRUNTIME_PERMISSION_SOFTKEYS)
+#define PRUNTIME_LAUNCH_BROWSER 0U
+#define PRUNTIME_LAUNCH_STANDALONE 1U
 #define PRUNTIME_SERVICE_V2_JSON_BYTES 65536U
 #define PRUNTIME_SERVICE_QUEUE_EX_VERSION 2U
 #define PRUNTIME_URL_BYTES 1023
@@ -720,7 +724,8 @@ typedef struct PRuntimeInstalledProvider {
  * Callback code/user targets survive until Close; root/registry leases stay
  * held even in terminal state until Close. Only COMPLETE exposes content.
  * Paths <=255 bytes/16 levels, <=1024 files, <=8 MiB/file, <=32 MiB total,
- * manifest <=8192 bytes. Required entry/migration files must exist in catalog.
+ * manifest <=8192 bytes. Required entry/migration files must exist in catalog;
+ * a declared v3 icon must be a catalog regular file of at most 65536 bytes.
  * Root manifest raw bytes and empty files participate. No SQL or writes. */
 PRUNTIME_API int PRuntime_PrepareRevision(const char* directory, unsigned int bytes,
         const PRuntimeRevisionProvider* provider, const PRuntimeRevisionOptions* options,
@@ -799,9 +804,13 @@ PRUNTIME_API int PRuntime_NormalizeId(const char* id, unsigned int bytes,
 PRUNTIME_API int PRuntime_ValidateResourcePath(const char* path, unsigned int bytes);
 /* Strict manifest admission, immutable caller-owned handle. All eight
  * fields required, unknown/duplicate keys rejected. manifestVersion numeric
- * integer 1; runtimeApiVersion integer 1 or 2; app version 1..2147483647.
+ * integer 1; runtimeApiVersion integer 1, 2 or 3; app version 1..2147483647.
  * V1 permissions: [] or ["storage.sql"]. V2 additionally admits network.http
  * and clipboard.write; duplicate permissions INVALID, unknown UNSUPPORTED.
+ * V1/V2 reject launchMode/icon. V3 optionally admits launchMode browser (default)
+ * or standalone and an icon resource path ending in .ico/.png/.bmp (ASCII case
+ * insensitive). V3 ui.softkeys requires standalone, otherwise INVALID; V1/V2
+ * ui.softkeys is UNSUPPORTED. No SQL permission is implied by launch mode.
  * migrations array <=16 objects
  * {"version": positive contiguous integer starting at 1, "file": path}.
  * Migrations require storage.sql, unique ASCII-case-insensitive file paths.
@@ -819,6 +828,11 @@ PRUNTIME_API int PRuntime_ManifestCreate(const char* json, unsigned int bytes,
 PRUNTIME_API int PRuntime_ManifestGetInfo(PRuntimeManifestHandle manifest,
         PRuntimeManifestInfo* info);
 PRUNTIME_API int PRuntime_ManifestGetApiVersion(PRuntimeManifestHandle manifest, unsigned int* out_version);
+/* V3 metadata only; NULL launch query returns BROWSER. Icon size probes use
+ * NULL/0; copies require length+1 capacity. Errors preserve all outputs. */
+PRUNTIME_API unsigned int PRuntime_ManifestGetLaunchMode(PRuntimeManifestHandle manifest);
+PRUNTIME_API int PRuntime_ManifestGetIconPath(PRuntimeManifestHandle manifest,
+        char* out_path, unsigned int capacity, unsigned int* out_len);
 PRUNTIME_API int PRuntime_ManifestGetMigration(PRuntimeManifestHandle manifest,
         unsigned int index, PRuntimeMigrationInfo* info);
 /* Pure lexical resolver, NOT identity, permission or physical containment.
@@ -862,6 +876,10 @@ PRUNTIME_API int PRuntime_DevelopmentDirectoryOpen(const char* directory,
 PRUNTIME_API int PRuntime_DirectoryGetInfo(PRuntimeDirectoryHandle directory,
         PRuntimeManifestInfo* info);
 PRUNTIME_API int PRuntime_DirectoryGetApiVersion(PRuntimeDirectoryHandle directory, unsigned int* out_version);
+/* Owner-thread/non-reentrant; invalid launch queries return BROWSER. */
+PRUNTIME_API unsigned int PRuntime_DirectoryGetLaunchMode(PRuntimeDirectoryHandle directory);
+PRUNTIME_API int PRuntime_DirectoryGetIconPath(PRuntimeDirectoryHandle directory,
+        char* out_path, unsigned int capacity, unsigned int* out_len);
 PRUNTIME_API int PRuntime_DirectoryResolveReference(PRuntimeDirectoryHandle directory,
         const char* base, unsigned int base_bytes, const char* reference,
         unsigned int reference_bytes, PRuntimeResourceReference* output);

@@ -179,8 +179,16 @@
 		<File RelativePath=".\app_runtime_install_debug.c" />
 		<File RelativePath=".\app_runtime_app.c" />
 		<File RelativePath=".\app_runtime_app.h" />
+		<File RelativePath=".\app_runtime_icon.c" />
+		<File RelativePath=".\app_runtime_icon.h" />
+		<File RelativePath=".\app_runtime_shortcut.c" />
+		<File RelativePath=".\app_runtime_shortcut.h" />
+		<File RelativePath=".\app_runtime_db_retry.h" />
 		<File RelativePath=".\app_runtime_services.c" />
 		<File RelativePath=".\app_runtime_services.h" />
+		<File RelativePath=".\app_runtime_softkeys.c" />
+		<File RelativePath=".\app_runtime_softkeys.h" />
+		<File RelativePath=".\resources\positron-sdk-v3.js" />
 		<File RelativePath=".\app_runtime_http.c" />
 		<File RelativePath=".\app_runtime_http.h" />
 		<File RelativePath=".\resources\positron-sdk-v2.js" />

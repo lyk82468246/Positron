@@ -6,6 +6,27 @@
     var convRows = [], messages = [], convPage = 0, msgPage = 0, filter = '';
     var deleteId = null, clearArmed = false, providerDeleteArmed = false;
     var job = null, renderTimer = null, toastTimer = null, retry = null;
+    var currentView = 'chats', softkeyState = '', actions = {};
+    function syncSoftkeys() {
+        if (!api || !api.ui) return;
+        /* Distinct native IDs are required across both slots. Left aliases
+         * reuse the same actions as their right-menu and in-page counterparts. */
+        var config = {
+            left: currentView === 'chats' ? {label: 'New Chat', action: 'left-new-chat'} : {label: 'Chats', action: 'left-view-chats'},
+            right: {label: 'Menu', items: [
+                {id: 'new-chat', label: 'New Chat', disabled: busy || sending},
+                {id: 'view-chats', label: 'Chats', checked: currentView === 'chats'},
+                {id: 'view-chat', label: 'Chat', checked: currentView === 'chat'},
+                {id: 'view-settings', label: 'Settings', checked: currentView === 'settings'},
+                {id: 'regenerate', label: 'Regenerate', disabled: busy || sending || !active},
+                {id: 'clear', label: 'Clear Chat', disabled: busy || sending || !active}
+            ]}
+        }, state = JSON.stringify(config);
+        if (state === softkeyState) return;
+        softkeyState = state;
+        try { api.ui.setSoftkeys(config, function (ok) { if (!ok) softkeyState = ''; }); }
+        catch (ignore) { softkeyState = ''; }
+    }
     var guarded = ['conv-new-btn', 'conv-search-btn', 'conv-reset-btn', 'title-save-btn',
         'history-clear-btn', 'regenerate-btn', 'provider-new-btn', 'provider-save-btn',
         'provider-delete-btn', 'provider-select', 'provider-name', 'provider-protocol',
@@ -62,8 +83,10 @@
         el('conv-next-btn').disabled = blocked || convRows.length < 8;
         el('msg-older-btn').disabled = blocked || messages.length < 12;
         el('msg-newer-btn').disabled = blocked || msgPage === 0;
+        syncSoftkeys();
     }
     function view(name) {
+        currentView = name;
         var names = ['chats', 'chat', 'settings'], i, activeView, panel, button;
         for (i = 0; i < names.length; i++) {
             activeView = names[i] === name;
@@ -75,6 +98,7 @@
             button.className = activeView ? 'nav-btn active' : 'nav-btn';
         }
         try { window.scrollTo(0, 0); } catch (ignore) {}
+        syncSoftkeys();
     }
     function reveal() {
         var target = el('prompt-input');
@@ -501,7 +525,7 @@
         sending = true; controls(); syncTitle(); status('Preparing...');
         sendToActive(prompt);
     }
-    function bind(id, fn) { el(id).addEventListener('click', function () {
+    function bind(id, fn) { actions[id] = fn; el(id).addEventListener('click', function () {
         try { fn(); } catch (error) { status('Action failed (' + id + '): ' + String(error), true); }
     }); }
     bind('nav-chats', function () { view('chats'); if (!busy && !sending) loadConversations(); });
@@ -596,7 +620,16 @@
             execute('DELETE FROM providers WHERE id=?', [num(providerId)], function () { providerId = null; loadProviders(function () { status('Provider deleted.'); }); });
         });
     });
-    if (!api || api.apiVersion !== 2 || !api.db || !api.http || !api.clipboard) { busy = true; controls(); status('PXI v2 SQL, HTTP and clipboard permissions are required.', true); return; }
+    if (!api || api.apiVersion < 2 || !api.db || !api.http || !api.clipboard) { busy = true; controls(); status('PXI v2+ SQL, HTTP and clipboard permissions are required.', true); return; }
+    if (api.ui) api.ui.onCommand(function (cmd) {
+        var targets = {'new-chat': 'conv-new-btn', 'left-new-chat': 'conv-new-btn',
+            'view-chats': 'nav-chats', 'left-view-chats': 'nav-chats', 'view-chat': 'nav-chat',
+            'view-settings': 'nav-settings', regenerate: 'regenerate-btn', clear: 'history-clear-btn'};
+        if (targets[cmd.id]) {
+            try { actions[targets[cmd.id]](); }
+            catch (error) { status('Menu action failed: ' + String(error), true); }
+        }
+    });
     /* A normal restart cannot resume an old network worker. Preserve any data. */
     execute('UPDATE messages SET status=\'stopped\' WHERE status=\'sending\'', [], function () {
         loadProviders(function () { loadConversations(function () { status('Ready. Create or open a chat.'); }); });

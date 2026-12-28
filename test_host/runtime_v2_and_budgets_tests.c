@@ -11,6 +11,7 @@
 #include "positron_core.h"
 
 static char budget_error[256];
+#define BUDGET_V2_PERMISSIONS (PRUNTIME_PERMISSION_SQL | PRUNTIME_PERMISSION_HTTP | PRUNTIME_PERMISSION_CLIPBOARD)
 const char* test1400_runtime_v2_and_budgets_last_error(void) { return budget_error; }
 #define CHECK1400(x) do { if (!(x)) { _snprintf(budget_error, sizeof(budget_error)-1, "TEST 1400 line %d: %s", __LINE__, #x); budget_error[sizeof(budget_error)-1] = 0; goto done; } } while (0)
 static const char migration1400[] = "CREATE TABLE messages(v TEXT);";
@@ -31,6 +32,8 @@ static void manifest1400(char* buffer, unsigned int api, unsigned int app,
     sprintf(buffer, "{\"manifestVersion\":1,\"id\":\"com.positron.budgets\",\"name\":\"Budgets\",\"version\":%u,"
         "\"runtimeApiVersion\":%u,\"entry\":\"index.html\",\"permissions\":%s,\"migrations\":%s}",
         app, api, permissions, migrations);
+    if (api == PRUNTIME_API_VERSION_3)
+        strcpy(buffer + strlen(buffer) - 1, ",\"launchMode\":\"standalone\",\"icon\":\"assets/app.ico\"}");
 }
 static int root1400(void* user, const char* path, unsigned int bytes, PRuntimeDirectoryRoot* out)
 {
@@ -50,6 +53,7 @@ static const char* source1400(BudgetFixture* f, const char* key)
     if (!strcmp(key, "manifest.json")) return f->manifest;
     if (!strcmp(key, "index.html")) return html1400;
     if (!strcmp(key, "one.sql")) return migration1400;
+    if (!strcmp(key, "assets/app.ico")) return "icon fixture";
     return NULL;
 }
 static int read1400(void* user, void* token, const char* key, unsigned int limit, PRuntimeBorrowedBytes* out)
@@ -73,10 +77,18 @@ static void location_close1400(void* user, void* token)
 static int enum1400(void* user, void* token, unsigned int index, PRuntimeRevisionFile* out)
 {
     static const char* keys[] = { "manifest.json", "index.html", "one.sql" };
+    static const char* v3_keys[] = { "manifest.json", "index.html", "assets/app.ico", "one.sql" };
+    const char* key;
     BudgetFixture* f;
     f = (BudgetFixture*)user; (void)token;
-    if (index >= (strstr(f->manifest, "one.sql") ? 3U : 2U)) return PRUNTIME_NOT_FOUND;
-    strcpy(out->path, keys[index]); out->file_bytes = (unsigned int)strlen(source1400(f, keys[index])); return PRUNTIME_OK;
+    if (strstr(f->manifest, "\"runtimeApiVersion\":3")) {
+        if (index >= (strstr(f->manifest, "one.sql") ? 4U : 3U)) return PRUNTIME_NOT_FOUND;
+        key = v3_keys[index];
+    } else {
+        if (index >= (strstr(f->manifest, "one.sql") ? 3U : 2U)) return PRUNTIME_NOT_FOUND;
+        key = keys[index];
+    }
+    strcpy(out->path, key); out->file_bytes = (unsigned int)strlen(source1400(f, key)); return PRUNTIME_OK;
 }
 static int read_at1400(void* user, void* token, const char* key, unsigned int offset,
         void* out, unsigned int capacity, unsigned int* written)
@@ -171,14 +183,14 @@ static int manifests1400(void)
     int ok;
     ok = 0; m = NULL;
     for (i = 0; i < 9; i++) {
-        api = i < 2 || i == 8 ? 1U : i == 7 ? 3U : 2U;
+        api = i < 2 || i == 8 ? 1U : i == 7 ? 4U : 2U;
         manifest1400(json, api, 1, permissions[i], i == 6 ? "[{\"version\":1,\"file\":\"one.sql\"}]" : "[]");
         CHECK1400(PRuntime_ManifestCreate(json, (unsigned int)strlen(json), &m) == expected[i]);
         if (m) {
             CHECK1400(PRuntime_ManifestGetApiVersion(m, &version) == PRUNTIME_OK && version == api);
             info.size = sizeof(info); info.version = 1;
             CHECK1400(PRuntime_ManifestGetInfo(m, &info) == PRUNTIME_OK);
-            if (i == 2) CHECK1400(info.requested_permissions == PRUNTIME_PERMISSION_ALL);
+            if (i == 2) CHECK1400(info.requested_permissions == BUDGET_V2_PERMISSIONS);
             CHECK1400(PRuntime_ManifestClose(&m) == PRUNTIME_OK);
         }
     }
@@ -372,7 +384,7 @@ static int path1400(BudgetFixture* f, const WCHAR* kind, unsigned int mode)
     if (GetFileAttributesW(f->wide_path) != INVALID_FILE_ATTRIBUTES) return 0;
     return WideCharToMultiByte(CP_UTF8, 0, f->wide_path, -1, f->path, sizeof(f->path), NULL, NULL) > 0;
 }
-static int directory1400(void)
+static int directory1400(unsigned int v3)
 {
     BudgetFixture f;
     PRuntimeDirectoryProvider provider;
@@ -393,17 +405,19 @@ static int directory1400(void)
     memset(&options, 0, sizeof(options)); options.size = sizeof(options); options.version = 1; options.vm_budget = 100000;
     memset(&migration, 0, sizeof(migration)); migration.size = sizeof(migration); migration.version = 1;
     for (mode = 0; mode < 3; mode++) {
-        manifest1400(f.manifest, mode ? 2U : 1U, 1, mode == 2 ? "[\"network.http\"]" : mode ?
-            "[\"storage.sql\",\"network.http\",\"clipboard.write\"]" : "[\"storage.sql\"]",
+        manifest1400(f.manifest, mode ? (v3 ? 3U : 2U) : 1U, 1,
+            v3 && mode ? (mode == 2 ? "[\"ui.softkeys\"]" : "[\"storage.sql\",\"network.http\",\"clipboard.write\",\"ui.softkeys\"]") :
+            mode == 2 ? "[\"network.http\"]" : mode ? "[\"storage.sql\",\"network.http\",\"clipboard.write\"]" : "[\"storage.sql\"]",
             mode == 2 ? "[]" : "[{\"version\":1,\"file\":\"one.sql\"}]");
         CHECK1400(PRuntime_DevelopmentDirectoryOpen("\\budget-root", 12, &provider, &directory) == PRUNTIME_OK);
-        CHECK1400(PRuntime_DirectoryGetApiVersion(directory, &api) == PRUNTIME_OK && api == (mode ? 2U : 1U));
-        options.granted_permissions = migration.granted_permissions = PRUNTIME_PERMISSION_ALL;
+        CHECK1400(PRuntime_DirectoryGetApiVersion(directory, &api) == PRUNTIME_OK && api == (mode ? (v3 ? 3U : 2U) : 1U));
+        if (v3 && mode) CHECK1400(PRuntime_DirectoryGetLaunchMode(directory) == PRUNTIME_LAUNCH_STANDALONE);
+        options.granted_permissions = migration.granted_permissions = v3 && mode ? PRUNTIME_PERMISSION_ALL : BUDGET_V2_PERMISSIONS;
         if (mode) {
-            options.granted_permissions |= 8UL; migration.granted_permissions |= 8UL;
+            options.granted_permissions |= v3 ? 16UL : 8UL; migration.granted_permissions |= v3 ? 16UL : 8UL;
             CHECK1400(PRuntime_DevelopmentStorageOpen(directory, &options, &location, &storage, NULL) == PRUNTIME_UNSUPPORTED && !storage);
             CHECK1400(PRuntime_DirectoryPrepareMigrations(directory, &migration, &plan) == PRUNTIME_UNSUPPORTED && !plan);
-            options.granted_permissions = migration.granted_permissions = PRUNTIME_PERMISSION_ALL;
+            options.granted_permissions = migration.granted_permissions = v3 ? PRUNTIME_PERMISSION_ALL : BUDGET_V2_PERMISSIONS;
         }
         if (!mode) {
             CHECK1400(PRuntime_DevelopmentStorageOpen(directory, &options, &location, &storage, NULL) == PRUNTIME_UNSUPPORTED && !storage);
@@ -431,7 +445,7 @@ done:
     if (directory) PRuntime_DirectoryClose(&directory);
     if (owned) DeleteFileW(f.wide_path); return ok;
 }
-static int lifecycle1400(void)
+static int lifecycle1400(unsigned int api)
 {
     BudgetFixture f, candidate;
     PRuntimeRevisionProvider resources, next_resources;
@@ -476,7 +490,7 @@ static int lifecycle1400(void)
     installed.open = installed_open1400; installed.refresh = installed_refresh1400; installed.close = registry_close1400;
     memset(&data_options, 0, sizeof(data_options)); data_options.size = sizeof(data_options); data_options.version = 1; data_options.vm_budget = 100000;
     memset(&storage_options, 0, sizeof(storage_options)); storage_options.size = sizeof(storage_options); storage_options.version = 1;
-    storage_options.granted_permissions = PRUNTIME_PERMISSION_ALL; storage_options.vm_budget = 100000;
+    storage_options.granted_permissions = api == 3 ? PRUNTIME_PERMISSION_ALL : BUDGET_V2_PERMISSIONS; storage_options.vm_budget = 100000;
     memset(&update_options, 0, sizeof(update_options)); update_options.size = sizeof(update_options); update_options.version = 1; update_options.confirmed = 1;
     memset(&publication, 0, sizeof(publication)); publication.size = sizeof(publication); publication.version = 1; publication.user_data = &f;
     publication.read = pair_read1400; publication.compare_exchange = pair_cas1400;
@@ -485,17 +499,20 @@ static int lifecycle1400(void)
     memset(&coordination, 0, sizeof(coordination)); coordination.size = sizeof(coordination); coordination.version = 1; coordination.user_data = &f;
     coordination.acquire = acquire1400; coordination.read = record_read1400; coordination.close = registry_close1400;
     memset(&revoke, 0, sizeof(revoke)); revoke.size = sizeof(revoke); revoke.version = 1; revoke.confirmed = 1;
-    for (mode = 0; mode < 2; mode++) {
+    for (mode = 0; mode < (api == 3 ? 3U : 2U); mode++) {
         f.exists = 0;
-        manifest1400(f.manifest, 2, 1, mode ? "[\"network.http\"]" : "[\"storage.sql\",\"network.http\",\"clipboard.write\"]",
+        manifest1400(f.manifest, api, 1, api == 3 ? (mode == 2 ? "[]" : mode ? "[\"ui.softkeys\"]" :
+            "[\"storage.sql\",\"network.http\",\"clipboard.write\",\"ui.softkeys\"]") :
+            mode ? "[\"network.http\"]" : "[\"storage.sql\",\"network.http\",\"clipboard.write\"]",
             mode ? "[]" : "[{\"version\":1,\"file\":\"one.sql\"}]");
         resources1400(&f, &resources);
         CHECK1400(PRuntime_PrepareRevision("\\budget-root", 12, &resources, &revision_options, &revision) == PRUNTIME_OK);
         CHECK1400(revision_run1400(revision) == PRUNTIME_REVISION_DONE);
         CHECK1400(PRuntime_InstallIntentBegin(revision, &options, &intent_provider, &intent) == PRUNTIME_OK);
         for (step = 0, rc = 0; step < 32 && !rc; step++) rc = PRuntime_InstallIntentStep(intent);
-        CHECK1400(rc == PRUNTIME_INTENT_DONE && f.record.approval.runtime_api_version == 2 &&
-            f.record.approval.approved_permissions == (mode ? PRUNTIME_PERMISSION_HTTP : PRUNTIME_PERMISSION_ALL));
+        CHECK1400(rc == PRUNTIME_INTENT_DONE && f.record.approval.runtime_api_version == api &&
+            f.record.approval.approved_permissions == (api == 3 ? (mode == 2 ? 0UL : mode ?
+            PRUNTIME_PERMISSION_SOFTKEYS : PRUNTIME_PERMISSION_ALL) : mode ? PRUNTIME_PERMISSION_HTTP : BUDGET_V2_PERMISSIONS));
         if (!mode) {
             CHECK1400(path1400(&f, L"installed", mode)); owned = 1;
             CHECK1400(PRuntime_InstallDataBegin(intent, &data_options, &location, &data) == PRUNTIME_OK);
@@ -523,7 +540,9 @@ static int lifecycle1400(void)
             }
             if (!queue1400(storage)) goto done;
         } else CHECK1400(PRuntime_InstalledStorageOpen(revision, &storage_options, &existing, &storage, NULL) == PRUNTIME_DENIED && !storage);
-        manifest1400(candidate.manifest, 2, 2, mode ? "[\"network.http\"]" : "[\"storage.sql\",\"network.http\",\"clipboard.write\"]",
+        manifest1400(candidate.manifest, api, 2, api == 3 ? (mode == 2 ? "[]" : mode ? "[\"ui.softkeys\"]" :
+            "[\"storage.sql\",\"network.http\",\"clipboard.write\",\"ui.softkeys\"]") :
+            mode ? "[\"network.http\"]" : "[\"storage.sql\",\"network.http\",\"clipboard.write\"]",
             mode ? "[]" : "[{\"version\":1,\"file\":\"one.sql\"}]");
         resources1400(&candidate, &next_resources);
         CHECK1400(PRuntime_PrepareRevision("\\budget-next", 12, &next_resources, &revision_options, &next) == PRUNTIME_OK && revision_run1400(next) == PRUNTIME_REVISION_DONE);
@@ -533,7 +552,7 @@ static int lifecycle1400(void)
         memset(&f.pair, 0, sizeof(f.pair)); f.pair.size = sizeof(f.pair); f.pair.version = 1; f.pair.current = f.record;
         CHECK1400(PRuntime_UpdatePublishBegin(update, &publish_options, &publication, &publish) == PRUNTIME_OK);
         for (step = 0, rc = 0; step < 32 && !rc; step++) rc = PRuntime_UpdatePublishStep(publish);
-        CHECK1400(rc == PRUNTIME_UPDATE_DONE && f.record.approval.runtime_api_version == 2 && f.record.approval.revision == 2);
+        CHECK1400(rc == PRUNTIME_UPDATE_DONE && f.record.approval.runtime_api_version == api && f.record.approval.revision == 2);
         CHECK1400(PRuntime_UpdatePublishClose(&publish) == PRUNTIME_OK && PRuntime_ResourceUpdateClose(&update) == PRUNTIME_OK);
         if (storage) CHECK1400(PRuntime_StorageClose(&storage) == PRUNTIME_OK);
         CHECK1400(PRuntime_RevisionClose(&revision) == PRUNTIME_OK);
@@ -546,7 +565,7 @@ static int lifecycle1400(void)
         CHECK1400(PRuntime_InstalledObserveRevocation(&expected, &coordination, &publication) == PRUNTIME_OK);
         expected = f.record;
         CHECK1400(PRuntime_InstalledRestore(next, &expected, &revoke, &coordination, &publication, &existing) == PRUNTIME_OK);
-        CHECK1400(f.record.state == PRUNTIME_REG_READY && f.record.approval.runtime_api_version == 2);
+        CHECK1400(f.record.state == PRUNTIME_REG_READY && f.record.approval.runtime_api_version == api);
         CHECK1400(PRuntime_RevisionClose(&next) == PRUNTIME_OK && !f.roots && !f.registry && !f.locations && !f.hashes && !candidate.roots && !candidate.hashes);
         if (owned) { CHECK1400(DeleteFileW(f.wide_path)); owned = 0; }
     }
@@ -565,5 +584,9 @@ done:
 BOOL test1400_runtime_v2_and_budgets_contract(void)
 {
     budget_error[0] = 0;
-    return manifests1400() && db1400() && core1400() && directory1400() && lifecycle1400();
+    return manifests1400() && db1400() && core1400() && directory1400(0) && lifecycle1400(2);
 }
+/* Shared native lifecycle fixture: v3 SQL+softkeys, softkeys-only and
+ * permission-free installations all exercise the same public DLL APIs. */
+BOOL test1401_runtime_v3_lifecycle_fixture(void)
+{ budget_error[0] = 0; return directory1400(1) && lifecycle1400(3); }

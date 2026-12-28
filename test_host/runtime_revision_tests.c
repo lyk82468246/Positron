@@ -354,7 +354,7 @@ BOOL test1377_runtime_revision_contract(void)
         case 6: f.record.generation = 6; rc = PRUNTIME_INVALID; break;
         case 7: f.changed_generation = 1; rc = PRUNTIME_INVALID; break;
         case 8: f.record.approval.approved_permissions = 0; rc = PRUNTIME_DENIED; break;
-        case 9: f.record.approval.runtime_api_version = 3; rc = PRUNTIME_UNSUPPORTED; break;
+        case 9: f.record.approval.runtime_api_version = 4; rc = PRUNTIME_UNSUPPORTED; break;
         case 10: strcpy(f.record.approval.installation_id, "11112233445566778899aabbccddeeff"); rc = PRUNTIME_INVALID; break;
         case 11: f.partial_root = 1; rc = PRUNTIME_IO; break;
         case 12: f.partial_registry = 1; rc = PRUNTIME_IO; break;

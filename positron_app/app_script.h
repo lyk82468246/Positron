@@ -143,6 +143,7 @@ void AppScript_RevokeSettings(AppScriptContext *context);
 int AppScript_BindRuntime(AppScriptContext *context, AppRuntimeApp *app,
         unsigned long tab_id, unsigned long generation);
 void AppScript_RevokeRuntime(AppScriptContext *context);
+AppRuntimeServices *AppScript_RuntimeServices(AppScriptContext *context);
 void AppScript_Destroy(AppScriptContext *context);
 
 int AppScript_BeforeUnload(AppScriptContext *context, int *out_prevented);

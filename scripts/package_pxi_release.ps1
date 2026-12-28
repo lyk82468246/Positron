@@ -77,7 +77,7 @@ $appSpecs = @(
     @{
         SourceRelative = "positron_app\examples\chatbox"
         AssetName = "positron-chatbox.pxi"
-        Summary = "多供应商流式 AI 对话与多会话管理纯资源应用（支持 OpenAI Chat Completions / OpenAI Responses / Anthropic / Gemini，点击消息卡片复制、时间戳与顶部标题栏实时状态/Toast）"
+        Summary = "多供应商流式 AI 对话与多会话管理纯资源独立窗口应用（v3 standalone：独立进程、自定义图标、原生标题栏实时状态/Toast、原生左右软键菜单，支持 OpenAI Chat Completions / OpenAI Responses / Anthropic / Gemini，点击消息卡片复制与时间戳）"
     }
 )
 
@@ -201,7 +201,7 @@ try {
     $notesLines += @(
         '',
         '## 已知边界',
-        '- `positron-chatbox.pxi` 需 Runtime API v2（含 `network.http`、`clipboard.write` 与 64 KiB `storage.sql`），请在最新 `nightly` / `nightly-cab` 中安装运行。',
+        '- `positron-chatbox.pxi` 需 Runtime API v3（`launchMode: "standalone"`，含 `network.http`、`clipboard.write`、`ui.softkeys` 与 64 KiB `storage.sql`），请在最新 `nightly` / `nightly-cab` 中安装运行。',
         '- ChatBox 的 API 密钥明文保存在该应用隔离的本地 SQLite 数据库中，不提供系统级安全密钥库；HTTPS 最高支持 TLS 1.2。',
         '- Win32 端到端回归与桌面实测已通过；WM6 / CE 5.0 实机触摸、SIP、旋转与远端网络仍需按设备人工矩阵复核。',
         '',

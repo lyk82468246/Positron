@@ -1,6 +1,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "app_install_store.h"
+#include "app_runtime_db_retry.h"
 
 typedef struct InstallDb {
     int (*prepare)(PDbHandle,const char *,PDbStmtHandle *);
@@ -113,6 +114,10 @@ static int install_api(HMODULE module, InstallDb *a)
     GET(state,"PDb_GetConnectionState",int (*)(PDbHandle,PDbConnectionState *));
     GET(clear,"PDb_ClearError",int (*)(PDbHandle));
 #undef GET
+    app_db_native_step=a->step; a->step=app_db_retry_step;
+    app_db_native_prepare=a->prepare; a->prepare=app_db_retry_prepare;
+    app_db_native_begin=a->begin; a->begin=app_db_retry_begin;
+    app_db_native_commit=a->commit; a->commit=app_db_retry_commit;
     g_install_api_cache = *a;
     g_install_api_module = module;
     return 1;

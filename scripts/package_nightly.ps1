@@ -256,7 +256,7 @@ $allArmTests = ((Convert-TestNumbersToSelection $testNumbers.ToArray()) +
         @("7b", [string] $completionBeepNumber)) -join ","
 $manualOnlyNumbers.Sort()
 $manualOnlyTests = (Convert-TestNumbersToSelection $manualOnlyNumbers.ToArray()) -join ","
-$win32DefaultTests = "8,80-82,86,1314-1319,1325-1327,1336,1342,1350,1388,1390-1393,1396-1400,999"
+$win32DefaultTests = "8,80-82,86,1314-1319,1325-1327,1336,1342,1350,1388,1390-1393,1396-1401,999"
 
 $targetPlatforms = @("Armv4i", "Win32")
 if ($Platform -eq "Armv4i") {

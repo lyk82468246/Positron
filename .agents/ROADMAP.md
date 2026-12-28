@@ -225,11 +225,11 @@ Browser 的默认页面 JS 预算维持 `1.5 MiB`，应用级/上限已借 `0x42
 
 #### Runtime. 纯资源应用与隔离存储
 
-**状态：v1 首次安装、资源更新、CAB 关联、卸载/恢复与安全回收已验收；Runtime API v2（`network.http` 流式 SSE、`clipboard.write`、64 KiB SQL/HTML、SDK v2）与 [ChatBox 示例](../positron_app/examples/chatbox/README.md) 源码已落地并通过四配置与 Win32 E2E，尚待 WM6/CE5 设备门验收。**
-第三方只提供资源/manifest，使用 `app://` 和原浏览器 UI。稳定规则与分工见
-[运行时计划](../docs/RUNTIME_PLAN.md)，现有预算与 v2 服务接线见[宿主](../positron_app/RUNTIME_HOST.md)，证据归 HANDOFF。
+**状态：v1 首次安装、资源更新、CAB 关联、卸载/恢复与安全回收已验收；Runtime API v2/v3（`network.http` 流式 SSE、`clipboard.write`、64 KiB SQL/HTML、v3 `browser`/`standalone` 双启动模式、自定义图标、`ui.softkeys` 声明式三壳软键菜单、SDK v2/v3）与 [ChatBox 示例](../positron_app/examples/chatbox/README.md) 源码已落地并通过四配置与 Win32 E2E，尚待 WM6/CE5 设备门验收。**
+第三方只提供资源/manifest，使用 `app://` 和宿主外壳。稳定规则与分工见
+[运行时计划](../docs/RUNTIME_PLAN.md)，现有预算与 v2/v3 接线见[宿主](../positron_app/RUNTIME_HOST.md)，证据归 HANDOFF。
 
-继续保护旧页保留、取消/stale、旧 ABI 与开发/安装数据身份隔离；URL/ID/开发句柄不替代安装证明，不把授权表开放给作者 SQL。下一步在 WM6/CE5 设备门复验 `TEST 1398`–`1400` 与 ChatBox `.pxi` 实机交互（触摸/SIP/旋转/真实远端 HTTPS），后续再按需评估权限升级、数据迁移副本合同及可选密钥保护。恢复状态原生确认 UI 与 Notes 双语仍为人工 backlog；外置映射卷 CANTOPEN/mkdir183 根因仍待取证，不重开 FULL/断电门。
+继续保护旧页保留、取消/stale、旧 ABI 与开发/安装数据身份隔离；URL/ID/开发句柄不替代安装证明，不把授权表开放给作者 SQL。下一步在 WM6/CE5 设备门复验 `TEST 1398`–`1401`、独立窗口软键/图标/开始菜单快捷方式与 ChatBox `.pxi` 实机交互（触摸/SIP/旋转/真实远端 HTTPS），后续再按需评估权限升级、数据迁移副本合同及可选密钥保护。恢复状态原生确认 UI 与 Notes 双语仍为人工 backlog；外置映射卷 CANTOPEN/mkdir183 根因仍待取证，不重开 FULL/断电门。
 
 #### Script. 编译热点与单次长调用
 

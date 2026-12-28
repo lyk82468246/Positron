@@ -53,12 +53,19 @@ embedded/decoded NUL, invalid UTF-8 and nonfinite numbers are rejected.
 ```
 
 `manifestVersion` must be numeric integer 1; `runtimeApiVersion` must be numeric
-integer 1 or 2 (`PRuntime_ManifestGetApiVersion` / `PRuntime_DirectoryGetApiVersion`);
+integer 1, 2 or 3 (`PRuntime_ManifestGetApiVersion` / `PRuntime_DirectoryGetApiVersion`);
 other valid versions return UNSUPPORTED. Application `version` is a positive integer up to
 2147483647, not semver text or a file timestamp. `name` is 1–127 UTF-8 bytes,
 without C0/C1/DEL controls. Empty permissions/migrations arrays are valid;
-API v1 accepts `storage.sql`, and API v2 additionally accepts `network.http`
-(`PRUNTIME_PERMISSION_HTTP`) and `clipboard.write` (`PRUNTIME_PERMISSION_CLIPBOARD`).
+API v1 accepts `storage.sql`; API v2 additionally accepts `network.http`
+(`PRUNTIME_PERMISSION_HTTP`) and `clipboard.write` (`PRUNTIME_PERMISSION_CLIPBOARD`);
+API v3 optionally admits `launchMode` (`"browser"` default or `"standalone"`,
+queried via `PRuntime_ManifestGetLaunchMode` / `PRuntime_DirectoryGetLaunchMode`),
+an optional `icon` resource path (`.ico`/`.png`/`.bmp`, verified <= 65536 bytes
+during revision checks, queried via `PRuntime_ManifestGetIconPath` /
+`PRuntime_DirectoryGetIconPath`), and the `ui.softkeys` permission
+(`PRUNTIME_PERMISSION_SOFTKEYS`, admitted only when `launchMode` is `"standalone"`).
+V1/V2 manifests strictly reject `launchMode`, `icon` and `ui.softkeys`.
 Unknown permissions fail closed, duplicates are invalid. A requested permission is **not a grant**.
 
 At most sixteen migrations are accepted. Each has exactly `version` and `file`;

@@ -131,6 +131,10 @@ int AppSettingsStore_SaveValues(AppSettingsStore *store,
  * The production EXE resolves positron.db beside its own executable. */
 int AppSettingsStore_Create(const WCHAR *dll_path, const char *database_path,
         AppSettingsStore **out_store);
+int AppSettingsStore_CreateShared(const WCHAR *dll_path, const char *database_path,
+        AppSettingsStore **out_store);
+/* Short-lived read-only metadata lookup; never installation authority. */
+int AppSettingsStore_ProbeInstalledDirectory(const char *id,char *directory,unsigned int capacity);
 /* Both job and completion storage count toward the eight-request budget.
  * Queue full/invalid/closing leaves out_request_id unchanged. */
 int AppSettingsStore_Submit(AppSettingsStore *store, int operation,

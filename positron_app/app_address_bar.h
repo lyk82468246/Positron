@@ -17,6 +17,7 @@ void AppAddressBar_MoveAt(AppAddressBar *bar, int top, int width, int height,
 void AppAddressBar_SetUrl(AppAddressBar *bar, const WCHAR *url);
 void AppAddressBar_SetTitle(AppAddressBar *bar, const WCHAR *title);
 void AppAddressBar_SetLoading(AppAddressBar *bar, int loading);
+void AppAddressBar_SetVisible(AppAddressBar *bar, int visible);
 void AppAddressBar_SetBadge(AppAddressBar *bar, const WCHAR *badge,
         int highlighted, int command_id);
 void AppAddressBar_BeginEdit(AppAddressBar *bar);

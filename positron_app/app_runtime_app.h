@@ -22,6 +22,10 @@ int AppRuntimeApp_Result(AppRuntimeApp *app);
 int AppRuntimeApp_GrantSql(AppRuntimeApp *app);
 int AppRuntimeApp_GrantPermissions(AppRuntimeApp *app);
 unsigned int AppRuntimeApp_ApiVersion(AppRuntimeApp *app);
+unsigned int AppRuntimeApp_LaunchMode(AppRuntimeApp *app);
+int AppRuntimeApp_CopyIconPath(AppRuntimeApp *app, char *out_path, unsigned int capacity);
+/* Synchronous copied request to owner worker; caller frees successful bytes. */
+int AppRuntimeApp_ReadIconAlloc(AppRuntimeApp *app, void **out_bytes, unsigned int *out_len);
 unsigned long AppRuntimeApp_GrantedPermissions(AppRuntimeApp *app);
 int AppRuntimeApp_HasServices(AppRuntimeApp *app);
 int AppRuntimeApp_SqlReady(AppRuntimeApp *app);

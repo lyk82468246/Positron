@@ -9,12 +9,15 @@
 struct PRuntimeManifest {
     PRuntimeManifestInfo info;
     unsigned int runtime_api_version;
+    unsigned int launch_mode;
+    char icon[256];
     PRuntimeMigrationInfo migrations[PRUNTIME_MAX_MIGRATIONS];
 };
 static unsigned long runtime_permission_mask(unsigned int version)
 {
     return version == PRUNTIME_API_VERSION_1 ? PRUNTIME_PERMISSION_SQL :
-        version == PRUNTIME_API_VERSION_2 ? PRUNTIME_PERMISSION_ALL : 0;
+        version == PRUNTIME_API_VERSION_2 ? (PRUNTIME_PERMISSION_SQL | PRUNTIME_PERMISSION_HTTP | PRUNTIME_PERMISSION_CLIPBOARD) :
+        version == PRUNTIME_API_VERSION_3 ? PRUNTIME_PERMISSION_ALL : 0;
 }
 BOOL WINAPI DllMain(HANDLE module, DWORD reason, LPVOID reserved)
 { (void)module; (void)reason; (void)reserved; return TRUE; }
@@ -148,7 +151,7 @@ PRUNTIME_API int PRuntime_ManifestCreate(const char* json, unsigned int bytes,
         PRuntimeManifestHandle* output)
 {
     static const char* const fields[] = { "manifestVersion", "id", "name", "version",
-        "runtimeApiVersion", "entry", "permissions", "migrations" };
+        "runtimeApiVersion", "entry", "permissions", "migrations", "launchMode", "icon" };
     static const char* const migration_fields[] = { "version", "file" };
     PJsonParseLimits limits;
     HANDLE root;
@@ -174,13 +177,40 @@ PRUNTIME_API int PRuntime_ManifestCreate(const char* json, unsigned int bytes,
     if (manifest == NULL) { PJson_Free(root); return PRUNTIME_MEMORY; }
     rc = PRUNTIME_INVALID;
     manifest->info.size = sizeof(manifest->info); manifest->info.version = PRUNTIME_VERSION;
-    if (!runtime_keys(root, fields, 8)) goto done;
+    if (PJson_GetType(root) != PJSON_TYPE_OBJECT) goto done;
     if (!runtime_integer(root, "manifestVersion", &version)) goto done;
     if (version != 1) { rc = PRUNTIME_UNSUPPORTED; goto done; }
     if (!PJson_GetDouble(root, "runtimeApiVersion", &api_version) || api_version < -2147483648.0 ||
             api_version > 2147483647.0 || api_version != (double)(long)api_version) goto done;
-    if (api_version != PRUNTIME_API_VERSION_1 && api_version != PRUNTIME_API_VERSION_2) { rc = PRUNTIME_UNSUPPORTED; goto done; }
+    if (api_version != PRUNTIME_API_VERSION_1 && api_version != PRUNTIME_API_VERSION_2 &&
+            api_version != PRUNTIME_API_VERSION_3) { rc = PRUNTIME_UNSUPPORTED; goto done; }
     manifest->runtime_api_version = (unsigned int)api_version;
+    if (manifest->runtime_api_version != PRUNTIME_API_VERSION_3) {
+        if (!runtime_keys(root, fields, 8)) goto done;
+    } else {
+        /* All original fields remain required; only these two are optional. */
+        for (i = 0; i < 8; i++) if (!PJson_GetObject(root, fields[i])) goto done;
+        for (i = 0; i < (unsigned int)PJson_GetObjectSize(root); i++) {
+            text = PJson_GetObjectKey(root, (int)i);
+            for (j = 0; j < 10; j++) if (!strcmp(text, fields[j])) break;
+            if (j == 10) goto done;
+        }
+        if (PJson_GetObject(root, "launchMode")) {
+            text = PJson_GetString(root, "launchMode");
+            if (!text) goto done;
+            if (!strcmp(text, "standalone")) manifest->launch_mode = PRUNTIME_LAUNCH_STANDALONE;
+            else if (strcmp(text, "browser")) goto done;
+        }
+        if (PJson_GetObject(root, "icon")) {
+            text = PJson_GetString(root, "icon");
+            if (!text || PRuntime_ValidateResourcePath(text, (unsigned int)strlen(text)) != PRUNTIME_OK) goto done;
+            i = (unsigned int)strlen(text);
+            if (i < 4 || (!runtime_ascii_equal(text + i - 4, ".ico") &&
+                    !runtime_ascii_equal(text + i - 4, ".png") &&
+                    !runtime_ascii_equal(text + i - 4, ".bmp"))) goto done;
+            strcpy(manifest->icon, text);
+        }
+    }
     if (!runtime_integer(root, "version", &manifest->info.app_version)) goto done;
     text = PJson_GetString(root, "id");
     if (text == NULL) goto done;
@@ -204,8 +234,12 @@ PRUNTIME_API int PRuntime_ManifestCreate(const char* json, unsigned int bytes,
         if (!strcmp(text, "storage.sql")) permission = PRUNTIME_PERMISSION_SQL;
         else if (!strcmp(text, "network.http")) permission = PRUNTIME_PERMISSION_HTTP;
         else if (!strcmp(text, "clipboard.write")) permission = PRUNTIME_PERMISSION_CLIPBOARD;
+        else if (!strcmp(text, "ui.softkeys")) permission = PRUNTIME_PERMISSION_SOFTKEYS;
         else { rc = PRUNTIME_UNSUPPORTED; goto done; }
         if (!(permission & runtime_permission_mask(manifest->runtime_api_version))) { rc = PRUNTIME_UNSUPPORTED; goto done; }
+        /* V3 browser (including omitted launchMode) softkeys fail INVALID,
+         * not a SQL grant or an implicit request for standalone launch. */
+        if (permission == PRUNTIME_PERMISSION_SOFTKEYS && manifest->launch_mode != PRUNTIME_LAUNCH_STANDALONE) goto done;
         if (manifest->info.requested_permissions & permission) goto done;
         manifest->info.requested_permissions |= permission;
     }
@@ -238,6 +272,19 @@ PRUNTIME_API int PRuntime_ManifestGetApiVersion(PRuntimeManifestHandle manifest,
 {
     if (!manifest || !out_version) return PRUNTIME_ARGUMENT;
     *out_version = manifest->runtime_api_version; return PRUNTIME_OK;
+}
+PRUNTIME_API unsigned int PRuntime_ManifestGetLaunchMode(PRuntimeManifestHandle manifest)
+{ return manifest ? manifest->launch_mode : PRUNTIME_LAUNCH_BROWSER; }
+PRUNTIME_API int PRuntime_ManifestGetIconPath(PRuntimeManifestHandle manifest,
+        char* out_path, unsigned int capacity, unsigned int* out_len)
+{
+    unsigned int n;
+    if (!manifest || !out_len || (!out_path && capacity) || (out_path && !capacity)) return PRUNTIME_ARGUMENT;
+    if (!manifest->icon[0]) return PRUNTIME_NOT_FOUND;
+    n = (unsigned int)strlen(manifest->icon);
+    if (capacity && capacity <= n) return PRUNTIME_LIMIT;
+    if (capacity) memcpy(out_path, manifest->icon, n + 1);
+    *out_len = n; return PRUNTIME_OK;
 }
 PRUNTIME_API int PRuntime_ManifestGetMigration(PRuntimeManifestHandle manifest,
         unsigned int index, PRuntimeMigrationInfo* info)
@@ -597,6 +644,19 @@ PRUNTIME_API int PRuntime_DirectoryGetApiVersion(PRuntimeDirectoryHandle directo
     rc = runtime_directory_ready(directory);
     if (rc != PRUNTIME_OK) return rc;
     return PRuntime_ManifestGetApiVersion(directory->manifest, out_version);
+}
+PRUNTIME_API unsigned int PRuntime_DirectoryGetLaunchMode(PRuntimeDirectoryHandle directory)
+{
+    if (runtime_directory_ready(directory) != PRUNTIME_OK) return PRUNTIME_LAUNCH_BROWSER;
+    return directory->manifest->launch_mode;
+}
+PRUNTIME_API int PRuntime_DirectoryGetIconPath(PRuntimeDirectoryHandle directory,
+        char* out_path, unsigned int capacity, unsigned int* out_len)
+{
+    int rc;
+    rc = runtime_directory_ready(directory);
+    if (rc != PRUNTIME_OK) return rc;
+    return PRuntime_ManifestGetIconPath(directory->manifest, out_path, capacity, out_len);
 }
 PRUNTIME_API int PRuntime_DirectoryResolveReference(PRuntimeDirectoryHandle directory,
         const char* base, unsigned int base_bytes, const char* reference,
@@ -1876,6 +1936,13 @@ static int rv_step(PRuntimeRevisionHandle r)
     }
     if (r->phase == 3) {
         if (!r->manifest || !rv_has_file(r, r->manifest->info.entry)) return PRUNTIME_INVALID;
+        /* Enumeration is a trusted complete regular-file inventory. Verify
+         * declared v3 icons on both prepare and installed reopen paths. */
+        if (r->manifest->icon[0]) {
+            for (i = 0; i < r->count; i++) if (!strcmp(r->files[i].path, r->manifest->icon)) break;
+            if (i == r->count) return PRUNTIME_NOT_FOUND;
+            if (r->files[i].file_bytes > 65536U) return PRUNTIME_LIMIT;
+        }
         for (i = 0; i < r->manifest->info.migration_count; ++i)
             if (!rv_has_file(r, r->manifest->migrations[i].file)) return PRUNTIME_INVALID;
         rc = rv_hash_begin(r); if (rc != PRUNTIME_OK) return rc;

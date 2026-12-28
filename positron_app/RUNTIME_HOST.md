@@ -160,11 +160,15 @@ Positron.db.execute(sql, typedParams, callback);
 Positron.db.transaction([{kind: 'execute', sql: sql, params: typedParams}], callback);
 ```
 
-声明 `runtimeApiVersion: 2` 的应用经同一显式原生确认后，宿主注册 Browser v2 服务桥
+声明 `runtimeApiVersion: 2` 或 `3` 的应用经同一显式原生确认后，宿主注册 Browser v2 服务桥
 （`PBrowser_ScriptSessionRegisterServicesEx`）并按所授权限开放 `storage.sql`（64 KiB JSON 封装）、
 `network.http`（独立 4 槽并发流式 HTTP/SSE worker，支持跨块 UTF-8 与 Duktape CESU-8 代理对转义、24 事件背压与协作取消）及
-`clipboard.write`（原生 `CF_UNICODETEXT` 剪贴板写入），再执行内嵌 `positron-sdk-v2.js`：
-提供 `Positron.apiVersion === 2`、`Positron.db`、`Positron.http.request|stream|cancel` 与 `Positron.clipboard.writeText`。
+`clipboard.write`（原生 `CF_UNICODETEXT` 剪贴板写入）；`runtimeApiVersion: 2` 执行内嵌 `positron-sdk-v2.js`，
+`runtimeApiVersion: 3` 执行 `positron-sdk-v3.js`（`Positron.apiVersion === 3`）。
+
+`runtimeApiVersion: 3` 支持两种启动模式：
+- **`browser`（默认，亦兼容 v1/v2）**：在普通浏览器单实例中以标签页运行，受 4 标签页上限约束；主浏览器运行时再次启动 `--app <id>` 通过 `WM_COPYDATA` 转发至主浏览器新标签页打开，不可使用 `ui.softkeys`。
+- **`standalone`（独立窗口应用）**：绕过浏览器单实例锁，在独立进程与独立 per-app 单实例锁中运行（重复启动激活已有窗口；在 `positron://apps` 点击亦拉起独立进程），共享读取 `positron.db` 而不长期持有浏览器恢复租约；隐藏浏览器地址栏，将 `document.title`（无标题回退 `manifest.name`）直接同步至原生系统标题栏（`SetWindowTextW`），支持包内 `.ico`/`.png`/`.bmp` 自定义窗口图标（`CreateIconIndirect` + `WM_SETICON`），在 WM/CE 上安装/卸载时按所有权校验维护开始菜单快捷方式；获授 `ui.softkeys` 后通过 `Positron.ui.setSoftkeys` / `Positron.ui.onCommand` 声明式覆写左/右软键菜单（三壳统一映射：WM6 `SHCreateMenuBar`、CE5 `CommandBar`、Win32 `HMENU`），宿主在右软键底部强制保留方向键模式切换与退出项。
 
 callback 为 `(ok, result)`，不要求 Promise；同步参数/容量/队列拒绝抛错，不自动重试。
 SDK 只映射固定方法，不解析 SQL、不选择数据库或身份。Runtime/DB 拥有 JSON、authorizer、
@@ -177,7 +181,7 @@ UI 的原脚本 timer 每次取一份结果，核对 tab/generation/token 后 Co
 Browser 桥和 Runtime 队列，停止 UI 访问后由 worker 关闭队列，再关闭 storage/directory。
 取消与 COMMIT 竞争可能丢弃已提交结果，不能通过重放 SQL 恢复；普通页面失败不撤销已提交 SQL。
 
-[Notes 示例](examples/notes/README.md)（v1）与[ChatBox 示例](examples/chatbox/README.md)（v2，多供应商流式 AI 对话与多会话管理）均只包含作者资源，复用普通页面与 native 控件。
+[Notes 示例](examples/notes/README.md)（v1 标签模式）与[ChatBox 示例](examples/chatbox/README.md)（v3 独立窗口模式，含自定义图标与原生软键菜单的多供应商流式 AI 对话）均只包含作者资源，复用普通页面与 native 控件。
 SDK 是内嵌资源，不需要额外 staging 语言或 JS 文件；示例须单独复制，不自动安装或扫描磁盘。
 
 ScriptSession 使用公开 DOM write Ex13 表：innerHTML、outerHTML、insertAdjacentHTML、前置 Text/CharacterData 写入及 `document.title` 写入均薄接对应 Core 原语，成功后请求既有延迟重排或实时刷新浏览器顶部地址/标题栏；Browser 负责 wrapper 失效与重建。

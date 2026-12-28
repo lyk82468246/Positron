@@ -25,6 +25,7 @@ struct AppAddressBar {
     WCHAR badge[APP_ADDRESS_BADGE_MAX];
     int loading;
     int editing;
+    int hidden;
     int sip_auto;
     int dpi;
     int text_width;
@@ -165,7 +166,7 @@ static void app_address_timer(AppAddressBar *bar)
     if (app_address_badge_rect(bar, &rect, &badge_rect)) {
         text_area = badge_rect.left - padding * 2;
     }
-    if (!bar->editing && (bar->loading || bar->text_width > text_area)) {
+    if (!bar->hidden && !bar->editing && (bar->loading || bar->text_width > text_area)) {
         SetTimer(bar->view, APP_ADDRESS_ANIMATION_TIMER,
                 APP_ADDRESS_ANIMATION_MS, NULL);
     } else {
@@ -619,7 +620,7 @@ void AppAddressBar_SetBadge(AppAddressBar *bar, const WCHAR *badge,
 
 void AppAddressBar_BeginEdit(AppAddressBar *bar)
 {
-    if (bar == NULL) return;
+    if (bar == NULL || bar->hidden) return;
     if (!bar->editing) {
         bar->editing = 1;
         KillTimer(bar->view, APP_ADDRESS_ANIMATION_TIMER);
@@ -653,7 +654,7 @@ void AppAddressBar_EndEdit(AppAddressBar *bar)
     if (bar == NULL || !bar->editing) return;
     bar->editing = 0;
     SetWindowTextW(bar->edit, bar->url);
-    ShowWindow(bar->view, SW_SHOW);
+    ShowWindow(bar->view, bar->hidden ? SW_HIDE : SW_SHOW);
     ShowWindow(bar->edit, SW_HIDE);
     parent = GetParent(bar->edit);
     if (bar->sip_auto && parent != NULL && IsWindowVisible(parent)) {
@@ -672,6 +673,16 @@ void AppAddressBar_Destroy(AppAddressBar *bar)
     if (bar->edit != NULL && IsWindow(bar->edit)) DestroyWindow(bar->edit);
     app_address_release_buffer(bar);
     free(bar);
+}
+
+void AppAddressBar_SetVisible(AppAddressBar *bar,int visible)
+{
+    if(!bar) return;
+    bar->hidden=!visible;
+    if(bar->hidden) bar->editing=0;
+    ShowWindow(bar->edit,visible && bar->editing ? SW_SHOW : SW_HIDE);
+    ShowWindow(bar->view,visible && !bar->editing ? SW_SHOW : SW_HIDE);
+    app_address_timer(bar);
 }
 
 #ifdef _DEBUG

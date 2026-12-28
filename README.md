@@ -104,7 +104,7 @@ scripts\device_gate.bat -Candidate local-check
 | `positron_cab/` | VS2008 Smart Device CAB 部署项目 |
 | `assets/` | 项目正式图标（`assets/icons/`：Positron 与 `.pxi` SVG/ICO）及内嵌字体（`assets/fonts/`） |
 | `test_host/` | 回归宿主、设备 fixture 和示例消费者 |
-| `positron_app/examples/` | 纯资源 `.pxi` 示例源码（[`notes`](positron_app/examples/notes/README.md) v1、[`chatbox`](positron_app/examples/chatbox/README.md) v2） |
+| `positron_app/examples/` | 纯资源 `.pxi` 示例源码（[`notes`](positron_app/examples/notes/README.md) v1 标签模式、[`chatbox`](positron_app/examples/chatbox/README.md) v3 独立窗口模式） |
 | `samples/` | 独立 DLL 消费示例 |
 | `compat/` | WinCE/VS2008 缺失 CRT 与 C99 兼容层 |
 | `netsurf-all-3.11/` | 固定版本的 NetSurf 及支持库源码 |

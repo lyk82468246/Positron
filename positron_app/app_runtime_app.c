@@ -49,6 +49,8 @@ struct AppRuntimeApp {
     int installation_action;
     unsigned long current_version;
     unsigned int api_version;
+    unsigned int launch_mode;
+    char icon_path[256];
     unsigned long granted_permissions;
     AppSettingsStore *store;
     char directory[1024];
@@ -110,7 +112,7 @@ static int app_runtime_app_pages(AppRuntimeApp *app, PRuntimeStorageHandle stora
         }
         busy = 1;
         if (state == 1) {
-            rc = app->api_version >= 2 ?
+            rc = app->api_version >= PRUNTIME_API_VERSION_2 ?
                     PRuntime_ServiceQueueCreateEx(storage, &page->options_ex, &page->queue) :
                     PRuntime_ServiceQueueCreate(storage, &page->options, &page->queue);
             if (rc == PRUNTIME_OK)
@@ -160,6 +162,8 @@ static DWORD WINAPI app_runtime_app_worker(void *parameter)
             app->installation_action=AppRuntimeInstall_Action(installed);
             app->current_version=AppRuntimeInstall_CurrentVersion(installed);
             app->api_version=AppRuntimeInstall_ApiVersion(installed);
+            app->launch_mode=AppRuntimeInstall_LaunchMode(installed);
+            (void)AppRuntimeInstall_CopyIconPath(installed,app->icon_path,sizeof(app->icon_path));
             app->granted_permissions=AppRuntimeInstall_GrantedPermissions(installed);
             if(!app->installation_action) storage=AppRuntimeInstall_TakeStorage(installed);
         }
@@ -176,6 +180,17 @@ static DWORD WINAPI app_runtime_app_worker(void *parameter)
         if (rc == PRUNTIME_OK) rc = PRuntime_DirectoryReadResource(directory,
                 NULL, 0, "/manifest.json", 14, app->manifest,
                 sizeof(app->manifest), &app->manifest_bytes, &resolved);
+        if (rc == PRUNTIME_OK) {
+            PRuntimeManifestHandle metadata;
+            unsigned int bytes;
+            metadata=NULL;
+            rc=PRuntime_ManifestCreate(app->manifest,app->manifest_bytes,&metadata);
+            if(rc==PRUNTIME_OK) {
+                app->launch_mode=PRuntime_ManifestGetLaunchMode(metadata);
+                (void)PRuntime_ManifestGetIconPath(metadata,app->icon_path,sizeof(app->icon_path),&bytes);
+            }
+            (void)PRuntime_ManifestClose(&metadata);
+        }
     }
     app->result = rc;
     if (rc != PRUNTIME_OK) {
@@ -373,6 +388,15 @@ unsigned int AppRuntimeApp_ApiVersion(AppRuntimeApp *app)
     return app != NULL && app->accepted ? app->api_version : 0;
 }
 
+unsigned int AppRuntimeApp_LaunchMode(AppRuntimeApp *app)
+{ return app && app->accepted ? app->launch_mode : PRUNTIME_LAUNCH_BROWSER; }
+
+int AppRuntimeApp_CopyIconPath(AppRuntimeApp *app,char *path,unsigned int capacity)
+{
+    if(!app || !app->accepted || !path || !app->icon_path[0] || strlen(app->icon_path)>=capacity) return 1;
+    strcpy(path,app->icon_path); return 0;
+}
+
 unsigned long AppRuntimeApp_GrantedPermissions(AppRuntimeApp *app)
 {
     return app != NULL && app->accepted && !app_runtime_app_cancelled(app) &&
@@ -494,14 +518,14 @@ int AppRuntimeApp_Read(AppRuntimeApp *app, const char *base,
     return rc;
 }
 
-int AppRuntimeApp_ReadAlloc(AppRuntimeApp *app, const char *base,
+static int app_runtime_read_alloc(AppRuntimeApp *app, const char *base,
         const char *reference, unsigned int max_bytes, void **out_buffer,
         unsigned int *bytes, PRuntimeResourceReference *resolved)
 {
     int rc;
 
     if (out_buffer != NULL) *out_buffer = NULL;
-    if (app == NULL || GetCurrentThreadId() == app->ui_thread || reference == NULL ||
+    if (app == NULL || reference == NULL ||
             strlen(reference) >= sizeof(app->reference) ||
             (base != NULL && strlen(base) >= sizeof(app->base)) ||
             out_buffer == NULL || bytes == NULL || resolved == NULL ||
@@ -534,6 +558,25 @@ int AppRuntimeApp_ReadAlloc(AppRuntimeApp *app, const char *base,
     app->read_alloc = 0;
     LeaveCriticalSection(&app->serial);
     return rc;
+}
+
+int AppRuntimeApp_ReadAlloc(AppRuntimeApp *app,const char *base,const char *reference,
+        unsigned int max_bytes,void **out_buffer,unsigned int *bytes,PRuntimeResourceReference *resolved)
+{
+    if(!app || GetCurrentThreadId()==app->ui_thread) return PRUNTIME_ARGUMENT;
+    return app_runtime_read_alloc(app,base,reference,max_bytes,out_buffer,bytes,resolved);
+}
+
+int AppRuntimeApp_ReadIconAlloc(AppRuntimeApp *app,void **bytes,unsigned int *length)
+{
+    PRuntimeResourceReference resolved;
+    char path[257];
+    if(bytes) *bytes=NULL;
+    if(length) *length=0;
+    if(!app || !bytes || !length || !app->accepted || !app->icon_path[0]) return PRUNTIME_NOT_FOUND;
+    path[0]='/'; strcpy(path+1,app->icon_path);
+    resolved.size=sizeof(resolved); resolved.version=PRUNTIME_VERSION;
+    return app_runtime_read_alloc(app,NULL,path,65536U,bytes,length,&resolved);
 }
 
 AppRuntimePage *AppRuntimeApp_BeginPage(AppRuntimeApp *app,

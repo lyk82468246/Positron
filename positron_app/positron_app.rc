@@ -18,6 +18,7 @@ LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
 
 IDR_APP_RUNTIME_SDK RCDATA "resources/positron-sdk-v1.js"
 IDR_APP_RUNTIME_SDK_V2 RCDATA "resources/positron-sdk-v2.js"
+IDR_APP_RUNTIME_SDK_V3 RCDATA "resources/positron-sdk-v3.js"
 
 IDR_APP_MENUBAR_EN RCDATA
 BEGIN
@@ -154,6 +155,8 @@ BEGIN
     IDS_CAPABILITY_SQL_EN "\n- storage.sql: Read and change an isolated SQL database; declared migrations may change saved data"
     IDS_CAPABILITY_HTTP_EN "\n- network.http: Access external HTTP/HTTPS networks"
     IDS_CAPABILITY_CLIPBOARD_EN "\n- clipboard.write: Write text to the system clipboard"
+    IDS_CAPABILITY_SOFTKEYS_EN "\n- Customize window softkeys and menus\n"
+    IDS_LAUNCH_STANDALONE_EN "\nLaunch mode: Independent application window\n"
 END
 
 /* UTF-8 templates are embedded; dynamic sections are filled by the EXE. */
@@ -303,6 +306,8 @@ BEGIN
     IDS_CAPABILITY_SQL_ZH "\n- storage.sql：读取和修改隔离的 SQL 数据库，声明的迁移可能修改保存的数据"
     IDS_CAPABILITY_HTTP_ZH "\n- network.http：访问外部 HTTP/HTTPS 网络"
     IDS_CAPABILITY_CLIPBOARD_ZH "\n- clipboard.write：向系统剪贴板写入文本"
+    IDS_CAPABILITY_SOFTKEYS_ZH "\n- 自定义应用左右软键与菜单\n"
+    IDS_LAUNCH_STANDALONE_ZH "\n启动模式：独立应用窗口\n"
 END
 
 IDR_APP_WELCOME_ZH RCDATA "resources/zh-CN/welcome.html"

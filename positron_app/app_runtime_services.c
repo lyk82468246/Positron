@@ -11,6 +11,70 @@
 
 static const char *const app_runtime_methods[] = { "storage.sql" };
 
+static int app_runtime_softkeys_enabled(const AppRuntimeServices *s)
+{
+    return s->api_version>=PRUNTIME_API_VERSION_3 &&
+            s->launch_mode==PRUNTIME_LAUNCH_STANDALONE &&
+            (s->granted_permissions & PRUNTIME_PERMISSION_SOFTKEYS) && s->softkeys_host;
+}
+
+static int app_runtime_softkeys(AppRuntimeServices *s, const PBrowserServiceRequest *source)
+{
+    PJsonParseLimits limits;
+    AppRuntimeSoftkeys softkeys;
+    HANDLE root;
+    const char *op;
+    int rc;
+    unsigned int i;
+    if (!app_runtime_softkeys_enabled(s)) return 1;
+    for (i=0;i<16 && s->softkey_completions[i].pending;++i) { }
+    if (i==16) return 1;
+    root=NULL;
+    limits.size=sizeof(limits); limits.version=1;
+    limits.max_bytes=8192; limits.max_depth=4; limits.max_tokens=256;
+    if (PJson_ParseEx(source->params_json,source->params_bytes,&limits,&root)!=PJSON_PARSE_OK) return 1;
+    op=PJson_GetString(root,"op"); rc=1;
+    if (PJson_GetType(root)==PJSON_TYPE_OBJECT && op && !strcmp(op,"set")) {
+        if (AppRuntimeSoftkeys_ParseJson(source->params_json,source->params_bytes,&softkeys)) {
+            if (!s->softkeys_host(s->softkeys_pw,&softkeys)) { PJson_Free(root); return 1; }
+            s->softkey_completions[i].token=source->token;
+            s->softkey_completions[i].pending=1;
+            s->softkey_completions[i].succeeded=1; rc=0;
+        }
+    } else if (PJson_GetType(root)==PJSON_TYPE_OBJECT && op && !strcmp(op,"listen") &&
+            PJson_GetObjectSize(root)==1) {
+        if (s->softkey_listener.request_id) {
+            s->softkey_completions[i].token=s->softkey_listener;
+            s->softkey_completions[i].pending=1;
+            s->softkey_completions[i].succeeded=2;
+        }
+        s->softkey_listener=source->token; rc=0;
+    }
+    PJson_Free(root);
+    return rc;
+}
+
+int AppRuntimeServices_EmitSoftkeyCommand(AppRuntimeServices *s, const char *id)
+{
+    char json[80];
+    unsigned long delivered;
+    unsigned int i, c;
+    int rc;
+    if (!s || !s->registered || !app_runtime_softkeys_enabled(s) ||
+            !s->softkey_listener.request_id || !id || !id[0] || strlen(id)>32) return 0;
+    for (i=0;id[i];++i) {
+        c=(unsigned char)id[i];
+        if (!((c>='A' && c<='Z') || (c>='a' && c<='z') ||
+                (c>='0' && c<='9') || c=='.' || c=='_' || c=='-')) return 0;
+    }
+    _snprintf(json,sizeof(json),"{\"type\":\"command\",\"id\":\"%s\"}",id);
+    rc=PBrowser_ScriptSessionEmitServiceEvent(s->session,&s->softkey_listener,json,(unsigned long)strlen(json));
+    if (rc==PBROWSER_ERROR_NOT_FOUND) memset(&s->softkey_listener,0,sizeof(s->softkey_listener));
+    if (rc!=PBROWSER_OK) return 0;
+    delivered=0;
+    return PBrowser_ScriptSessionPumpServices(s->session,16,&delivered)==PBROWSER_OK;
+}
+
 static int app_runtime_clipboard(AppRuntimeServices *services,
         const PBrowserServiceRequest *source)
 {
@@ -92,7 +156,8 @@ static int app_runtime_submit(void *parameter, const PBrowserServiceRequest *sou
             source->version != PBROWSER_SERVICE_VERSION ||
             source->tab_id != services->tab_id ||
             source->page_generation != services->generation) return 1;
-    if (services->api_version>=2) {
+    if (!strcmp(source->method,"ui.softkeys")) return app_runtime_softkeys(services,source);
+    if (services->api_version>=PRUNTIME_API_VERSION_2) {
         if (!strcmp(source->method,"http.request") || !strcmp(source->method,"http.stream"))
             return (services->granted_permissions & PRUNTIME_PERMISSION_HTTP) ?
                     AppRuntimeHttp_Submit(services->http,source) : 1;
@@ -121,10 +186,16 @@ static void app_runtime_cancel(void *parameter, const PBrowserServiceToken *toke
     if (token != NULL) AppRuntimePage_Cancel(services->page,
             token->bridge_id, token->request_id);
     if (token != NULL) {
+        if (services->softkey_listener.bridge_id==token->bridge_id &&
+                services->softkey_listener.request_id==token->request_id)
+            memset(&services->softkey_listener,0,sizeof(services->softkey_listener));
         AppRuntimeHttp_Cancel(services->http,token->bridge_id,token->request_id);
         for (i=0;i<16;++i) if (services->clipboard[i].pending &&
                 services->clipboard[i].token.bridge_id==token->bridge_id &&
                 services->clipboard[i].token.request_id==token->request_id) services->clipboard[i].pending=0;
+        for (i=0;i<16;++i) if (services->softkey_completions[i].pending &&
+                services->softkey_completions[i].token.bridge_id==token->bridge_id &&
+                services->softkey_completions[i].token.request_id==token->request_id) services->softkey_completions[i].pending=0;
     }
 }
 
@@ -135,11 +206,12 @@ int AppRuntimeServices_Begin(AppRuntimeServices *services, AppRuntimeApp *app,
     services->tab_id = tab_id;
     services->generation = generation;
     services->api_version=AppRuntimeApp_ApiVersion(app);
+    services->launch_mode=AppRuntimeApp_LaunchMode(app);
     services->granted_permissions=AppRuntimeApp_GrantedPermissions(app);
     if (services->granted_permissions & PRUNTIME_PERMISSION_SQL) {
         services->page = AppRuntimeApp_BeginPage(app, tab_id, generation);
         if (!services->page) return 1;
-        if (services->api_version>=2) {
+        if (services->api_version>=PRUNTIME_API_VERSION_2) {
             services->sql_json=(char *)malloc(PRUNTIME_SERVICE_V2_JSON_BYTES+1);
             if (!services->sql_json) { AppRuntimeServices_Revoke(services); return 1; }
         }
@@ -148,7 +220,7 @@ int AppRuntimeServices_Begin(AppRuntimeServices *services, AppRuntimeApp *app,
         services->http=AppRuntimeHttp_Create();
         if (!services->http) { AppRuntimeServices_Revoke(services); return 1; }
     }
-    return services->api_version==2 || services->page ? 0 : 1;
+    return services->api_version>=PRUNTIME_API_VERSION_2 || services->page ? 0 : 1;
 }
 
 int AppRuntimeServices_Prepare(AppRuntimeServices *services, HANDLE session)
@@ -188,6 +260,7 @@ int AppRuntimeServices_Prepare(AppRuntimeServices *services, HANDLE session)
             services->methods[count++]="http.request"; services->methods[count++]="http.stream";
         }
         if (services->granted_permissions & PRUNTIME_PERMISSION_CLIPBOARD) services->methods[count++]="clipboard.write";
+        if (app_runtime_softkeys_enabled(services)) services->methods[count++]="ui.softkeys";
         memset(&options_ex,0,sizeof(options_ex)); options_ex.size=sizeof(options_ex); options_ex.version=2;
         options_ex.tab_id=services->tab_id; options_ex.page_generation=services->generation;
         options_ex.methods=services->methods; options_ex.method_count=count;
@@ -201,10 +274,11 @@ int AppRuntimeServices_Prepare(AppRuntimeServices *services, HANDLE session)
 #endif
             return -1;
         }
-        _snprintf(grants,sizeof(grants),"window.__positronGranted={sql:%d,http:%d,clipboard:%d};",
+        _snprintf(grants,sizeof(grants),"window.__positronGranted={sql:%d,http:%d,clipboard:%d,softkeys:%d};",
                 (services->granted_permissions & PRUNTIME_PERMISSION_SQL)!=0,
                 (services->granted_permissions & PRUNTIME_PERMISSION_HTTP)!=0,
-                (services->granted_permissions & PRUNTIME_PERMISSION_CLIPBOARD)!=0);
+                (services->granted_permissions & PRUNTIME_PERMISSION_CLIPBOARD)!=0,
+                app_runtime_softkeys_enabled(services)!=0);
         if (PBrowser_ScriptSessionEvaluate(session,grants,(int)strlen(grants))!=0) {
 #ifdef _DEBUG
             app_runtime_services_debug(services,"grants",-1);
@@ -215,7 +289,7 @@ int AppRuntimeServices_Prepare(AppRuntimeServices *services, HANDLE session)
     services->registered = 1;
     instance = GetModuleHandle(NULL);
     resource = FindResource(instance, MAKEINTRESOURCE(services->api_version==1 ?
-            IDR_APP_RUNTIME_SDK : IDR_APP_RUNTIME_SDK_V2), RT_RCDATA);
+            IDR_APP_RUNTIME_SDK : (services->api_version==3 ? IDR_APP_RUNTIME_SDK_V3 : IDR_APP_RUNTIME_SDK_V2)), RT_RCDATA);
     if (resource == NULL) return -1;
     bytes = SizeofResource(instance, resource);
     loaded = LoadResource(instance, resource);
@@ -250,7 +324,7 @@ int AppRuntimeServices_Pump(AppRuntimeServices *services)
         if (!services->registered) return 0;
         result->size = sizeof(*result);
         result->version = PRUNTIME_VERSION;
-        if (services->api_version>=2) {
+        if (services->api_version>=PRUNTIME_API_VERSION_2) {
             header.size=sizeof(header); header.version=PRUNTIME_SERVICE_QUEUE_EX_VERSION;
             rc=AppRuntimePage_TakeEx(services->page,&header,services->sql_json,PRUNTIME_SERVICE_V2_JSON_BYTES+1);
             if (rc==PRUNTIME_OK) {
@@ -307,8 +381,16 @@ int AppRuntimeServices_Pump(AppRuntimeServices *services)
         if (rc!=PBROWSER_OK && rc!=PBROWSER_ERROR_NOT_FOUND) return 1;
     }
     delivered = 0;
-    if (services->api_version==2 && !services->granted_permissions) return 0;
-    rc = PBrowser_ScriptSessionPumpServices(services->session, services->api_version>=2 ? 16 : 4, &delivered);
+    for (i=0;i<16;++i) if (services->softkey_completions[i].pending) {
+        json=services->softkey_completions[i].succeeded==2 ? "{\"replaced\":true}" : "{\"ok\":true}";
+        rc=PBrowser_ScriptSessionCompleteService(services->session,&services->softkey_completions[i].token,
+                1,json,(unsigned long)strlen(json));
+        if (rc==PBROWSER_ERROR_LIMIT) break;
+        services->softkey_completions[i].pending=0;
+        if (rc!=PBROWSER_OK && rc!=PBROWSER_ERROR_NOT_FOUND) return 1;
+    }
+    if (services->api_version>=PRUNTIME_API_VERSION_2 && !(services->granted_permissions & (PRUNTIME_PERMISSION_SQL | PRUNTIME_PERMISSION_HTTP | PRUNTIME_PERMISSION_CLIPBOARD)) && !app_runtime_softkeys_enabled(services)) return 0;
+    rc = PBrowser_ScriptSessionPumpServices(services->session, services->api_version>=PRUNTIME_API_VERSION_2 ? 16 : 4, &delivered);
 #ifdef _DEBUG
     if (rc != PBROWSER_OK) app_runtime_services_debug(services, "callback", rc);
 #endif
@@ -317,6 +399,9 @@ int AppRuntimeServices_Pump(AppRuntimeServices *services)
 
 void AppRuntimeServices_Revoke(AppRuntimeServices *services)
 {
+    memset(&services->softkey_listener,0,sizeof(services->softkey_listener));
+    if (services->softkeys_host) services->softkeys_host(services->softkeys_pw,NULL);
+    services->softkeys_host=NULL; services->softkeys_pw=NULL;
     if (services->registered) {
         services->registered = 0;
         (void) PBrowser_ScriptSessionRevokeServices(services->session);
@@ -325,6 +410,7 @@ void AppRuntimeServices_Revoke(AppRuntimeServices *services)
     AppRuntimeHttp_Destroy(services->http); services->http=NULL;
     free(services->sql_json); services->sql_json=NULL;
     memset(services->clipboard,0,sizeof(services->clipboard));
+    memset(services->softkey_completions,0,sizeof(services->softkey_completions));
     if (services->clipboard_owner) DestroyWindow(services->clipboard_owner);
     services->clipboard_owner=NULL;
     AppRuntimePage_Release(&services->page);

@@ -4,6 +4,7 @@
 #include "app_runtime_app.h"
 #include "positron_browser.h"
 #include "app_runtime_http.h"
+#include "app_runtime_softkeys.h"
 typedef struct AppRuntimeClipboardCompletion {
     PBrowserServiceToken token;
     int pending, succeeded;
@@ -16,12 +17,17 @@ typedef struct AppRuntimeServices {
     unsigned long generation;
     int registered;
     unsigned int api_version;
+    unsigned int launch_mode;
+    AppRuntimeSoftkeysHostFn softkeys_host;
+    void *softkeys_pw;
+    PBrowserServiceToken softkey_listener;
     unsigned long granted_permissions;
     AppRuntimeHttp *http;
     HWND clipboard_owner;
     char *sql_json;
-    const char *methods[4];
+    const char *methods[5];
     AppRuntimeClipboardCompletion clipboard[16];
+    AppRuntimeClipboardCompletion softkey_completions[16]; /* succeeded=2: replaced listener */
     PRuntimeServiceResult result; /* fixed owner-UI copy, never a stack frame */
 } AppRuntimeServices;
 int AppRuntimeServices_Begin(AppRuntimeServices *services, AppRuntimeApp *app,
@@ -29,5 +35,6 @@ int AppRuntimeServices_Begin(AppRuntimeServices *services, AppRuntimeApp *app,
 /* After bootstrap, before author scripts: 0 pending, 1 ready, -1 failed. */
 int AppRuntimeServices_Prepare(AppRuntimeServices *services, HANDLE session);
 int AppRuntimeServices_Pump(AppRuntimeServices *services);
+int AppRuntimeServices_EmitSoftkeyCommand(AppRuntimeServices *services, const char *command_id);
 void AppRuntimeServices_Revoke(AppRuntimeServices *services);
 #endif

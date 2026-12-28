@@ -7,6 +7,7 @@ EXE. Loopback commands exercise the original delegated UI listeners.
 """
 import argparse
 import ctypes
+from ctypes import wintypes
 import http.server
 from html.parser import HTMLParser
 import json
@@ -26,6 +27,86 @@ ROOT = Path(__file__).resolve().parents[1]
 APP = ROOT / 'positron_app/examples/chatbox'
 REPLY = '你好，中文流式 😀\n**安全回复** 与 `inline`\n```js\nvar x = "<safe>";\n```\n完成 🚀'
 PARTIAL = '部分回复 中文😀'
+
+# Pointer-sized signatures are essential when a 64-bit Python inspects the
+# 32-bit EXE's native HWND/HMENU/HICON values.
+native.USER.GetMenu.argtypes = [wintypes.HWND]
+native.USER.GetMenu.restype = wintypes.HMENU
+native.USER.GetSubMenu.argtypes = [wintypes.HMENU, ctypes.c_int]
+native.USER.GetSubMenu.restype = wintypes.HMENU
+native.USER.GetMenuItemCount.argtypes = [wintypes.HMENU]
+native.USER.GetMenuItemID.argtypes = [wintypes.HMENU, ctypes.c_int]
+native.USER.GetMenuItemID.restype = wintypes.UINT
+native.USER.GetMenuStringW.argtypes = [wintypes.HMENU, wintypes.UINT, wintypes.LPWSTR, ctypes.c_int, wintypes.UINT]
+native.USER.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+native.USER.ScreenToClient.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.POINT)]
+native.USER.IsWindowVisible.argtypes = [wintypes.HWND]
+native.USER.SendMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+native.USER.SendMessageW.restype = wintypes.LPARAM
+
+
+def main_window(proc):
+    return next((hwnd for hwnd, kind, unused in native.windows(proc.pid)
+                 if kind == 'PositronBrowserWindow'), None)
+
+
+def window_title(hwnd):
+    text = ctypes.create_unicode_buffer(2048)
+    native.USER.GetWindowTextW(hwnd, text, len(text))
+    return text.value
+
+
+def children(hwnd):
+    result = []
+    @native.ENUM
+    def collect(child, unused):
+        kind = ctypes.create_unicode_buffer(128)
+        native.USER.GetClassNameW(child, kind, len(kind))
+        result.append((child, kind.value))
+        return True
+    native.USER.EnumChildWindows(hwnd, collect, 0)
+    return result
+
+
+def chrome_check(proc, standalone):
+    hwnd = main_window(proc)
+    assert hwnd, 'Native main window absent'
+    entries = children(hwnd)
+    addresses = [child for child, kind in entries if kind == 'PositronAddressView']
+    assert addresses, entries
+    assert any(native.USER.IsWindowVisible(child) for child in addresses) == (not standalone), entries
+    pages = [child for child, kind in entries if kind == 'PositronBrowserPage' and native.USER.IsWindowVisible(child)]
+    assert len(pages) == 1, entries
+    rect = wintypes.RECT()
+    assert native.USER.GetWindowRect(pages[0], ctypes.byref(rect))
+    point = wintypes.POINT(rect.left, rect.top)
+    assert native.USER.ScreenToClient(hwnd, ctypes.byref(point))
+    assert point.y == 0 if standalone else point.y > 0, point.y
+    return hwnd
+
+
+def menu_items(menu):
+    result = []
+    for index in range(native.USER.GetMenuItemCount(menu)):
+        text = ctypes.create_unicode_buffer(160)
+        native.USER.GetMenuStringW(menu, index, text, len(text), 0x400)
+        result.append((native.USER.GetMenuItemID(menu, index), text.value))
+    return result
+
+
+def chatbox_native_check(server, proc):
+    hwnd = chrome_check(proc, True)
+    assert native.USER.SendMessageW(hwnd, 0x7F, 0, 0), 'Custom ICON_SMALL absent'
+    root = native.USER.GetMenu(hwnd)
+    assert [text for unused, text in menu_items(root)] == ['New Chat', 'Menu']
+    right = native.USER.GetSubMenu(root, 1)
+    items = menu_items(right)
+    assert (42023, 'Settings') in items and items[-1] == (40001, 'Exit'), items
+    assert native.USER.PostMessageW(hwnd, 0x111, 42023, 0)
+    command(server, proc, "wait(function(){return document.getElementById('view-settings').className==='view active';},function(){done();});")
+    assert menu_items(root)[0][1] == 'Chats'
+    assert native.USER.PostMessageW(hwnd, 0x111, 42022, 0)
+    command(server, proc, "wait(function(){return document.getElementById('view-chat').className==='view active';},function(){assert(Positron.apiVersion===3 && Object.isFrozen(Positron.ui),'SDK v3 UI');done();});")
 
 
 class Server(http.server.ThreadingHTTPServer):
@@ -303,6 +384,7 @@ def clipboard_check(server, proc, message_id):
     native.USER.CloseClipboard()
     assert result['status'] == 'Copied.', result
     assert '[Copied' in result['title'], result
+    assert '[Copied' in window_title(main_window(proc)), 'Native copied title not live'
     assert native.clipboard() == REPLY, 'Clipboard raw reply mismatch'
     return True
 
@@ -322,6 +404,7 @@ def exercise(folder, server, args, installed):
     proc = launch(folder, server, args, True)
     copied = False
     try:
+        chatbox_native_check(server, proc)
         configure(server, proc)
         first = new_chat(server, proc, 'Conversation 1 中文')
         send(server, proc, '你好，展示代码 😀', 'Reply saved.')
@@ -340,6 +423,7 @@ def exercise(folder, server, args, installed):
         server.stall_closed.clear()
         command(server, proc, "value('prompt-input','停止测试');click('send-btn');wait(function(){var bodies=document.querySelectorAll('.message-body');return bodies.length && bodies[bodies.length-1].textContent.indexOf('部分回复 中文')>=0;},function(){assert(!document.getElementById('stop-btn').disabled,'stop enabled');assert(document.title.indexOf('[Replying] ')===0,'replying title: '+document.title);done();});")
         assert server.stall_started.wait(3), 'Real stalled SSE absent'
+        assert '[Replying]' in window_title(main_window(proc)), 'Native replying title not live'
         start = time.monotonic()
         command(server, proc, "click('stop-btn');" + ready_status('Stopped.'))
         assert server.stall_closed.wait(3), 'Cancel socket did not close'
@@ -450,7 +534,7 @@ def exercise(folder, server, args, installed):
 
 
 def resource_gate():
-    expected = {'manifest.json', 'schema/1.sql', 'index.html', 'chatbox.css', 'chatbox.js', 'README.md'}
+    expected = {'manifest.json', 'schema/1.sql', 'index.html', 'chatbox.css', 'chatbox.js', 'icon.ico', 'README.md'}
     assert {p.relative_to(APP).as_posix() for p in APP.rglob('*') if p.is_file()} == expected
     html = (APP / 'index.html').read_text(encoding='utf-8')
     assert len(re.findall(r'<(?:input|textarea|select)\b', html)) == 12, 'Native control budget'
@@ -492,7 +576,7 @@ def pristine_smoke(configuration):
         proc = native.launch(folder, args)
 
         def loaded():
-            if not any(kind == 'PositronBrowserWindow' and title == 'Positron Browser'
+            if not any(kind == 'PositronBrowserWindow' and title == 'Positron ChatBox'
                        for unused, kind, title in native.windows(proc.pid)):
                 return False
             try:
@@ -504,6 +588,8 @@ def pristine_smoke(configuration):
 
         try:
             wait_for(proc, loaded, approve=approve)
+            chrome_check(proc, True)
+            assert native.USER.SendMessageW(main_window(proc), 0x7F, 0, 0), 'Pristine custom icon'
         finally:
             native.close(proc)
     print('PASS pristine author --app-dir, package --install, --app: migration, load, confirmations, clean exits')
@@ -535,7 +621,7 @@ def main():
                 subprocess.run(['python', str(ROOT / 'scripts/package_app.py'), str(fixture), str(package)], check=True)
                 with zipfile.ZipFile(package) as archive:
                     assert archive.testzip() is None
-                    assert set(archive.namelist()) == {'manifest.json', 'schema/1.sql', 'index.html', 'chatbox.css', 'chatbox.js', 'README.md'}
+                    assert set(archive.namelist()) == {'manifest.json', 'schema/1.sql', 'index.html', 'chatbox.css', 'chatbox.js', 'icon.ico', 'README.md'}
                 launch_args = ['--install', str(package)]
             else:
                 launch_args = ['--app-dir', str(fixture)]
