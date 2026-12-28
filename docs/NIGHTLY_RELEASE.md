@@ -10,7 +10,7 @@
 | `positron-nightly-win32-x86.zip` | 桌面 Windows x86 / x64（WOW64） | 静态链接 CRT（`/MT`，零 `MSVCR90.dll` 运行库依赖，PE subsystem `5.00`），解压即运行；含桌面版 `positron.exe`、`test_host.exe`、全部 11 个公共 DLL、`positron_accel_x86.dll`、回退字体与测试夹具 |
 | `SHA256SUMS.txt` | 全部 ZIP | 顶层归档校验清单；每个 ZIP 内部另含条目级 `SHA256SUMS.txt` 与 `NIGHTLY-README.md` |
 
-如需 Windows Mobile / WinCE 标准安装包（`.cab`，包含 `positron.exe`、10 个公共 DLL 与 3 个可选 ARM 加速插件，排除 `positron_media.dll` 与 `test_host.exe`），请使用独立的 `nightly-cab` 预发布通道（`positron-nightly-wm-ce5-armv4i.cab`）。
+如需 Windows Mobile / WinCE 标准安装包（`.cab`，包含 `positron.exe`、10 个公共 DLL 与 3 个可选 ARM 加速插件，排除 `positron_media.dll` 与 `test_host.exe`），请使用独立的 `nightly-cab` 预发布通道（`positron-nightly-wm-ce5-armv4i.cab`）；官方纯资源 `.pxi` 示例包（如 `positron-chatbox.pxi`）通过独立的 `pxi` 预发布通道发布（`scripts\package_pxi_release.bat`）。
 
 ## 运行包
 
@@ -42,7 +42,7 @@ fixtures\...
 ## 四种测试方式
 
 - **ARMV4I ZIP** 的 `test_host.ini` 默认由脚本从 `test_host/main.c` 的 `run_configured_tests` 动态生成全部可自动运行编号（`auto=1`、`javascript=0`，补上 `7b` 与 `999`），并自动排除明确标记为 `manual-only` 的编号（如 TEST232、TEST263、TEST1310）。
-- **Win32 x86 ZIP** 的 `test_host.ini` 默认使用已验证的桌面宿主 25 项回归集合（`auto=1`、`javascript=1`，含 `TEST 1397` 加速插件验证），可直接双击或命令行运行 `test_host.exe` 完成宿主机自检。
+- **Win32 x86 ZIP** 的 `test_host.ini` 默认使用已验证的桌面宿主回归集合（`auto=1`、`javascript=1`，含 `TEST 1397` 加速插件与 `TEST 1398`–`1400` 流式/服务 v2 合同），可直接双击或命令行运行 `test_host.exe` 完成宿主机自检。
 
 自动模式不弹测试确认框，结果写入同目录的 `test_host.log`，失败会在日志中留下 `ERROR`/`FAIL`。可以直接编辑或移走 INI：
 
