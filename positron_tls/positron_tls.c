@@ -2691,11 +2691,12 @@ PTLS_API HANDLE PTls_TransportOpenEx(const char* host, int port,
     if (out_error == NULL) { return NULL; }
     *out_error = PTLS_TRANSPORT_ARGUMENT;
     if (!g_initialized || options == NULL || options->size != sizeof(*options) ||
-            options->version != PTLS_TRANSPORT_VERSION || host == NULL ||
+            (options->version != PTLS_TRANSPORT_VERSION && options->version != PTLS_TRANSPORT_VERSION_2) || host == NULL ||
             strlen(host) == 0 || strlen(host) >= 256 || port <= 0 || port > 65535 ||
             (options->use_tls != 0 && options->use_tls != 1) ||
             (options->verify_peer != 0 && options->verify_peer != 1) ||
-            options->timeout_ms == 0 || options->timeout_ms > 120000 ||
+            options->timeout_ms == 0 || options->timeout_ms >
+            (options->version == PTLS_TRANSPORT_VERSION ? 120000UL : PTLS_TRANSPORT_MAX_TIMEOUT_MS) ||
             (observer != NULL && (observer->size < sizeof(*observer) ||
              observer->version != PTLS_CONNECT_OBSERVER_VERSION || observer->callback == NULL))) { return NULL; }
     notification.callback = observer == NULL ? NULL : observer->callback;

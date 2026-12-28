@@ -20,6 +20,10 @@ int AppRuntimeApp_State(AppRuntimeApp *app);
 int AppRuntimeApp_Result(AppRuntimeApp *app);
 /* UI only, after explicit native confirmation; no DB call on this thread. */
 int AppRuntimeApp_GrantSql(AppRuntimeApp *app);
+int AppRuntimeApp_GrantPermissions(AppRuntimeApp *app);
+unsigned int AppRuntimeApp_ApiVersion(AppRuntimeApp *app);
+unsigned long AppRuntimeApp_GrantedPermissions(AppRuntimeApp *app);
+int AppRuntimeApp_HasServices(AppRuntimeApp *app);
 int AppRuntimeApp_SqlReady(AppRuntimeApp *app);
 int AppRuntimeApp_RequiresSql(AppRuntimeApp *app);
 /* UI only, after OPEN; copied metadata and a separate lexical resolver. */
@@ -41,6 +45,8 @@ AppRuntimePage *AppRuntimeApp_BeginPage(AppRuntimeApp *app,
 int AppRuntimePage_Ready(AppRuntimePage *page);
 int AppRuntimePage_Submit(AppRuntimePage *page, const PRuntimeServiceRequest *request);
 int AppRuntimePage_Take(AppRuntimePage *page, PRuntimeServiceResult *result);
+int AppRuntimePage_TakeEx(AppRuntimePage *page, PRuntimeServiceResultHeader *header,
+        char *json_buf, unsigned int json_cap);
 void AppRuntimePage_Cancel(AppRuntimePage *page, unsigned long bridge, unsigned long request);
 void AppRuntimePage_Release(AppRuntimePage **page);
 /* After all navigation workers have joined, request close then poll UI. */

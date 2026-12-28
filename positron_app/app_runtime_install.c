@@ -196,6 +196,18 @@ failed:
     install_debug(i,"open-failed",rc); AppRuntimeInstall_Close(&i); return rc;
 }
 int AppRuntimeInstall_Action(AppRuntimeInstall *i) { return i->action; }
+unsigned int AppRuntimeInstall_ApiVersion(AppRuntimeInstall *i)
+{
+    unsigned int version;
+    if (!i->action) return i->registration.approval.runtime_api_version;
+    version = 0;
+    (void)PRuntime_ManifestGetApiVersion(i->manifest, &version);
+    return version;
+}
+unsigned long AppRuntimeInstall_GrantedPermissions(AppRuntimeInstall *i)
+{
+    return i->action ? 0 : i->registration.approval.approved_permissions;
+}
 unsigned long AppRuntimeInstall_CurrentVersion(AppRuntimeInstall *i)
 {
     return i->registration.approval.app_version;

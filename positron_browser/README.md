@@ -175,8 +175,12 @@ Pump 或撤销。内部 delivery gate 在宿主 Pump 之外拒绝页面提前交
 worker 消息，而不是把已释放指针交给 DLL 检测。新注册不回收旧 token，避免同地址新页面误收。
 
 撤销首先关闭 C 入口并取消/释放请求，再尝试清除引擎引用；若引擎已超时或损坏，可能返回
-STATE，但这不重新启用注册。宿主仍必须销毁候选，不为清理失败重发任务。本版本只支持
-整页撤销，不提供 JS 单请求取消、Promise、工作线程脚本或任意脚本抢占。
+STATE，但这不重新启用注册。宿主仍必须销毁候选，不为清理失败重发任务。v1 仅支持整页撤销；
+需要大载荷、流式事件或单请求取消的消费者可使用 additive 入口
+`PBrowser_ScriptSessionRegisterServicesEx()`（`PBROWSER_SERVICE_VERSION_2` / `PBrowserServiceOptionsEx`，
+请求/响应 JSON 上限 256 KiB、深度 32、最多 32 个排队事件）、
+`PBrowser_ScriptSessionEmitServiceEvent()`（与 completion 严格 FIFO 投递）与
+JS `PositronServices.cancel(token)`，仍复用同一对 native function 槽位，不提供 Promise、工作线程脚本或任意脚本抢占。
 
 ## 预算与错误
 

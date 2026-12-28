@@ -181,6 +181,9 @@
 		<File RelativePath=".\app_runtime_app.h" />
 		<File RelativePath=".\app_runtime_services.c" />
 		<File RelativePath=".\app_runtime_services.h" />
+		<File RelativePath=".\app_runtime_http.c" />
+		<File RelativePath=".\app_runtime_http.h" />
+		<File RelativePath=".\resources\positron-sdk-v2.js" />
 		<File RelativePath=".\resources\positron-sdk-v1.js" />
 		<File RelativePath=".\app_runtime_platform.c" />
 		<File RelativePath=".\app_runtime_platform.h" />

@@ -960,7 +960,11 @@ static int pdb_migration_authorizer(PDbHandle db, int action,
     if (database == NULL || !_stricmp(database, "main")) {
         switch (action) {
         case SQLITE_CREATE_TABLE:
-            allowed = pdb_migration_user_name(arg1);
+            /* AUTOINCREMENT creates its engine-owned sequence table while
+             * preparing an already admitted user CREATE TABLE. Direct author
+             * sqlite_ DDL/DML remains denied (each statement resets ddl). */
+            allowed = pdb_migration_user_name(arg1) ||
+                (work->ddl == 1 && arg1 && !_stricmp(arg1, "sqlite_sequence"));
             if (allowed) { work->ddl = 1; work->authorized = 1; }
             break;
         case SQLITE_CREATE_INDEX:
@@ -4327,9 +4331,9 @@ static int pdb_restricted_cancelled(PDbHandle db)
     return PDB_OK;
 }
 
-static int pdb_api_PDb_ExecuteRestricted(PDbHandle db,
+static int pdb_execute_restricted(PDbHandle db,
         const PDbRestrictedStatement* statements, int statement_count,
-        const PDbRestrictedOptions* options, PDbRestrictedReport* report)
+        const PDbRestrictedOptions* options, PDbRestrictedReport* report, int max_text_bytes)
 {
     PDbRestrictedWork work;
     PDbRestrictedReport next;
@@ -4372,7 +4376,7 @@ static int pdb_api_PDb_ExecuteRestricted(PDbHandle db,
             if (value->type == PDB_VALUE_REAL &&
                     (!(value->real <= DBL_MAX) || !(value->real >= -DBL_MAX))) return PDB_NOT_SUPPORTED;
             if (value->type == PDB_VALUE_TEXT) {
-                if (value->text_bytes > PDB_RESTRICTED_TEXT_BYTES) return PDB_LIMIT;
+                if (value->text_bytes > max_text_bytes) return PDB_LIMIT;
                 if (!pdb_restricted_utf8(value->text, value->text_bytes)) return PDB_INVALID_ARGUMENT;
             }
         }
@@ -4444,7 +4448,7 @@ static int pdb_api_PDb_ExecuteRestricted(PDbHandle db,
                     values[j].text_bytes = sqlite3_column_bytes(stmt, j);
                     if (values[j].text == NULL) rc = PDB_NOMEM;
                     else if (!pdb_restricted_utf8(values[j].text, values[j].text_bytes)) rc = PDB_NOT_SUPPORTED;
-                    else if (values[j].text_bytes > PDB_RESTRICTED_TEXT_BYTES - text_bytes) rc = PDB_LIMIT;
+                    else if (values[j].text_bytes > max_text_bytes - text_bytes) rc = PDB_LIMIT;
                     else text_bytes += values[j].text_bytes;
                 } else rc = PDB_NOT_SUPPORTED;
             }
@@ -4477,6 +4481,25 @@ static int pdb_api_PDb_ExecuteRestricted(PDbHandle db,
     db->restricted = NULL;
     sqlite3_progress_handler(db->sqlite, 1000, pdb_progress, db);
     return rc;
+}
+
+static int pdb_api_PDb_ExecuteRestricted(PDbHandle db,
+        const PDbRestrictedStatement* statements, int statement_count,
+        const PDbRestrictedOptions* options, PDbRestrictedReport* report)
+{
+    return pdb_execute_restricted(db, statements, statement_count, options, report, PDB_RESTRICTED_TEXT_BYTES);
+}
+static int pdb_api_PDb_ExecuteRestrictedEx(PDbHandle db,
+        const PDbRestrictedStatement* statements, int statement_count,
+        const PDbRestrictedOptionsEx* options, PDbRestrictedReport* report)
+{
+    PDbRestrictedOptions legacy;
+    if (!options || options->size != sizeof(*options) || options->version != PDB_RESTRICTED_EX_VERSION ||
+            !options->max_text_bytes || options->max_text_bytes > PDB_RESTRICTED_EX_MAX_TEXT_BYTES) return PDB_INVALID_ARGUMENT;
+    legacy.size = sizeof(legacy); legacy.version = PDB_RESTRICTED_VERSION;
+    legacy.vm_budget = options->vm_budget; legacy.cancelled = options->cancelled;
+    legacy.row = options->row; legacy.user_data = options->user_data;
+    return pdb_execute_restricted(db, statements, statement_count, &legacy, report, (int)options->max_text_bytes);
 }
 
 /* Strict metadata read for resource migrations: legacy helper intentionally
@@ -4608,7 +4631,14 @@ static int pdb_open_existing(const char* path, int bytes,
     const unsigned char* text;
     int rc, native, version, remaining = 100000, begun = 0, i;
     if (output && (output->size < sizeof(*output) || output->version != PDB_ERROR_INFO_VERSION)) return PDB_INVALID_ARGUMENT;
-    if (!path || bytes < 1 || bytes > 1023 || path[0] != '\\' || memchr(path, 0, bytes) ||
+    if (!path || bytes < 1 || bytes > 1023 ||
+#ifdef _WIN32_WCE
+            path[0] != '\\' ||
+#else
+            (path[0] != '\\' && !(bytes>=3 && ((path[0]>='A' && path[0]<='Z') ||
+            (path[0]>='a' && path[0]<='z')) && path[1]==':' && path[2]=='\\')) ||
+#endif
+            memchr(path, 0, bytes) ||
             !pdb_restricted_utf8(path, bytes) || !options || options->size != sizeof(*options) || options->version != 1 ||
             !options->identity || options->identity_bytes < 1 || options->identity_bytes > PDB_LOCAL_IDENTITY_BYTES ||
             memchr(options->identity, 0, options->identity_bytes) ||
@@ -4735,13 +4765,24 @@ PDB_API int PDb_OpenExistingLocalUtf8(const char* path, int bytes,
         if (output) pdb_init_error(output, PDB_INVALID_ARGUMENT, "Missing existing database handle output");
         return PDB_INVALID_ARGUMENT;
     }
-    /* Keep the read lock until the actual writable connection has acquired
-     * its reservation, revalidated itself and completed admission. A hot
-     * journal cannot be silently repaired by the writable second open.
-     * Physical path containment/replacement remains the provider's lease. */
+    /* Keep the read lock until the writable connection has acquired its
+     * reservation and revalidated itself. Release that reader BEFORE COMMIT:
+     * quota PRAGMAs can dirty the header, so our own reader would block the
+     * writer's exclusive lock on Win32. The retained reservation prevents a
+     * rival writer during this handover. Never publish a pending transaction.
+     * A hot journal cannot be silently repaired by the second open; physical
+     * containment/replacement remains the provider's lease. */
     rc = pdb_open_existing(path, bytes, options, 0, 1, &snapshot, output);
-    if (rc == PDB_OK) rc = pdb_open_existing(path, bytes, options, 1, 0, result, output);
+    if (rc == PDB_OK) rc = pdb_open_existing(path, bytes, options, 1, 1, result, output);
     if (snapshot) PDb_Close(snapshot);
+    if (rc == PDB_OK) {
+        rc = pdb_exec_internal(*result, "COMMIT");
+        if (rc != PDB_OK) {
+            pdb_abort_transaction(*result, rc); pdb_finish_error(*result, rc);
+            if (output) *output = (*result)->error_info;
+            PDb_Close(*result); *result = NULL;
+        }
+    }
     return rc;
 }
 static int pdb_api_PDb_ApplyMigrationRestricted(PDbHandle db, int expected, int target,
@@ -4830,6 +4871,10 @@ PDB_API int name parameters { \
 PDB_STATUS_WRAPPER(PDb_ExecuteRestricted,
         (PDbHandle db, const PDbRestrictedStatement* statements, int statement_count,
         const PDbRestrictedOptions* options, PDbRestrictedReport* report),
+        (db, statements, statement_count, options, report), db)
+PDB_STATUS_WRAPPER(PDb_ExecuteRestrictedEx,
+        (PDbHandle db, const PDbRestrictedStatement* statements, int statement_count,
+        const PDbRestrictedOptionsEx* options, PDbRestrictedReport* report),
         (db, statements, statement_count, options, report), db)
 PDB_STATUS_WRAPPER(PDb_GetMigrationVersion, (PDbHandle db, int* version), (db, version), db)
 PDB_STATUS_WRAPPER(PDb_BindLocalIdentity, (PDbHandle db, const char* identity, int bytes), (db, identity, bytes), db)

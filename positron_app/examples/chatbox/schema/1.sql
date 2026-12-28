@@ -1,0 +1,6 @@
+CREATE TABLE providers(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, protocol TEXT NOT NULL, base_url TEXT NOT NULL, api_key TEXT NOT NULL, model TEXT NOT NULL, extra_json TEXT NOT NULL DEFAULT '{}', is_default INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL DEFAULT 0);
+INSERT INTO providers(name,protocol,base_url,api_key,model,is_default) VALUES('OpenAI Compatible','openai','https://api.openai.com/v1','','gpt-4o-mini',1);
+CREATE TABLE conversations(id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, provider_id INTEGER, model_override TEXT NOT NULL DEFAULT '', system_prompt TEXT NOT NULL DEFAULT '', temperature REAL NOT NULL DEFAULT 0.7, max_context INTEGER NOT NULL DEFAULT 12, stream_mode INTEGER NOT NULL DEFAULT 1, pinned INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL DEFAULT 0, meta_json TEXT NOT NULL DEFAULT '{}');
+CREATE TABLE messages(id INTEGER PRIMARY KEY AUTOINCREMENT, conversation_id INTEGER NOT NULL, role TEXT NOT NULL, content TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'done', created_at INTEGER NOT NULL DEFAULT 0, meta_json TEXT NOT NULL DEFAULT '{}');
+CREATE INDEX idx_messages_conv_id ON messages(conversation_id,id);
+CREATE INDEX idx_conversations_sort ON conversations(pinned DESC,updated_at DESC,id DESC);

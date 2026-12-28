@@ -149,7 +149,7 @@ Debug专用原生夹具覆盖CRC/穿越/冲突、取消、只清自己文件、�
 队列准备期间返回消息循环，不在 submit callback 等 DB。SQL 必需能力初始化失败保留旧页，
 不会降级成无服务页面；普通 HTTP(S)/内部页/新标签不因 URL 获权。
 
-SDK 提供 `Positron.apiVersion === 1`，以及：
+SDK v1（`positron-sdk-v1.js`）提供 `Positron.apiVersion === 1`，以及：
 
 ```javascript
 Positron.db.query('SELECT body FROM notes WHERE id=?',
@@ -159,6 +159,12 @@ Positron.db.query('SELECT body FROM notes WHERE id=?',
 Positron.db.execute(sql, typedParams, callback);
 Positron.db.transaction([{kind: 'execute', sql: sql, params: typedParams}], callback);
 ```
+
+声明 `runtimeApiVersion: 2` 的应用经同一显式原生确认后，宿主注册 Browser v2 服务桥
+（`PBrowser_ScriptSessionRegisterServicesEx`）并按所授权限开放 `storage.sql`（64 KiB JSON 封装）、
+`network.http`（独立 4 槽并发流式 HTTP/SSE worker，支持跨块 UTF-8 与 Duktape CESU-8 代理对转义、24 事件背压与协作取消）及
+`clipboard.write`（原生 `CF_UNICODETEXT` 剪贴板写入），再执行内嵌 `positron-sdk-v2.js`：
+提供 `Positron.apiVersion === 2`、`Positron.db`、`Positron.http.request|stream|cancel` 与 `Positron.clipboard.writeText`。
 
 callback 为 `(ok, result)`，不要求 Promise；同步参数/容量/队列拒绝抛错，不自动重试。
 SDK 只映射固定方法，不解析 SQL、不选择数据库或身份。Runtime/DB 拥有 JSON、authorizer、
@@ -171,11 +177,10 @@ UI 的原脚本 timer 每次取一份结果，核对 tab/generation/token 后 Co
 Browser 桥和 Runtime 队列，停止 UI 访问后由 worker 关闭队列，再关闭 storage/directory。
 取消与 COMMIT 竞争可能丢弃已提交结果，不能通过重放 SQL 恢复；普通页面失败不撤销已提交 SQL。
 
-[Notes 示例](examples/notes/README.md)只包含作者资源，复用普通页面与 native 控件。
+[Notes 示例](examples/notes/README.md)（v1）与[ChatBox 示例](examples/chatbox/README.md)（v2，多供应商流式 AI 对话与多会话管理）均只包含作者资源，复用普通页面与 native 控件。
 SDK 是内嵌资源，不需要额外 staging 语言或 JS 文件；示例须单独复制，不自动安装或扫描磁盘。
 
-ScriptSession 使用公开 DOM write Ex8 表：innerHTML 及其前置 Text/CharacterData 写入
-均薄接对应 Core 原语，成功后请求既有延迟重排；Browser 负责 wrapper 失效与重建。
+ScriptSession 使用公开 DOM write Ex13 表：innerHTML、outerHTML、insertAdjacentHTML、前置 Text/CharacterData 写入及 `document.title` 写入均薄接对应 Core 原语，成功后请求既有延迟重排或实时刷新浏览器顶部地址/标题栏；Browser 负责 wrapper 失效与重建。
 SQL callback 内生成列表也走同一路径，不在 EXE 解析 HTML 或替作者维护 DOM。
 服务结果/回调失败的原生阶段、返回码和 Browser 错误只写 Debug 日志，Release 不包含诊断。
 

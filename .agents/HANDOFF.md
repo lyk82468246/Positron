@@ -46,6 +46,14 @@ Notes真实CRUD、搜索、四页、重开及双目录隔离已有四进程门�
 
 PXI 已接 --install，Archive 完整 CRC 输出后复用首装链；128 条目/4MiB/256 对象，确认前仅清本次可验证对象，意图后保留引用资源。自动门、普通中文包确认/READY/独立启动、免提示重开和作者打包设备门已通过，保存/拒绝及 Release 人工边界见[PXI 取证](../docs/history/APP_PXI_ACCEPTANCE.md)。原设备 Notes 未迁入；当前设备原包已在本轮收尾恢复，不覆盖用户数据。
 
+### Runtime API v2、通用流式 HTTP 与 ChatBox PXI 示例（待 WM6/CE5 设备门）
+
+为支撑真实纯资源流式应用，已完成五批跨 DLL 与宿主底座升级并新增纯资源示例 [ChatBox](../positron_app/examples/chatbox/README.md)（`positron_app/examples/chatbox/`，支持 OpenAI Chat Completions / OpenAI Responses / Anthropic / Gemini 四协议流式与非流式多轮对话、多会话管理、点击卡片复制、时间戳与顶部地址/标题栏实时状态/Toast）：
+
+- **传输与服务底座**：`positron_tls` 新增 `PTLS_TRANSPORT_VERSION_2`（300 s）；`positron_http` 新增 `PHttp_StreamCreateRequest`/`Execute`（六方法、256 KiB 正文、SSE 增量块、跨线程取消与跨源敏感头拒收，`TEST 1398`）；`positron_script` 新增 `PScript_RegisterGlobalJsonFunctionEx2`（256 KiB+1 KiB）；`positron_browser` 新增 `PBrowser_ScriptSessionRegisterServicesEx`/`EmitServiceEvent` 与 JS `PositronServices.cancel(token)`（`TEST 1399`）；`positron_db` 新增 `PDb_ExecuteRestrictedEx`（64 KiB）并允许 `AUTOINCREMENT` 隐式建 `sqlite_sequence`；`positron_runtime` 新增 `runtimeApiVersion: 2`（`network.http`、`clipboard.write`、64 KiB SQL/队列，`TEST 1400`）；`positron_json` 放宽调用方上限至 256 KiB，`positron_core` 扩 `innerHTML` 突变上限至 64 KiB/512 节点。
+- **EXE 接线**：`positron_app` 新增 4 槽并发 HTTP/SSE worker（`app_runtime_http`）、`positron-sdk-v2.js`、剪贴板服务、脚本写入表升级 `Ex13`（`document.title` 实时驱动 `AppAddressBar_SetTitle`）与 `COMBOBOX` 下拉最小 3 项修复。
+- **当前验证边界**：Win32/ARMV4I 四配置（含 15+3 PE 门）0 错误，`test_c89ize.py`/`audit_repo.py` 全绿，Win32 端到端回归 `scripts/test_app_runtime_v2_win32.py` 与 `scripts/test_chatbox_pxi_win32.py`（Debug/Release）及用户桌面真实 API 连续多轮对话通过；**尚未执行 WM6/CE5 实机或模拟器设备门，本批暂不计为设备已验收基线**。
+
 ### Core 单行文本输入框自动高度已验收
 
 旧 Core 空 input 在设备上为 140×0：text/password replaced gadget 没有文本子树，
@@ -165,98 +173,19 @@ New tab、刷新和关闭；右菜单不重复后退/前进/刷新。前进只�
 
 ### Core HTML 图片尺寸自动与实页视觉验收通过
 
-Core 以有界 presentational hints 处理 img width/height，作者 CSS 仍可覆盖；修正直接 flex
-图片丢失 replaced object、自然宽度覆盖声明尺寸、192 DPI auto 半尺寸，以及尺寸属性 mutation
-后旧布局未失效。公共 ABI、EXE、Browser、Image/HTTP 接线不变，cache 自然尺寸不变。
-稳定合同见 [Core README](../positron_core/README.md)，根因和夹具边界见
-[尺寸取证](../docs/history/CORE_IMAGE_DIMENSION_REVIEW.md)。
-
-Debug `tmp/device-runs/20261004-004226-core-image-dimensions-debug-final/` 为
-`19,20,39,42,1313,1315-1319,1330,1340,999` 的 13/13 PASS；Release
-`tmp/device-runs/20261004-004331-core-image-dimensions-release-final/` 加 TEST13 为 14/14 PASS。
-唯一 TESTBENCH PASS、零 ERROR/FAIL、完整日志、Core 路径及 crash_check PASS；240×320、96 DPI
-DeviceEmulator 上 TEST1340 独立覆盖 96/192 DPI。两个配置均在 SD 部署，双空间预检与
-guest holders=0 unavailable=0 通过；Debug 本轮目录删除，Release 删除失败保留。
-C89、审计和串行正式 Debug/Release build 通过，既有上游警告保留。
-
-WinWorld 视觉证据在 `tmp/device-runs/20261004-004714-core-image-winworld-app-review/`：
-完整 Debug 包、module audit、EXE/九 DLL SHA256 10/10、实际 operating-systems 提交、
-image scan=7/7、resources=6/6/0/0 与 crash dumps=0。辅助 smoke 误匹配字段的超时经
-只读复核修正，未重复启动。用户已明确确认四张 PNG 实页视觉通过，不由离线尺寸断言替代，
-也不外推到所有页面/OEM/高 DPI；该应用已为标签开发正常退出，不再作为当前人工入口。
+Core 以有界 presentational hints 处理 img width/height，修复 flex replaced object、自然宽度覆盖、192 DPI 半尺寸与属性 mutation 布局失效，不改 ABI/cache；见 [Core README](../positron_core/README.md) 与 [尺寸取证](../docs/history/CORE_IMAGE_DIMENSION_REVIEW.md)。Debug `tmp/device-runs/20261004-004226-core-image-dimensions-debug-final/`（13/13）与 Release `tmp/device-runs/20261004-004331-core-image-dimensions-release-final/`（14/14，TEST1340 覆 96/192 DPI）均全过；WinWorld 实页四张 PNG 视觉确认于 `tmp/device-runs/20261004-004714-core-image-winworld-app-review/`（`image scan=7/7`、0 dump），不外推全部页面/OEM。
 
 ### EXE 地址栏复用与加载标题自动门通过
 
-EXE 私有 AppAddressBar 在同一矩形交替显示 GDI 展示层和原生 EDIT；非编辑时加载显示网址与
-循环填满/清空、结束显示标题，长标题按实际字体往返滚动，无标题回退网址。点按/Tab/菜单
-切回 EDIT；原生 EDIT 始终存网址，提交仍走原地址路由。编辑期间后台提交不覆盖输入或选区，
-Esc/失焦后显示最新有效地址。160 ms 系统 timer 只重画地址栏，填充周期为 4 秒，短标题和编辑状态停止；复用有界
-双缓冲，不触发页面 layout/paint 或脚本 checkpoint。DLL、ABI 和导航资源语义未改。
-
-EXE 私有 AppLoading 的原生标题现仅显示双语请求/
-DNS/连接/TLS/发送/等待/响应头/正文/重定向，以及 HTML/脚本/样式/图片/排版/绘制阶段。
-主文档 GET/POST 订阅公开 PHttp_*UrlEx2 observer；子资源保留宿主资源阶段，WinInet 合并
-通知只显示通用请求文字。COMPLETE/FAILED 不冒充页面完成、不改变 Browser gate 或重试。
-标题栏前缀动画已移除；worker 只写自身原子展示字段，250 ms UI timer 只显示当前 generation，
-仅阶段文字变化时更新。成功首次绘制后显示本地化应用品牌 `Positron Browser` / `Positron 浏览器`，
-文档标题仍显示于地址栏，失败沿原快照回滚。不触发 layout 或脚本 checkpoint。
-Debug 自检覆盖 observer 映射/合并/终态与 size/version 拒绝、纯阶段文字和容量；独立候选夹具
-验证正文进度、stale 隔离、标题更新不增加布局和成功标题恢复。诊断与夹具不编入 Release。
-
-用户确认填充动画观感正常，但点按编辑会回到未刷新的旧页，并非仅动画暂停。EXE 消息分派
-现将地址栏 EDIT/展示层和私有 worker 消息与 CommandBar/IsDialogMessage 过滤隔离，原生 EDIT
-通知不作菜单命令。Debug 新增 focus-only 与 explicit-submit 诊断；候选夹具经生产消息分派验证
-B 加载中点按编辑但不提交，generation/history/旧文档/session 保留，B 完成且输入和选区不变；
-只有显式 Enter 提交 C 才替换 B。真实触摸回滚原因仍待新日志确认，不以自动消息证明已根治。
-
-英文品牌已修正为单数 Browser，先行品牌包已由用户退出；构建失败日志保留在
-`tmp/app-brand-build-failures/`。真实点按后 B 继续提交、中文 IME、动画开销和旋转仍待人工。
-日志脚本误传 Action 曾重启旧包并删除日志，用户已退出；只读抓取必须用 PullOnly，
-不从旧启动日志推断回滚。
-
-HTTP/TLS `3,4,999` 的先行门证据为 `tmp/device-runs/20261003-102633-http-observer/`，
-空间、引用审计、完整日志和 crash_check PASS，不代表 EXE 自检；其 CabWiz 失败已由正式
-Release 重试恢复，失败记录不改写。并行 Media 改动不纳入应用提交，tmp 不入 Git。
+EXE 私有 `AppAddressBar` 在同一矩形交替显示 GDI 展示层（加载显示网址与 4s 循环填充，结束显示文档标题/往返滚动/无标题回退网址，现亦由 `DomWriteCallbacksEx13` 响应 `document.title` 动态刷新）与原生 EDIT（始终存网址；编辑期间后台提交不覆盖输入或选区，160 ms timer 仅重绘地址栏）。`AppLoading` 订阅 `PHttp_*UrlEx2` observer 仅显示双语阶段文字，首次绘制后恢复 `Positron Browser` / `Positron 浏览器`，不触发 layout/checkpoint。消息分派已将地址栏 EDIT 与 `CommandBar`/`IsDialogMessage` 隔离，自动门验证加载中点按编辑保留旧候选，HTTP/TLS 先行门见 `tmp/device-runs/20261003-102633-http-observer/`；真实点按续提交、中文 IME、动画开销与旋转仍待人工。
 
 ### EXE 系统信息证据与暂缓边界
 
-系统信息稳定查询/缺失规则见接线计划；不从 CE build、AKU、PocketPC 或组件产品名猜测
-WM/WEH。证据 `tmp/device-runs/20261003-091819-app-system-registry-final/` 为完整 31 文件包、
-双次 holders=0 unavailable=0、EXE/九 DLL SHA256 10/10、全部所需自检、about#system 单次
-提交及 crash_check PASS。正式 Debug/Release/CAB、C89 与诊断排除通过；旧进程已正常退出。
-
-320×320、128 DPI DeviceEmulator 实读 Windows CE 5.2.23090（platform ID=3）、PocketPC、
-AKU `.5.3.0`；ProductName/OSVersion error=2，四个专用键也无营销版本。组件版本函数存在，
-coredll/aygshell 在 size 阶段 error=1814，不是 API 缺失。注册表未写；SDK platform-version
-SPI 只报告 CE 主/次，不用作发行版本。夹具保留双语/未知 ID、UTF-16、registry 类型/容量/
-终止、版本切片与 HTML 转义守卫；误拒绝 OEM 实际 WM 名称的断言已删除，最终包重新验收。
-系统章节视觉和中文设备仍待人工，不沿用旧路径/PID。
-
-OS 产品名称、发行版本和 edition 的进一步动态识别已按用户决定暂时挂起；现有查询与缺失
-状态保留，不撤回 AKU 或加入版本查找表。重新开启条件见 ROADMAP 的暂缓队列；本轮导航修正
-不重新开启系统信息取证，以上细项仍来自对应系统信息包。
+系统信息查询/缺失规则见接线计划，不从 CE build/AKU/PocketPC 猜测 WM/WEH。证据 `tmp/device-runs/20261003-091819-app-system-registry-final/`（31 文件、10/10 哈希、`about#system` 单次提交、0 dump）在 128 DPI 仿真器实读 CE 5.2.23090 / PocketPC / AKU `.5.3.0`。OS 产品名/发行版动态识别按用户决定暂缓（见 ROADMAP）；系统章节视觉与中文设备待人工。
 
 ### EXE 页面内容拖动自动门通过
 
-用户要求无需抓滚动条即可拖动页面。EXE 私有 AppInput 以 WM6 pointer/capture 和 DPI 阈值
-分类 tap/pan；页面 click 延迟到未拖动的抬起，纯双轴拖动复用 retained pixels、native 重定位、
-extent clamp 与 Browser scroll 通知。取消、capture 丢失、失焦、隐藏、resize、旧页 teardown
-和关闭清除待定输入；Core 内部滚动条优先，native EDIT/SELECT/toggle 原消息路径保留。
-不修改 DLL 或 ABI，不引入 WAG、惯性、回弹或 nested 内容区滚动链。
-
-先行正式 Debug SD 门 `tmp/device-runs/20261003-041056-app-pan-adjacent/` 为
-`42,1080,1109,1327,999` 的 5/5 PASS，完整日志和 crash_check PASS，已清理远端目录。
-先行完整包 `tmp/device-runs/20261003-041442-app-pan-final/` 的 31 文件、模块审计、
-EXE/九 DLL SHA256 10/10、pointer/history/internal-pages 与 crash_check 均通过；覆盖 tap
-一次、双轴拖动不误点、capture/cancel/stale、clamp、Browser 同步和 layout 计数不变。
-320×320、128 DPI 的旧进程已正常退出，不是当前人工入口。正式 Debug/Release/CAB、C89、
-审计及 Release 夹具排除通过；失败 rebuild/主机异常保留在 `tmp/app-pan-build-failures/`。
-静默门无设备证据；只读 WMDC 健康、changed=0，显式 PS32 原 gate 恢复，未改注册表。
-
-早期 `20261003-041159-app-pan-delivery` 的 pointer phase=2 失败属于夹具误用旧 LinkAt
-命中返回值（1，而 Ex 成功为 0）；按公开合同修正探针，原点击/拖动断言保留并加强 clamp。
-失败包/日志保留，不转为通过。真实触笔/手指跟手性、从按钮开始拖动、EDIT 拖选、SELECT
-popup、旋转/DPI 仍待人工门；本轮 ROADMAP 已复核并明确这些 backlog，Media/DB 状态不覆盖。
+EXE 私有 `AppInput` 按 WM6 pointer/capture 与 DPI 阈值分类 tap/pan，双轴拖动复用 retained pixels、native 重定位、clamp 与 Browser scroll 通知，不引入 WAG/惯性/回弹或 nested 滚动链。先行门 `tmp/device-runs/20261003-041056-app-pan-adjacent/`（5/5）与 `tmp/device-runs/20261003-041442-app-pan-final/`（31 文件、10/10 哈希、pointer/history/internal-pages/crash PASS）通过；真实触笔跟手性、按钮起拖、EDIT 拖选、SELECT popup 与旋转/DPI 仍待人工。
 
 ### EXE 同文档导航与滚动恢复自动门通过
 
@@ -363,7 +292,7 @@ WMDC 连接由用户手动完成，只使用当前唯一目标；新部署不覆
 
 ## 路线图复核与唯一下一步
 
-路线图已复核（含 P0 UI/UX、v7 SIP、Core 统一聚焦、`TEST1391` DB 同步、EXE Cookie Jar、`TEST1392`–`1395` 大区与 CSS 缓存、JS 加固、Win32 实站渲染修复 `TEST1396`、P3C CE 5.0 / WM 5.0 单二进制兼容及 P4 多 ISA ARM 可选加速插件 `TEST1397`）。HTTP Cookie 见 [Cookie 验收](../docs/history/HTTP_COOKIE_ACCEPTANCE.md)；EXE 共享 jar Debug `114313` `PASS`。
+路线图已复核（含 P0 UI/UX、v7–v9 设置、Core 统一聚焦、`TEST1391` DB 同步、EXE Cookie Jar、`TEST1392`–`1397` 性能/渲染/多 ISA 加速、P3C CE 5.0 / WM 5.0 兼容及 Runtime v2 / ChatBox PXI 底座）。HTTP Cookie 见 [Cookie 验收](../docs/history/HTTP_COOKIE_ACCEPTANCE.md)；EXE 共享 jar Debug `114313` `PASS`。
 
 P4 多 ISA 加速已落地：纯 C89 ABI v1（`compat/positron_accel_abi.h`，9 核含 TLS 1 KiB `FT0` `aes_ecb_encrypt` 与 4×32 位 `gcm_mult`）与 SEH 加载器（`compat/positron_accel_loader.c`，含 `probe_log`/同进程共享/零泄漏卸载），交付 `armv5te`/`x86` 与 CeGCC `armv6`/`armv7`，接入 `tls`（`bignum`/`sha256`/`aes`/`gcm`）/`image`/`archive`/`media`、`--accel=`、`about#system`、CAB/ZIP 与 `TEST 1397`（`rk_fips128` 预置 `.rdata` 规避 VS2008 ARM `/Ot` 展开误编译）。Win32 Rel 25/25、ARMV4I Rel 15+3 PE 门过；ARM920T `seh_reject=3` 零崩溃；PA690 命中 `armv7_simd_vfp3d16`（`probed_ok=3`、`crc_ms=10/1`）；H-21（MSM7225 ARM1136 无 VFP / WM 6.5）命中 `armv6_simd`、`TEST 1388/1392/1397/999` 全过（`probed_ok=2 seh_reject=1`、`mpi=5/3`、`crc=32/4`、`aes=33/10`、`gcm=9/7`），`winworldpc.com/` `res_ready=13/13`。待 S3C6410 实测。
 
@@ -373,6 +302,6 @@ UA 统一为 `Mozilla/5.0 (Windows CE; Mobile) AppleWebKit/537.36 (KHTML, like G
 
 Core/NetSurf/Image 现代实站渲染覆盖：含表现属性/浮动/`<br>`/实体/`gdi_font_split()`/百分比高图、隐藏/`0x0`/离屏 `transform`/`clip-path`/大 `blur()`/`sr-only` 抑制、`mask-image`、Color 4（`rgb/hsl`/`#rgba`/`#rrggbbaa`/`color-mix()`）、`calc/min/max/clamp`/`light-dark`/`flow-root`/`-webkit-line-clamp`、`@layer`/`@supports`/`@property`/`:is()/:where()`/LTR 逻辑属性/BOM、MQ4 容错、Flex §4/§4.5（自动最小尺寸受显式宽度约束）/§9.4/`gap`/`flex` 三值简写与旧版 `-webkit-box*`/`-moz-box*` 降级、`display:contents`、有界 CSS Grid、`::before`/`::after`、`aspect-ratio`、`object-fit`/`background-size`/SVG `fill`、`PCore_TextInputHasBorder`（作者 `border:none` 省略灰框）、有界 `border-radius`（改以 `column-fill:auto` + `column-rule-width` 承载并修长度单位边界，消除全站 2px 误圆角）、绝对定位 `<img>`/`<svg>` 脱离流并按 padding-box 计算宽高（修 `m.ithome.com` 缩略图叠字）、静态 `transform:translate*` 偏移（借 `counter-increment:__ptx*/__pty*` 在 `PCore_LayoutDocument` 施加，修 `m.sohu.com` 轮播图与指示条右偏 50%）、`scrollbar-width:none`/`-ms-overflow-style:none`/`::-webkit-scrollbar{display:none|width:0|height:0}` 隐藏滚动条（借 `column-span:all`，消 `m.sohu.com` `要闻` 灰滚动条）、CSS 逆绘制顺序/`z-index`/`opacity:0`/`visibility:hidden` 命中测试（`pcore_hit`）、EXE 输入防抖与滚动条/Auto DPI 稳态（PA690 已确认输入无抽动与有效表单提交）、WebP（`libwebp` 1.4.0）/懒图/`data:image/*;base64` 与 WM6 >4× 下采样回退；另已清理 `dfb418c9` 扩展 `PositronAccelVTable` 后 VS2008 `/Gm` 过期 `.idb`/`.obj`，恢复 Win32 含加速插件 SVG 渲染。
 
-当前验证与下一步：四配置 0 错（ARMV4I 15+3 PE + 新版 Release CAB），Win32 Debug/Release 全量 25/25 PASS（含 `TEST 1396 doc16`、`1397`）及 SVG 专项 `1315–1319,1329,999` 7/7 PASS；480×800 无头实站视觉验收通过（`m.ithome.com` 徽标与缩略图无叠字、`m.sohu.com` 轮播/指示条居中且无灰滚动条、`winworldpc.com/home` 汉堡三条线恢复、`github.com/torvalds/linux` Octocat 与圆角正常）。QVGA 模拟器 Release 门 `tmp/device-runs/20261225-230812-next222/` 4/4 PASS（0 dump），既有 17/17 基线保留于 `20261220-191009/190542`。下一步：继续以 Win32 `--headless` 实站对照排查高频渲染缺口（如单边 `border-radius`/`box-shadow` 轻近似、`position:sticky`、复杂站点导航/卡片重排），适时于设备门复验新版 Release CAB。
+当前验证与下一步：四配置 0 错（ARMV4I 15+3 PE + CAB）；Win32 回归与无头实站验收（`m.ithome.com`/`m.sohu.com`/`winworldpc.com/home`/`github.com/torvalds/linux`）及 Runtime v2 / ChatBox Win32 E2E 已过；QVGA 模拟器既有基线保留于 `20261225-230812-next222`（4/4，0 dump）与 `20261220-191009/190542`（17/17）。下一步：在 WM6/CE5 设备门复验 `TEST 1398`–`1400`、Runtime v2 / ChatBox `.pxi` 与新版 Release CAB，并继续以 Win32 `--headless` 排查高频渲染缺口。
 
 全栈性能与 `0x42000000+` 大区（0 dump）：CSS 缓存 `TEST1393`、Script Arena `TEST1394`、JS 堆 6/8 MiB 与 `WM_HIBERNATE`、Image 大区池 `1314-1319,1392-1395,999` 11/11 及 JS 稳定性加固均已过设备门与实页验证。

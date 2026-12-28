@@ -13,6 +13,7 @@
 #include "positron_json.h"
 #include "positron_script.h"
 #include "p_browser_services.h"
+#include "../positron_core/positron_core.h"
 
 /* The browser bootstrap owns additional bounded DOM, geometry and scrolling
  * layers beyond the standalone script surface. The public header exposes the
@@ -3490,18 +3491,18 @@ static const char P_BROWSER_SCRIPT_BOOTSTRAP_PART1[] =
         "function has(a,n){var i;for(i=0;i<a.length;i++){if(a[i]===n){return true;}}return false;}"
         "function syncAttached(e,old){var source=e.__nodes11,next=[],i,n;if(source===null||source===undefined){"
         "if(typeof g.__pcoreNodeAt11!=='function'){throw new Error('replaceChildren unavailable');}"
-        "for(i=0;i<=64;i++){n=g.__pcoreNodeAt11(e,i);if(n===null){break;}if(i===64){throw new Error('replaceChildren child limit');}next.push(n);}}"
-        "else{if(typeof source.length!=='number'||source.length>64){throw new Error('replaceChildren child limit');}"
+        "for(i=0;i<=256;i++){n=g.__pcoreNodeAt11(e,i);if(n===null){break;}if(i===256){throw new Error('replaceChildren child limit');}next.push(n);}}"
+        "else{if(typeof source.length!=='number'||source.length>256){throw new Error('replaceChildren child limit');}"
         "for(i=0;i<source.length;i++){next.push(source[i]);}}for(i=0;i<old.length;i++){if(!has(next,old[i])){"
         "clearX(old[i]);}}"
         "old.length=0;for(i=0;i<next.length;i++){old[i]=next[i];}reindex(e);return undefined;}"
         "function syncAdjacentHTML(e,old,pos){var next=[],previous=[],merged=[],i,n,delta;"
-        "if(!old||old.length>64){throw new Error('insertAdjacentHTML child limit');}"
+        "if(!old||old.length>256){throw new Error('insertAdjacentHTML child limit');}"
         "for(i=0;i<old.length;i++){previous.push(old[i]);}"
         "if(pos==='beforebegin'||pos==='afterend'){reindex(e);return undefined;}"
         "if(typeof g.__pcoreNodeAt11!=='function'){throw new Error('insertAdjacentHTML unavailable');}"
-        "for(i=0;i<=64;i++){n=g.__pcoreNodeAt11(e,i);if(n===null){break;}"
-        "if(i===64){throw new Error('insertAdjacentHTML child limit');}next.push(n);}"
+        "for(i=0;i<=256;i++){n=g.__pcoreNodeAt11(e,i);if(n===null){break;}"
+        "if(i===256){throw new Error('insertAdjacentHTML child limit');}next.push(n);}"
         "if(next.length<previous.length){syncAttached(e,old);return undefined;}"
         "delta=next.length-previous.length;if(pos==='afterbegin'){"
         "for(i=0;i<delta;i++){merged.push(next[i]);}for(i=0;i<previous.length;i++){"
@@ -7872,8 +7873,8 @@ static const char P_BROWSER_SCRIPT_BOOTSTRAP_PART1[] =
         "function serializeLive11(node,relation){var value;if(!node||typeof node.__id!=='string'||"
         "node.__id===''){throw new Error('HTML serialization unavailable');}value=r(node,relation,0);"
         "if(typeof value!=='string'){throw new Error('HTML serialization unavailable');}return value;}"
-        "function collectTree11(n,out,depth){var a,i,c;if(!n||!out||depth>64||out.length>=256){return;}"
-        "a=nodes(n);if(!a){return;}for(i=0;i<a.length&&out.length<256;i++){c=a[i];if(!c){continue;}"
+        "function collectTree11(n,out,depth){var a,i,c;if(!n||!out||depth>64||out.length>=512){return;}"
+        "a=nodes(n);if(!a){return;}for(i=0;i<a.length&&out.length<512;i++){c=a[i];if(!c){continue;}"
         "out.push(c);if(c.nodeType===1){collectTree11(c,out,depth+1);}}}"
         "function outerHTML11(o,v){var p,old,ok,s;if(!o||o.nodeType!==1||"
         "typeof o.__id!=='string'||o.__id===''||o.__pcoreDetached11||"
@@ -9645,7 +9646,7 @@ static int p_browser_script_dispatch_page_lifecycle(
 }
 
 #define PBROWSER_SCRIPT_TEXT_MAX_BYTES 65535
-#define PBROWSER_SCRIPT_HTML_MAX_BYTES 16384
+#define PBROWSER_SCRIPT_HTML_MAX_BYTES PCORE_NODE_HTML_MUTATION_MAX_BYTES
 
 static HANDLE p_browser_script_args_object(const char *args_json,
         int args_len, HANDLE *out_object)
@@ -10566,7 +10567,7 @@ static int p_browser_script_dom_set_text(void *pw,
         if (binding->document_write == NULL || binding->session == NULL ||
                 text == NULL || script_index < 0 ||
                 (append_newline != 0 && append_newline != 1) ||
-                strlen(text) > PBROWSER_SCRIPT_HTML_MAX_BYTES) {
+                strlen(text) > 16384U) {
             PJson_Free(root);
             return 1;
         }
@@ -12990,6 +12991,26 @@ PBROWSER_API int PBrowser_ScriptSessionRegisterServices(HANDLE hSession,
     if (!p_script_session_valid(session)) { return PBROWSER_ERROR_STATE; }
     if (session->services != NULL || session->services_teardown) { return PBROWSER_ERROR_STATE; }
     return p_services_register(session->runtime, options, &session->services);
+}
+
+PBROWSER_API int PBrowser_ScriptSessionRegisterServicesEx(HANDLE hSession,
+        const PBrowserServiceOptionsEx *options)
+{
+    p_browser_script_session *session;
+    session = p_script_session(hSession);
+    if (!p_script_session_valid(session)) { return PBROWSER_ERROR_STATE; }
+    if (session->services != NULL || session->services_teardown) { return PBROWSER_ERROR_STATE; }
+    return p_services_register_ex(session->runtime, options, &session->services);
+}
+
+PBROWSER_API int PBrowser_ScriptSessionEmitServiceEvent(HANDLE hSession,
+        const PBrowserServiceToken *token, const char *event_json,
+        unsigned long event_bytes)
+{
+    p_browser_script_session *session;
+    session = p_script_session(hSession);
+    if (!p_script_session_valid(session)) { return PBROWSER_ERROR_STATE; }
+    return p_services_emit(session->services, token, event_json, event_bytes);
 }
 
 PBROWSER_API int PBrowser_ScriptSessionRevokeServices(HANDLE hSession)

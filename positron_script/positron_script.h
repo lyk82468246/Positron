@@ -143,6 +143,12 @@ typedef struct PScriptJsonFunctionOptions {
 PSCRIPT_API int PScript_RegisterGlobalJsonFunctionEx(HANDLE hScript,
         const char *name, int name_len, PScriptJsonFunctionFn fn, void *pw,
         const PScriptJsonFunctionOptions *options);
+#define PSCRIPT_JSON_FUNCTION_EX2_VERSION 1UL
+#define PSCRIPT_JSON_FUNCTION_EX2_MAX_CAPACITY (256UL * 1024UL + 1024UL)
+/* Ex2 raises only the transient native result capacity, not the heap budget. */
+PSCRIPT_API int PScript_RegisterGlobalJsonFunctionEx2(HANDLE hScript,
+        const char *name, int name_len, PScriptJsonFunctionFn fn, void *pw,
+        const PScriptJsonFunctionOptions *options);
 PSCRIPT_API int PScript_UnregisterGlobalJsonFunction(HANDLE hScript,
         const char *name, int name_len);
 PSCRIPT_API unsigned long PScript_GetNativeFunctionCount(HANDLE hScript);

@@ -90,6 +90,9 @@ typedef struct PDbSyncColumn {
 #define PDB_RESTRICTED_MAX_ROWS 16
 #define PDB_RESTRICTED_MAX_COLUMNS 16
 #define PDB_RESTRICTED_TEXT_BYTES 4096
+#define PDB_RESTRICTED_EX_VERSION 1
+#define PDB_RESTRICTED_EX_MAX_TEXT_BYTES 65536
+#define PDB_RESTRICTED_V2_TEXT_BYTES 65536
 #define PDB_RESTRICTED_VM_MAX 1000000UL
 #define PDB_RESTRICTED_QUERY 1
 #define PDB_RESTRICTED_EXECUTE 2
@@ -276,6 +279,17 @@ typedef struct PDbRestrictedOptions {
     PDbRestrictedRowFn row;
     void* user_data;
 } PDbRestrictedOptions;
+/* Additive text-bind and aggregate result-text budget; all other v1 rules
+ * and provisional callback/atomic rollback semantics are unchanged. */
+typedef struct PDbRestrictedOptionsEx {
+    unsigned int size;
+    unsigned int version;
+    unsigned long vm_budget;
+    unsigned int max_text_bytes;
+    PDbRestrictedCancelFn cancelled;
+    PDbRestrictedRowFn row;
+    void* user_data;
+} PDbRestrictedOptionsEx;
 typedef struct PDbRestrictedReport {
     unsigned int size;
     unsigned int version;
@@ -286,6 +300,9 @@ typedef struct PDbRestrictedReport {
 PDB_API int PDb_ExecuteRestricted(PDbHandle db,
         const PDbRestrictedStatement* statements, int statement_count,
         const PDbRestrictedOptions* options, PDbRestrictedReport* report);
+PDB_API int PDb_ExecuteRestrictedEx(PDbHandle db,
+        const PDbRestrictedStatement* statements, int statement_count,
+        const PDbRestrictedOptionsEx* options, PDbRestrictedReport* report);
 
 #define PDB_MIGRATION_VERSION 1
 #define PDB_MIGRATION_MAX_STATEMENTS 64

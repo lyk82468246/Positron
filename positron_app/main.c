@@ -1764,6 +1764,19 @@ static void app_script_mutated(void *pw, AppScriptContext *context)
     app_script_schedule_refresh(pw, context, 0);
 }
 
+static void app_script_title_changed(void *pw, AppScriptContext *context)
+{
+    AppHostContext *host;
+
+    host = (AppHostContext *) pw;
+    if (host == NULL || context == NULL || host != &g_app ||
+            host->script != context || host->document == NULL ||
+            AppScript_Document(context) != host->document) {
+        return;
+    }
+    app_address_refresh();
+}
+
 static void app_script_form_reset_applied(void *pw,
         AppScriptContext *context)
 {
@@ -4577,6 +4590,7 @@ static int app_load_local_page(HWND hwnd, const char *url, int history_mode,
         callbacks.navigate = app_script_navigate;
         callbacks.scroll = app_script_scroll;
         callbacks.mutation = app_script_mutated;
+        callbacks.title_changed = app_script_title_changed;
         callbacks.form_reset_applied = app_script_form_reset_applied;
         callbacks.control_value_applied = app_script_form_reset_applied;
         callbacks.get_contenteditable_selection =
@@ -7495,7 +7509,8 @@ static int app_navigation_advance(HWND hwnd, AppNavigationRequest *request)
             if ((script_count > 0 && AppScript_HasRunnableScript(
                     request->document_candidate, request->url, 1,
                     AppResources_Resolve, request)) ||
-                    AppRuntimeApp_RequiresSql(request->runtime_app) ||
+                    AppRuntimeApp_HasServices(request->runtime_app) ||
+                    AppRuntimeApp_ApiVersion(request->runtime_app) == 2 ||
                     (g_startup_script_armed &&
                     request->generation == g_startup_script_generation &&
                     request->owner_tab_id == g_startup_script_tab_id)) {
@@ -7537,6 +7552,7 @@ static int app_navigation_advance(HWND hwnd, AppNavigationRequest *request)
                 script_callbacks.navigate = app_script_navigate;
                 script_callbacks.scroll = app_script_scroll;
                 script_callbacks.mutation = app_script_mutated;
+                script_callbacks.title_changed = app_script_title_changed;
                 script_callbacks.form_reset_applied =
                         app_script_form_reset_applied;
                 script_callbacks.control_value_applied =
@@ -7582,7 +7598,8 @@ static int app_navigation_advance(HWND hwnd, AppNavigationRequest *request)
 #endif
                 }
             }
-            if (AppRuntimeApp_RequiresSql(request->runtime_app)) return -1;
+            if (AppRuntimeApp_HasServices(request->runtime_app) ||
+                    AppRuntimeApp_ApiVersion(request->runtime_app) == 2) return -1;
             request->commit_stage = APP_NAV_COMMIT_STYLE;
             continue;
         }
@@ -7623,7 +7640,8 @@ static int app_navigation_advance(HWND hwnd, AppNavigationRequest *request)
                      * Browser resource commit still follow the original gate. */
                     AppScript_Destroy(request->script_candidate);
                     request->script_candidate = NULL;
-                    if (AppRuntimeApp_RequiresSql(request->runtime_app)) return -1;
+                    if (AppRuntimeApp_HasServices(request->runtime_app) ||
+                            AppRuntimeApp_ApiVersion(request->runtime_app) == 2) return -1;
                     request->commit_stage = APP_NAV_COMMIT_STYLE;
                     break;
                 }
@@ -13135,6 +13153,19 @@ done:
 
 /* Ordinary UI pump while a dedicated owner opens the retained directory.
  * This is outside all DLL/callback stacks, like settings bootstrap above. */
+static int app_runtime_append_capability(WCHAR *message, unsigned int capacity,
+        AppTextId text_id)
+{
+    WCHAR capability[256];
+    unsigned int bytes;
+    unsigned int used;
+    if (!AppI18n_LoadString(text_id,capability,256)) return 1;
+    bytes=(unsigned int)wcslen(capability); used=(unsigned int)wcslen(message);
+    if (used>=capacity || bytes>=capacity-used) return 1;
+    memcpy(message+used,capability,(bytes+1)*sizeof(WCHAR));
+    return 0;
+}
+
 static int app_start_runtime(HWND hwnd, char *url, int capacity)
 {
     PRuntimeManifestInfo info;
@@ -13183,6 +13214,13 @@ static int app_start_runtime(HWND hwnd, char *url, int capacity)
         else if(action==PRUNTIME_INTENT_NEW) confirmation=info.requested_permissions ? APP_TEXT_INSTALL_SQL_CONFIRM : APP_TEXT_INSTALL_CONFIRM;
         else confirmation=info.requested_permissions ? APP_TEXT_INSTALL_SQL_RECOVER : APP_TEXT_INSTALL_RECOVER;
     }
+    if (AppRuntimeApp_ApiVersion(g_runtime_app)==2) {
+        if (g_startup_runtime_kind==APP_RUNTIME_DEVELOPMENT) confirmation=APP_TEXT_RUNTIME_V2_CONFIRM;
+        else if (action==APP_RUNTIME_UPDATE_CONFIRM) confirmation=APP_TEXT_UPDATE_V2_CONFIRM;
+        else if (action==APP_RUNTIME_RESTORE_CONFIRM) confirmation=APP_TEXT_RESTORE_CONFIRM;
+        else if (action==PRUNTIME_INTENT_NEW) confirmation=APP_TEXT_INSTALL_V2_CONFIRM;
+        else confirmation=APP_TEXT_INSTALL_V2_RECOVER;
+    }
 #ifdef _DEBUG
     if(g_runtime_debug_mode==4) {
         WCHAR executable[MAX_PATH];
@@ -13205,6 +13243,17 @@ static int app_start_runtime(HWND hwnd, char *url, int capacity)
     _snwprintf(message, 1023, format, name, id, info.app_version,
             AppRuntimeApp_CurrentVersion(g_runtime_app));
     message[1023] = L'\0';
+    if (AppRuntimeApp_ApiVersion(g_runtime_app)==2) {
+        if (((info.requested_permissions & PRUNTIME_PERMISSION_SQL) &&
+                app_runtime_append_capability(message,1024,APP_TEXT_CAPABILITY_SQL)) ||
+                ((info.requested_permissions & PRUNTIME_PERMISSION_HTTP) &&
+                app_runtime_append_capability(message,1024,APP_TEXT_CAPABILITY_HTTP)) ||
+                ((info.requested_permissions & PRUNTIME_PERMISSION_CLIPBOARD) &&
+                app_runtime_append_capability(message,1024,APP_TEXT_CAPABILITY_CLIPBOARD))) {
+            AppRuntimeApp_RequestClose(g_runtime_app);
+            return 0;
+        }
+    }
     if(g_startup_runtime_kind!=APP_RUNTIME_DEVELOPMENT && !action) decision=IDYES;
     else if(g_startup_runtime_kind==APP_RUNTIME_INSTALL_PXI && g_startup_approve_pxi) decision=IDYES;
     else
@@ -13250,7 +13299,7 @@ static int app_start_runtime(HWND hwnd, char *url, int capacity)
     if ((g_startup_runtime_kind!=APP_RUNTIME_DEVELOPMENT && action) ||
             (g_startup_runtime_kind==APP_RUNTIME_DEVELOPMENT && info.requested_permissions)) {
         if(g_startup_runtime_kind==APP_RUNTIME_DEVELOPMENT) {
-            if (AppRuntimeApp_GrantSql(g_runtime_app)) return -2;
+            if (AppRuntimeApp_GrantPermissions(g_runtime_app)) return -2;
         } else if(AppRuntimeApp_ApproveInstallation(g_runtime_app)) return -2;
         while (AppRuntimeApp_State(g_runtime_app) == APP_RUNTIME_STORAGE_OPENING) {
             rc = GetMessage(&event, NULL, 0, 0);
@@ -13284,6 +13333,8 @@ static int app_start_runtime(HWND hwnd, char *url, int capacity)
         }
     }
     g_runtime_tab_id = g_app.tab_id;
+    if (AppRuntimeApp_ApiVersion(g_runtime_app)==2)
+        SetTimer(hwnd, APP_SCRIPT_TIMER_ID, 16, NULL);
     /* Retain a low-frequency close poll even if browser storage is unavailable. */
     SetTimer(hwnd, APP_RUNTIME_TIMER_ID, 1000, NULL);
     return 1;

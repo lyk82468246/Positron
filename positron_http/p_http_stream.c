@@ -13,6 +13,11 @@ typedef struct stream_request {
     int state; /* 0 created, 1 executing, 2 terminal; guarded by lock */
     int probe_only; /* immutable request family; no pretend file sink */
     int sensitive_headers;
+    int custom_user_agent;
+    int general_request;
+    char method[8];
+    unsigned char* body;
+    unsigned long body_bytes;
     PHttpStreamOptions options;
     PHttpStreamResult result;
     char request_headers[8192];
@@ -300,8 +305,9 @@ static int stream_chunked(stream_reader* reader)
                 (colon == 16 && stream_ci(line, "Content-Encoding", colon))) { return PHTTP_STREAM_PROTOCOL; }
     }
 }
-static int stream_create_get(const char* url, const char** headers,
-        const PHttpStreamOptions* options, HANDLE* out_request, int probe_only)
+static int stream_create(const char* url, const char** headers,
+        const PHttpStreamOptions* options, HANDLE* out_request, int probe_only,
+        const PHttpStreamRequestOptions* req)
 {
     stream_request* request;
     char canonical[PHTTP_URL_MAX];
@@ -312,7 +318,8 @@ static int stream_create_get(const char* url, const char** headers,
     size_t j;
     if (!phttp_stream_initialized()) { return PHTTP_STREAM_STATE; }
     if (options == NULL || options->size != sizeof(*options) || options->version != PHTTP_STREAM_VERSION ||
-            options->timeout_ms == 0 || options->timeout_ms > 120000 || options->body_limit == 0 ||
+            options->timeout_ms == 0 || options->timeout_ms >
+            (req == NULL ? 120000UL : PHTTP_STREAM_REQUEST_TIMEOUT_MAX_MS) || options->body_limit == 0 ||
             options->body_limit > PHTTP_STREAM_BODY_MAX_BYTES ||
             (!probe_only && options->sink == NULL) || out_request == NULL ||
             PHttp_ResolveReferenceUrl(NULL, url, canonical, sizeof(canonical)) != 0) { return PHTTP_STREAM_ARGUMENT; }
@@ -334,7 +341,10 @@ static int stream_create_get(const char* url, const char** headers,
                 free(request); return PHTTP_STREAM_ARGUMENT;
             }
             if ((colon == 13 && stream_ci(headers[i], "Authorization", colon)) ||
-                    (colon == 6 && stream_ci(headers[i], "Cookie", colon))) { request->sensitive_headers = 1; }
+                    (colon == 6 && stream_ci(headers[i], "Cookie", colon)) ||
+                    (req != NULL && ((colon == 9 && stream_ci(headers[i], "x-api-key", colon)) ||
+                    (colon == 7 && stream_ci(headers[i], "api-key", colon))))) { request->sensitive_headers = 1; }
+            if (colon == 10 && stream_ci(headers[i], "User-Agent", colon)) { request->custom_user_agent = 1; }
             for (j = colon + 1; j < bytes; j++) {
                 if ((unsigned char)headers[i][j] < 32 || (unsigned char)headers[i][j] == 127) { free(request); return PHTTP_STREAM_ARGUMENT; }
             }
@@ -344,6 +354,14 @@ static int stream_create_get(const char* url, const char** headers,
     }
     request->cancel = CreateEvent(NULL, TRUE, FALSE, NULL);
     if (request->cancel == NULL) { free(request); return PHTTP_STREAM_MEMORY; }
+    strcpy(request->method, req == NULL ? "GET" : req->method);
+    request->general_request = req != NULL;
+    if (req != NULL && req->body_bytes != 0) {
+        request->body = (unsigned char*)malloc(req->body_bytes);
+        if (request->body == NULL) { CloseHandle(request->cancel); free(request); return PHTTP_STREAM_MEMORY; }
+        memcpy(request->body, req->body, req->body_bytes);
+        request->body_bytes = req->body_bytes;
+    }
     InitializeCriticalSection(&request->lock);
     request->options = *options; request->result.size = sizeof(request->result);
     request->probe_only = probe_only;
@@ -396,6 +414,8 @@ static int stream_execute(HANDLE handle, int probe_only)
     char next_path[1024];
     char etag[256];
     char modified[128];
+    char authority[272];
+    char content_length[64];
     unsigned long identity_flags;
     char* wire;
     int port;
@@ -428,7 +448,8 @@ static int stream_execute(HANDLE handle, int probe_only)
         rc = PHTTP_STREAM_ARGUMENT;
         if (phttp_stream_url_parts(request->result.final_url, host, path, &port, &scheme) != 0) { break; }
         memset(&transport_options, 0, sizeof(transport_options));
-        transport_options.size = sizeof(transport_options); transport_options.version = PTLS_TRANSPORT_VERSION;
+        transport_options.size = sizeof(transport_options);
+        transport_options.version = request->general_request ? PTLS_TRANSPORT_VERSION_2 : PTLS_TRANSPORT_VERSION;
         transport_options.use_tls = scheme == PHTTP_SCHEME_HTTPS; transport_options.verify_peer = 1;
         transport_options.timeout_ms = request->options.timeout_ms - elapsed;
         transport_options.cancel_event = request->cancel;
@@ -437,9 +458,18 @@ static int stream_execute(HANDLE handle, int probe_only)
         wire = (char*)malloc(12288);
         rc = PHTTP_STREAM_MEMORY;
         if (wire == NULL) { break; }
-        bytes = _snprintf(wire, 12288, "GET %s HTTP/1.1\r\nHost: %s:%d\r\nConnection: close\r\n"
-                "Accept-Encoding: identity\r\nUser-Agent: " PHTTP_DEFAULT_USER_AGENT "\r\n%s\r\n",
-                path, host, port, request->request_headers);
+        if ((scheme == PHTTP_SCHEME_HTTP && port == 80) || (scheme == PHTTP_SCHEME_HTTPS && port == 443)) {
+            strcpy(authority, host);
+        } else { _snprintf(authority, sizeof(authority), "%s:%d", host, port); }
+        content_length[0] = '\0';
+        if (request->body_bytes != 0 || strcmp(request->method, "POST") == 0 ||
+                strcmp(request->method, "PUT") == 0 || strcmp(request->method, "PATCH") == 0) {
+            _snprintf(content_length, sizeof(content_length), "Content-Length: %lu\r\n", request->body_bytes);
+        }
+        bytes = _snprintf(wire, 12288, "%s %s HTTP/1.1\r\nHost: %s\r\nConnection: close\r\n"
+                "Accept-Encoding: identity\r\n%s%s%s\r\n", request->method, path, authority,
+                request->custom_user_agent ? "" : "User-Agent: " PHTTP_DEFAULT_USER_AGENT "\r\n",
+                content_length, request->request_headers);
         rc = PHTTP_STREAM_LIMIT;
         if (bytes < 0 || bytes >= 12288) { break; }
         written = 0;
@@ -450,9 +480,21 @@ static int stream_execute(HANDLE handle, int probe_only)
         }
         free(wire); wire = NULL;
         if (written != bytes) { break; }
+        written = 0;
+        while ((unsigned long)written < request->body_bytes) {
+            error = PTls_TransportWrite(reader->transport, (const char*)request->body + written,
+                    (int)request->body_bytes - written);
+            if (error <= 0) { rc = stream_transport_error(request, error); break; }
+            written += error;
+        }
+        if ((unsigned long)written != request->body_bytes) { break; }
         reader->position = reader->length = 0;
         rc = stream_headers(reader, &chunked, location);
         if (rc != PHTTP_STREAM_OK) { break; }
+        if (strcmp(request->method, "GET") != 0 && strcmp(request->method, "HEAD") != 0 &&
+                (request->result.status_code == 301 || request->result.status_code == 302)) {
+            rc = PHTTP_STREAM_UNSUPPORTED; break;
+        }
         if ((request->result.status_code == 301 || request->result.status_code == 302 ||
                 request->result.status_code == 303 || request->result.status_code == 307 ||
                 request->result.status_code == 308) && location[0] != '\0') {
@@ -463,6 +505,20 @@ static int stream_execute(HANDLE handle, int probe_only)
                     (scheme == PHTTP_SCHEME_HTTPS && next_scheme != scheme)) { break; }
             if (request->sensitive_headers && (scheme != next_scheme || port != next_port ||
                     !stream_equal(host, next_host))) { rc = PHTTP_STREAM_UNSUPPORTED; break; }
+            if (request->result.status_code == 303 && strcmp(request->method, "GET") != 0 &&
+                    strcmp(request->method, "HEAD") != 0) {
+                char* field;
+                char* end;
+                strcpy(request->method, "GET"); request->body_bytes = 0;
+                field = request->request_headers;
+                while (*field != '\0') {
+                    end = strstr(field, "\r\n");
+                    if (end == NULL) { break; }
+                    if (end - field >= 13 && stream_ci(field, "Content-Type:", 13)) {
+                        memmove(field, end + 2, strlen(end + 2) + 1);
+                    } else { field = end + 2; }
+                }
+            }
             PTls_TransportClose(reader->transport); reader->transport = NULL;
             request->result.redirect_hop++;
             strcpy(request->result.final_url, next);
@@ -476,10 +532,12 @@ static int stream_execute(HANDLE handle, int probe_only)
             break; /* error-page encoding is not a local file/sink failure */
         }
         rc = PHTTP_STREAM_UNSUPPORTED;
-        if (request->result.content_encoding[0] != '\0' &&
+        if ((!request->general_request || (strcmp(request->method, "HEAD") != 0 &&
+                request->result.status_code != 204 && request->result.status_code != 304)) &&
+                request->result.content_encoding[0] != '\0' &&
                 !stream_equal(request->result.content_encoding, "identity")) { break; }
         rc = PHTTP_STREAM_LIMIT;
-        if (!probe_only && request->result.status_code != 204 && request->result.status_code != 304 &&
+        if (!probe_only && strcmp(request->method, "HEAD") != 0 && request->result.status_code != 204 && request->result.status_code != 304 &&
                 request->result.total > request->options.body_limit) { break; }
         rc = PHTTP_STREAM_CANCELLED;
         if (stream_cancelled(request)) { break; }
@@ -491,7 +549,7 @@ static int stream_execute(HANDLE handle, int probe_only)
         }
         if (request->options.headers != NULL && request->options.headers(request->options.user_data,
                 &request->result, request->response_headers, request->response_header_bytes) != 0) { rc = PHTTP_STREAM_SINK; break; }
-        if (request->result.status_code == 204 || request->result.status_code == 304) { rc = PHTTP_STREAM_OK; }
+        if (strcmp(request->method, "HEAD") == 0 || request->result.status_code == 204 || request->result.status_code == 304) { rc = PHTTP_STREAM_OK; }
         else if (chunked) { rc = stream_chunked(reader); }
         else { rc = stream_body(reader, request->result.total, request->result.total < 0); }
         break;
@@ -509,7 +567,25 @@ done:
 }
 PHTTP_API int PHttp_StreamCreateGet(const char* url, const char** headers,
         const PHttpStreamOptions* options, HANDLE* out_request)
-{ return stream_create_get(url, headers, options, out_request, 0); }
+{ return stream_create(url, headers, options, out_request, 0, NULL); }
+PHTTP_API int PHttp_StreamCreateRequest(const PHttpStreamRequestOptions* req,
+        const PHttpStreamOptions* options, HANDLE* out_request)
+{
+    if (!phttp_stream_initialized()) { return PHTTP_STREAM_STATE; }
+    if (req == NULL || req->size != sizeof(*req) || req->version != PHTTP_STREAM_REQUEST_VERSION ||
+            req->method == NULL || req->url == NULL ||
+            ((strlen(req->url) < 7 || !stream_ci(req->url, "http://", 7)) &&
+            (strlen(req->url) < 8 || !stream_ci(req->url, "https://", 8))) ||
+            (strcmp(req->method, "GET") != 0 && strcmp(req->method, "POST") != 0 &&
+            strcmp(req->method, "PUT") != 0 && strcmp(req->method, "DELETE") != 0 &&
+            strcmp(req->method, "PATCH") != 0 && strcmp(req->method, "HEAD") != 0)) { return PHTTP_STREAM_ARGUMENT; }
+    if (req->body_bytes > PHTTP_STREAM_REQUEST_BODY_MAX_BYTES) { return PHTTP_STREAM_LIMIT; }
+    if (req->body_bytes != 0 && (req->body == NULL || strcmp(req->method, "GET") == 0 ||
+            strcmp(req->method, "HEAD") == 0)) { return PHTTP_STREAM_ARGUMENT; }
+    return stream_create(req->url, req->headers, options, out_request, 0, req);
+}
+PHTTP_API int PHttp_StreamExecute(HANDLE handle)
+{ return stream_execute(handle, 0); }
 PHTTP_API int PHttp_StreamGet(HANDLE handle)
 { return stream_execute(handle, 0); }
 static int stream_cancel(HANDLE handle, int probe_only)
@@ -564,7 +640,7 @@ static int stream_close(HANDLE handle, int probe_only)
         LeaveCriticalSection(&request->lock); return PHTTP_STREAM_STATE;
     }
     LeaveCriticalSection(&request->lock);
-    DeleteCriticalSection(&request->lock); CloseHandle(request->cancel); free(request);
+    DeleteCriticalSection(&request->lock); CloseHandle(request->cancel); free(request->body); free(request);
     return PHTTP_STREAM_OK;
 }
 PHTTP_API int PHttp_StreamClose(HANDLE handle)
@@ -578,7 +654,7 @@ PHTTP_API int PHttp_ProbeCreateGet(const char* url, const char** headers,
     memset(&stream, 0, sizeof(stream)); stream.size = sizeof(stream);
     stream.version = PHTTP_STREAM_VERSION; stream.timeout_ms = options->timeout_ms;
     stream.body_limit = 1; /* unused by header-only execution */
-    return stream_create_get(url, headers, &stream, out_request, 1);
+    return stream_create(url, headers, &stream, out_request, 1, NULL);
 }
 PHTTP_API int PHttp_ProbeGet(HANDLE handle)
 { return stream_execute(handle, 1); }

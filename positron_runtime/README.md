@@ -52,12 +52,14 @@ embedded/decoded NUL, invalid UTF-8 and nonfinite numbers are rejected.
 }
 ```
 
-`manifestVersion` and `runtimeApiVersion` must be numeric integer 1; other valid
-versions return UNSUPPORTED. Application `version` is a positive integer up to
+`manifestVersion` must be numeric integer 1; `runtimeApiVersion` must be numeric
+integer 1 or 2 (`PRuntime_ManifestGetApiVersion` / `PRuntime_DirectoryGetApiVersion`);
+other valid versions return UNSUPPORTED. Application `version` is a positive integer up to
 2147483647, not semver text or a file timestamp. `name` is 1–127 UTF-8 bytes,
 without C0/C1/DEL controls. Empty permissions/migrations arrays are valid;
-the only accepted permission is exactly `storage.sql`. Unknown permissions fail
-closed, duplicates are invalid. A requested permission is **not a grant**.
+API v1 accepts `storage.sql`, and API v2 additionally accepts `network.http`
+(`PRUNTIME_PERMISSION_HTTP`) and `clipboard.write` (`PRUNTIME_PERMISSION_CLIPBOARD`).
+Unknown permissions fail closed, duplicates are invalid. A requested permission is **not a grant**.
 
 At most sixteen migrations are accepted. Each has exactly `version` and `file`;
 schema versions are contiguous from 1, file paths cannot repeat under ASCII
@@ -362,8 +364,13 @@ Only after COMMIT does it append the allocation-free report and copy at most
 The fixed report reserve may conservatively reject a near-limit row payload.
 
 The host must schedule copied requests/results, never call this on UI or move
-live storage/Core/Browser/JS handles to another thread. Use the explicit queue
-below for asynchronous delivery; this worker entry alone does not make a web page trusted.
+live storage/Core/Browser/JS handles to another thread. For Runtime API v2,
+additive `PRuntime_StorageExecuteJsonEx` raises the request/result JSON envelope
+to 65536 bytes (using UTF-8 codepoint-safe chunked scalar encoding on top of
+`PDb_ExecuteRestrictedEx`), and `PRuntime_ServiceQueueCreateEx` /
+`PRuntime_ServiceQueueTakeResultEx` allocate per-slot payloads on demand without
+idle 64 KiB slot waste. Use the explicit queue below for asynchronous delivery;
+this worker entry alone does not make a web page trusted.
 
 ## Bounded page SQL service queue
 

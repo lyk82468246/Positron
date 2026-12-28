@@ -31,7 +31,7 @@ Browser JavaScript is disabled by default. Standalone `positron_script.dll` and 
 | `positron_json.dll` | Bounded cJSON opaque-handle wrapper | `PJson_Parse`, accessors, `PJson_Free` |
 | `positron_db.dll` | SQLite local database, versioned migrations, outbox, and REST row-level sync state | `PDb_OpenUtf8`, `PDb_ApplyMigration`, `PDb_SyncBuildRequest`, `PDb_SyncApplyResponse` |
 | `positron_archive.dll` | Bounded miniz ZIP inspection, CRC verification, STORE/DEFLATE reading, and archive creation | `PArchive_Open/Read`, `PArchive_WriterCreate/Add/Finish` ([README](positron_archive/README.md)) |
-| `positron_runtime.dll` | Pure-resource (`app://`) manifest metadata, dev-directory / isolated SQL, and read-only installed resource verification | `PRuntime_ManifestCreate`, `PRuntime_PrepareRevision/OpenInstalled` ([README](positron_runtime/README.md)) |
+| `positron_runtime.dll` | Pure-resource (`app://`) manifest metadata, dev-directory / isolated SQL (v1/v2 permissions & service queues), and read-only installed resource verification | `PRuntime_ManifestCreate`, `PRuntime_PrepareRevision/OpenInstalled` ([README](positron_runtime/README.md)) |
 | `positron_media.dll` | Bounded FFmpeg software media decoding, device probing, and host-clock pumping | `pm_probe`, `pm_open`, `pm_pump`, `pm_close` |
 | `positron_http.dll` | TLS-backed HTTP/1.1 GET/POST, streaming download preflight, and URL reference resolution | `PHttp_Init`, `PHttp_GetEx`, `PHttp_PostEx` |
 | `positron_image.dll` | Bitmap and SVG decoding, drawing, and encoding (libjpeg-turbo, libsvgtiny/NanoSVG, WM Imaging) | `PImage_CreateBitmapFromMemory`, `PImage_DrawBitmap` |
@@ -96,6 +96,7 @@ For INI modes, automated vs. manual verification, and nightly ZIP (`positron-nig
 | `positron_cab/` | VS2008 Smart Device CAB deployment project |
 | `assets/` | Official icons (`assets/icons/`: Positron & `.pxi` SVG/ICO) and bundled fonts (`assets/fonts/`) |
 | `test_host/` | Regression harness, device fixtures, and example consumer |
+| `positron_app/examples/` | Pure-resource `.pxi` app examples ([`notes`](positron_app/examples/notes/README.md) v1, [`chatbox`](positron_app/examples/chatbox/README.md) v2) |
 | `samples/` | Standalone DLL consumer examples |
 | `compat/` | WinCE / VS2008 missing CRT and C99 compatibility shims |
 | `netsurf-all-3.11/` | Pinned NetSurf and supporting library sources |

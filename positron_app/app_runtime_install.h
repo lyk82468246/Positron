@@ -15,6 +15,8 @@ int AppRuntimeInstall_Open(AppRuntimePlatform *platform,AppSettingsStore *store,
         AppRuntimeInstall **output);
 int AppRuntimeInstall_Action(AppRuntimeInstall *install); /* 0 ready; otherwise confirmation action */
 unsigned long AppRuntimeInstall_CurrentVersion(AppRuntimeInstall *install);
+unsigned int AppRuntimeInstall_ApiVersion(AppRuntimeInstall *install);
+unsigned long AppRuntimeInstall_GrantedPermissions(AppRuntimeInstall *install);
 int AppRuntimeInstall_CopyMetadata(AppRuntimeInstall *install,PRuntimeManifestInfo *info,
         char *manifest,unsigned int capacity,unsigned int *bytes);
 int AppRuntimeInstall_Confirm(AppRuntimeInstall *install);

@@ -17,6 +17,7 @@ IDI_PXI_ICON ICON "../assets/icons/pxi.ico"
 LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
 
 IDR_APP_RUNTIME_SDK RCDATA "resources/positron-sdk-v1.js"
+IDR_APP_RUNTIME_SDK_V2 RCDATA "resources/positron-sdk-v2.js"
 
 IDR_APP_MENUBAR_EN RCDATA
 BEGIN
@@ -146,6 +147,13 @@ BEGIN
     IDS_STATUS_DPAD_FOCUS_EN "Focus mode (Back: Scroll | 3x: Exit)"
     IDS_STATUS_DPAD_SCROLL_EN "Scroll mode (Back: Focus | 3x: Exit)"
     IDS_STATUS_BACK_EXIT_EN "Press Back once more to exit"
+    IDS_RUNTIME_V2_CONFIRM_EN "%s\nID: %s\nVersion: %lu\n\nRun this development directory with JavaScript and the declared capabilities below? Publisher not verified. Only run applications you trust."
+    IDS_INSTALL_V2_CONFIRM_EN "%s\nID: %s\nVersion: %lu\n\nInstall this application with JavaScript and the declared capabilities below? Publisher not verified. Only install applications you trust. Normal starts will not ask again."
+    IDS_INSTALL_V2_RECOVER_EN "%s\nID: %s\nVersion: %lu\n\nComplete this unfinished installation? Existing data is kept. Publisher not verified. Its JavaScript code will receive the declared capabilities below."
+    IDS_UPDATE_V2_CONFIRM_EN "%s\nID: %s\nNew version: %lu (installed: %lu)\n\nUpdate this application? Publisher not verified. New JavaScript code will receive the declared capabilities below. Only update from sources you trust."
+    IDS_CAPABILITY_SQL_EN "\n- storage.sql: Read and change an isolated SQL database; declared migrations may change saved data"
+    IDS_CAPABILITY_HTTP_EN "\n- network.http: Access external HTTP/HTTPS networks"
+    IDS_CAPABILITY_CLIPBOARD_EN "\n- clipboard.write: Write text to the system clipboard"
 END
 
 /* UTF-8 templates are embedded; dynamic sections are filled by the EXE. */
@@ -288,6 +296,13 @@ BEGIN
     IDS_STATUS_DPAD_FOCUS_ZH "焦点模式（返回切滚动 | 连按3次退出）"
     IDS_STATUS_DPAD_SCROLL_ZH "滚动模式（返回切焦点 | 连按3次退出）"
     IDS_STATUS_BACK_EXIT_ZH "再按 1 次返回键退出"
+    IDS_RUNTIME_V2_CONFIRM_ZH "%s\nID: %s\n版本：%lu\n\n启用 JavaScript 和下列声明的能力运行此开发目录？发布者未验证，请只运行信任的应用。"
+    IDS_INSTALL_V2_CONFIRM_ZH "%s\nID: %s\n版本：%lu\n\n安装此应用并授予 JavaScript 和下列声明的能力？发布者未验证，请只安装信任的应用。安装后正常启动不再询问。"
+    IDS_INSTALL_V2_RECOVER_ZH "%s\nID: %s\n版本：%lu\n\n继续完成未完成的安装？保留现有数据。发布者未验证，应用的 JavaScript 代码将获得下列声明的能力。"
+    IDS_UPDATE_V2_CONFIRM_ZH "%s\nID: %s\n新版本：%lu（已安装：%lu）\n\n更新此应用？发布者未验证。新的 JavaScript 代码将获得下列声明的能力。请仅使用可信来源的更新。"
+    IDS_CAPABILITY_SQL_ZH "\n- storage.sql：读取和修改隔离的 SQL 数据库，声明的迁移可能修改保存的数据"
+    IDS_CAPABILITY_HTTP_ZH "\n- network.http：访问外部 HTTP/HTTPS 网络"
+    IDS_CAPABILITY_CLIPBOARD_ZH "\n- clipboard.write：向系统剪贴板写入文本"
 END
 
 IDR_APP_WELCOME_ZH RCDATA "resources/zh-CN/welcome.html"

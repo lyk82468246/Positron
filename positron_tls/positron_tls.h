@@ -27,6 +27,8 @@ extern "C" {
 /* Additive bounded transport used by streaming protocol adapters. Legacy
  * PTls_Connect/Read/Write behavior and ABI are unchanged. */
 #define PTLS_TRANSPORT_VERSION 1
+#define PTLS_TRANSPORT_VERSION_2 2
+#define PTLS_TRANSPORT_MAX_TIMEOUT_MS 300000UL
 #define PTLS_TRANSPORT_OK 0
 #define PTLS_TRANSPORT_ARGUMENT -1
 #define PTLS_TRANSPORT_CANCELLED -2
@@ -42,7 +44,7 @@ typedef struct PTlsTransportOptions {
     unsigned long version;
     int use_tls;       /* 0 raw TCP for protocol adapters; 1 TLS. */
     int verify_peer;   /* TLS: 1 chain + hostname, 0 diagnostics only. */
-    unsigned long timeout_ms; /* whole connection lifetime, 1..120000. */
+    unsigned long timeout_ms; /* lifetime: v1 1..120000, v2 1..300000. */
     HANDLE cancel_event; /* borrowed manual-reset event; NULL allowed. */
 } PTlsTransportOptions;
 

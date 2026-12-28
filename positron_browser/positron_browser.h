@@ -2772,6 +2772,31 @@ typedef struct PBrowserServiceOptions {
     PBrowserServiceCancelFn cancel;
     void *pw;
 } PBrowserServiceOptions;
+#define PBROWSER_SERVICE_VERSION_2 2UL
+#define PBROWSER_SERVICE_V2_JSON_MAX_BYTES (256UL * 1024UL)
+#define PBROWSER_SERVICE_MAX_QUEUED_EVENTS 32UL
+typedef struct PBrowserServiceOptionsEx {
+    unsigned long size;
+    unsigned long version; /* PBROWSER_SERVICE_VERSION_2 */
+    unsigned long tab_id;
+    unsigned long page_generation;
+    unsigned long method_count;
+    const char *const *methods;
+    PBrowserServiceSubmitFn submit;
+    PBrowserServiceCancelFn cancel;
+    void *pw;
+    unsigned long max_request_json_bytes;  /* 1..256 KiB */
+    unsigned long max_response_json_bytes; /* 1..256 KiB */
+    unsigned long max_queued_events;       /* 0..32 */
+} PBrowserServiceOptionsEx;
+/* Same owner-thread, non-reentrant and one-registration rules as v1.
+ * Payloads are copied only while queued; events do not consume the token.
+ * Pump accepts 1..(16 + max_queued_events), ordered with completions. */
+PBROWSER_API int PBrowser_ScriptSessionRegisterServicesEx(HANDLE hSession,
+        const PBrowserServiceOptionsEx *options);
+PBROWSER_API int PBrowser_ScriptSessionEmitServiceEvent(HANDLE hSession,
+        const PBrowserServiceToken *token, const char *event_json,
+        unsigned long event_bytes);
 /* These entries return PBROWSER_* codes, unlike the legacy Script wrappers.
  * Script installation/delivery failure returns PBROWSER_ERROR_STATE;
  * GetError gives runtime detail. Outputs untouched on invalid arguments.

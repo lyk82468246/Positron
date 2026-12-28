@@ -166,6 +166,10 @@ static int directory_fixture_init(DirectoryFixture* f, DWORD pid)
     count = GetModuleFileNameW(NULL, module, MAX_PATH);
     if (!count || count >= MAX_PATH - 50) return 0;
     slash = wcsrchr(module, L'\\'); if (!slash) return 0; *slash = 0;
+#ifndef _WIN32_WCE
+    /* Keep the CE rooted native-path contract on the fixture's current drive. */
+    if (module[1] == L':') memmove(module, module + 2, (wcslen(module + 2) + 1) * sizeof(WCHAR));
+#endif
     wsprintfW(f->outer, L"%s\\runtime-%lu", module, pid);
     wsprintfW(f->root, L"%s\\\x4e2d\x6587", f->outer);
     return WideCharToMultiByte(CP_UTF8, 0, f->root, -1, f->canonical, sizeof(f->canonical), NULL, NULL) > 0;
@@ -354,7 +358,10 @@ BOOL test1365_runtime_directory_contract(void)
     PRuntimeResourceReference resource;
     PRuntimeResourceReference before;
     WCHAR module[MAX_PATH];
-    WCHAR command[128];
+    WCHAR command[MAX_PATH + 128];
+#ifndef _WIN32_WCE
+    STARTUPINFOW startup;
+#endif
     PROCESS_INFORMATION process;
     HANDLE thread;
     DWORD exit_code;
@@ -409,7 +416,13 @@ BOOL test1365_runtime_directory_contract(void)
     RUNTIME_VERIFY(PRuntime_DirectoryClose(&other.instance) == PRUNTIME_OK && other.opens == other.closes &&
         other.allocations == other.releases && other.locks == other.unlocks, "second root complete release");
     GetModuleFileNameW(NULL, module, MAX_PATH); wsprintfW(command, L"--runtime-directory-probe %lu", GetCurrentProcessId());
+#ifdef _WIN32_WCE
     RUNTIME_VERIFY(CreateProcessW(module, command, NULL, NULL, FALSE, 0, NULL, NULL, NULL, &process), "cross-process lock probe start");
+#else
+    memset(&startup, 0, sizeof(startup)); startup.cb = sizeof(startup);
+    wsprintfW(command, L"\"%s\" --runtime-directory-probe %lu", module, GetCurrentProcessId());
+    RUNTIME_VERIFY(CreateProcessW(module, command, NULL, NULL, FALSE, 0, NULL, NULL, &startup, &process), "cross-process lock probe start");
+#endif
     RUNTIME_VERIFY(WaitForSingleObject(process.hProcess, 10000) == WAIT_OBJECT_0 && GetExitCodeProcess(process.hProcess, &exit_code) &&
         exit_code == 0, "cross-process duplicate rejected by Runtime");
     CloseHandle(process.hThread); CloseHandle(process.hProcess); memset(&process, 0, sizeof(process));

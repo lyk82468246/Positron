@@ -99,13 +99,15 @@ this contract does not authenticate a manifest or establish a malicious-code
 sandbox. Unknown/unavailable functions fail rather than extending the allowlist.
 
 Limits are 2048 UTF-8 SQL bytes per statement, 16 exact-index binds, 16 columns,
-16 total result rows and 4096 aggregate result-text bytes. QUERY must be readonly;
+16 total result rows and 4096 aggregate result-text bytes in v1 (`PDb_ExecuteRestricted()`),
+or up to 65536 bytes per bound/aggregate result text in additive `PDb_ExecuteRestrictedEx()`
+(`PDB_RESTRICTED_VERSION_2`). QUERY must be readonly;
 EXECUTE must not return columns, so DML RETURNING is rejected. NULL, int64,
 finite real and length-delimited UTF-8 text are supported; BLOB/nonfinite results
-are unsupported. A bound text value is limited to 4096 bytes. SQL cannot contain
+are unsupported. A bound text value is limited to 4096 bytes in v1 (65536 in v2). SQL cannot contain
 embedded NUL or extra statements; trailing whitespace is allowed. Nothing is
-silently truncated. Runtime must separately enforce its 4096-byte request/result
-JSON limit, preserve int64 as typed decimal strings and reject JSON overflow.
+silently truncated. Runtime must separately enforce its request/result
+JSON limit (4096 bytes in v1, 65536 bytes in v2), preserve int64 as typed decimal strings and reject JSON overflow.
 
 The shared work budget is 100–1000000 in multiples of 100. Each statement reserves
 100 units for a partial checkpoint; further SQLite progress checkpoints charge
@@ -183,8 +185,8 @@ The v1 schema subset is main-database CREATE TABLE without AS SELECT, CREATE
 INDEX (including ordinary UNIQUE constraints), and ordinary INSERT/UPDATE/DELETE
 with allowed subqueries. SQLite authorizer events admit the operation, not SQL
 keyword matching. Engine catalog maintenance is accepted only for admitted
-CREATE statements; author catalog DML/query and `__pdb_`/`sqlite_` access are
-rejected. ALTER/DROP, views, triggers, virtual/temporary tables, PRAGMA,
+CREATE statements (including implicit `sqlite_sequence` creation for `CREATE TABLE ... AUTOINCREMENT`);
+author catalog DML/query and direct `__pdb_`/`sqlite_` access remain rejected. ALTER/DROP, views, triggers, virtual/temporary tables, PRAGMA,
 attachments, host transaction/savepoint control, maintenance, extension loading,
 binds and result-producing SQL are not part of this profile. Unpreparable or
 unadmitted SQL returns SQL_REJECTED. Existing trusted schema is also checked

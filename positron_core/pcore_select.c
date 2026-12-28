@@ -8845,11 +8845,11 @@ static int pcore_relation_attribute_field(dom_element *element,
 /* HTML serialization is a read-only Core projection.  Keep the complete
  * traversal here so id-less descendants do not depend on the Browser's
  * id-addressed wrapper cache. */
-#define PCORE_HTML_SERIALIZE_MAX_BYTES 16384
-#define PCORE_HTML_SERIALIZE_MAX_NODES 256U
+#define PCORE_HTML_SERIALIZE_MAX_BYTES PCORE_NODE_HTML_MUTATION_MAX_BYTES
+#define PCORE_HTML_SERIALIZE_MAX_NODES PCORE_NODE_HTML_MUTATION_MAX_NODES
 #define PCORE_HTML_SERIALIZE_MAX_DEPTH 64U
 #define PCORE_HTML_SERIALIZE_MAX_ATTRIBUTES 64U
-#define PCORE_HTML_SERIALIZE_MAX_CHILDREN 64U
+#define PCORE_HTML_SERIALIZE_MAX_CHILDREN PCORE_NODE_HTML_MUTATION_MAX_CHILDREN
 
 typedef struct pcore_html_serialize_state {
     char *value;
@@ -12144,7 +12144,7 @@ PCORE_API int PCore_NodeInsertHTMLAfterScriptByIndex(HANDLE hDoc,
         return 1;
     }
     length = strlen(html);
-    if (length > PCORE_NODE_HTML_MUTATION_MAX_BYTES ||
+    if (length > 16384U ||
             !pcore_contenteditable_utf8_valid(html)) {
         return 3;
     }

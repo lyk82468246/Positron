@@ -125,7 +125,7 @@ PJSON_API int PJson_ParseEx(const char* json, unsigned int bytes,
     cJSON* root;
     if (json == NULL || outRoot == NULL || limits == NULL || bytes == 0 ||
             limits->size != sizeof(*limits) || limits->version != PJSON_PARSE_VERSION ||
-            limits->max_bytes < 1 || limits->max_bytes > 65536 || limits->max_depth < 1 ||
+            limits->max_bytes < 1 || limits->max_bytes > 262144 || limits->max_depth < 1 ||
             limits->max_depth > 16 || limits->max_tokens < 1 || limits->max_tokens > 1024) return PJSON_PARSE_ARGUMENT;
     if (bytes > limits->max_bytes) return PJSON_PARSE_LIMIT;
     if (!json_utf8(json, bytes) || (bytes >= 3 && !memcmp(json, "\xef\xbb\xbf", 3))) return PJSON_PARSE_INVALID;

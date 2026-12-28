@@ -28,6 +28,7 @@ static void app_runtime_storage_debug(int result,
 struct AppRuntimePage {
     AppRuntimeApp *app;
     PRuntimeServiceQueueOptions options;
+    PRuntimeServiceQueueOptionsEx options_ex;
     PRuntimeServiceQueueHandle queue;
     LONG state; /* 0 free, 1 creating, 2 ready, -1 failed */
     LONG released;
@@ -47,6 +48,8 @@ struct AppRuntimeApp {
     int kind;
     int installation_action;
     unsigned long current_version;
+    unsigned int api_version;
+    unsigned long granted_permissions;
     AppSettingsStore *store;
     char directory[1024];
     /* Published once before state OPEN, immutable thereafter. */
@@ -107,8 +110,10 @@ static int app_runtime_app_pages(AppRuntimeApp *app, PRuntimeStorageHandle stora
         }
         busy = 1;
         if (state == 1) {
-            if (PRuntime_ServiceQueueCreate(storage, &page->options,
-                    &page->queue) == PRUNTIME_OK)
+            rc = app->api_version >= 2 ?
+                    PRuntime_ServiceQueueCreateEx(storage, &page->options_ex, &page->queue) :
+                    PRuntime_ServiceQueueCreate(storage, &page->options, &page->queue);
+            if (rc == PRUNTIME_OK)
                 InterlockedExchange(&page->state, 2);
             else InterlockedExchange(&page->state, -1);
         } else if (state == 2 && !app_runtime_app_cancelled(app)) {
@@ -154,6 +159,8 @@ static DWORD WINAPI app_runtime_app_worker(void *parameter)
                     sizeof(app->manifest),&app->manifest_bytes);
             app->installation_action=AppRuntimeInstall_Action(installed);
             app->current_version=AppRuntimeInstall_CurrentVersion(installed);
+            app->api_version=AppRuntimeInstall_ApiVersion(installed);
+            app->granted_permissions=AppRuntimeInstall_GrantedPermissions(installed);
             if(!app->installation_action) storage=AppRuntimeInstall_TakeStorage(installed);
         }
     } else if (rc == PRUNTIME_OK) {
@@ -163,6 +170,7 @@ static DWORD WINAPI app_runtime_app_worker(void *parameter)
         app->info.size = sizeof(app->info);
         app->info.version = PRUNTIME_VERSION;
         if (rc == PRUNTIME_OK) rc = PRuntime_DirectoryGetInfo(directory, &app->info);
+        if (rc == PRUNTIME_OK) rc = PRuntime_DirectoryGetApiVersion(directory, &app->api_version);
         resolved.size = sizeof(resolved);
         resolved.version = PRUNTIME_VERSION;
         if (rc == PRUNTIME_OK) rc = PRuntime_DirectoryReadResource(directory,
@@ -191,9 +199,17 @@ static DWORD WINAPI app_runtime_app_worker(void *parameter)
         if (InterlockedExchange(&app->grant_requested, 0)) {
             if(installed) {
                 rc=AppRuntimeInstall_Confirm(installed);
-                if(rc==PRUNTIME_OK) { storage=AppRuntimeInstall_TakeStorage(installed); app->installation_action=0; }
+                if(rc==PRUNTIME_OK) {
+                    storage=AppRuntimeInstall_TakeStorage(installed); app->installation_action=0;
+                    app->api_version=AppRuntimeInstall_ApiVersion(installed);
+                    app->granted_permissions=AppRuntimeInstall_GrantedPermissions(installed);
+                }
                 app->result=rc;
                 InterlockedExchange(&app->state,rc==PRUNTIME_OK ? APP_RUNTIME_READY : APP_RUNTIME_FAILED);
+            } else {
+            if (!(app->info.requested_permissions & PRUNTIME_PERMISSION_SQL)) {
+                app->granted_permissions = app->info.requested_permissions;
+                InterlockedExchange(&app->state, APP_RUNTIME_READY);
             } else {
             memset(&storage_options, 0, sizeof(storage_options));
             storage_options.size = sizeof(storage_options);
@@ -219,8 +235,10 @@ static DWORD WINAPI app_runtime_app_worker(void *parameter)
                     &storage_provider, &storage, NULL);
 #endif
             app->result = rc;
+            if (rc == PRUNTIME_OK) app->granted_permissions = app->info.requested_permissions;
             InterlockedExchange(&app->state, rc == PRUNTIME_OK ?
                     APP_RUNTIME_READY : APP_RUNTIME_FAILED);
+            }
             }
         }
         /* Producer holds serial until complete. Events publish both the
@@ -336,13 +354,34 @@ int AppRuntimeApp_Result(AppRuntimeApp *app)
 
 int AppRuntimeApp_GrantSql(AppRuntimeApp *app)
 {
+    return AppRuntimeApp_GrantPermissions(app);
+}
+
+int AppRuntimeApp_GrantPermissions(AppRuntimeApp *app)
+{
     if (app == NULL || app->ui_thread != GetCurrentThreadId() || !app->accepted ||
             app->stopping || AppRuntimeApp_State(app) != APP_RUNTIME_OPEN ||
-            app->info.requested_permissions != PRUNTIME_PERMISSION_SQL) return 1;
+            !app->info.requested_permissions) return 1;
     InterlockedExchange(&app->state, APP_RUNTIME_STORAGE_OPENING);
     InterlockedExchange(&app->grant_requested, 1);
     SetEvent(app->wake);
     return 0;
+}
+
+unsigned int AppRuntimeApp_ApiVersion(AppRuntimeApp *app)
+{
+    return app != NULL && app->accepted ? app->api_version : 0;
+}
+
+unsigned long AppRuntimeApp_GrantedPermissions(AppRuntimeApp *app)
+{
+    return app != NULL && app->accepted && !app_runtime_app_cancelled(app) &&
+            AppRuntimeApp_State(app) == APP_RUNTIME_READY ? app->granted_permissions : 0;
+}
+
+int AppRuntimeApp_HasServices(AppRuntimeApp *app)
+{
+    return AppRuntimeApp_GrantedPermissions(app) != 0;
 }
 
 int AppRuntimeApp_InstallationAction(AppRuntimeApp *app)
@@ -515,6 +554,12 @@ AppRuntimePage *AppRuntimeApp_BeginPage(AppRuntimeApp *app,
         page->options.tab_id = tab_id;
         page->options.page_generation = generation;
         page->options.delivery_thread_id = app->ui_thread;
+        page->options_ex.size = sizeof(page->options_ex);
+        page->options_ex.version = PRUNTIME_SERVICE_QUEUE_EX_VERSION;
+        page->options_ex.tab_id = tab_id;
+        page->options_ex.page_generation = generation;
+        page->options_ex.delivery_thread_id = app->ui_thread;
+        page->options_ex.max_json_bytes = PRUNTIME_SERVICE_V2_JSON_BYTES;
         page->queue = NULL;
         InterlockedExchange(&page->released, 0);
         InterlockedExchange(&page->state, 1);
@@ -553,6 +598,13 @@ int AppRuntimePage_Take(AppRuntimePage *page, PRuntimeServiceResult *result)
 {
     return AppRuntimePage_Ready(page) == 1 ?
             PRuntime_ServiceQueueTakeResult(page->queue, result) : PRUNTIME_STATE;
+}
+
+int AppRuntimePage_TakeEx(AppRuntimePage *page, PRuntimeServiceResultHeader *header,
+        char *json_buf, unsigned int json_cap)
+{
+    return AppRuntimePage_Ready(page) == 1 ?
+            PRuntime_ServiceQueueTakeResultEx(page->queue, header, json_buf, json_cap) : PRUNTIME_STATE;
 }
 
 void AppRuntimePage_Cancel(AppRuntimePage *page, unsigned long bridge, unsigned long request)

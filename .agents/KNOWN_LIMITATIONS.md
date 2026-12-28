@@ -30,9 +30,7 @@
 - HTTP 完整正文已有 gzip/Keep-Alive 与显式 Cookie jar；HTTP/2/3、缓存、Cookie 持久化、完整公共后缀数据及 EXE 会话接线待完成。流式入口不消费 jar；旧 Browser Cookie 仅内存。
 - URL reference resolver 是保守的 HTTP(S) 子集，不是完整 WHATWG URL 实现；userinfo、IPv6、非 HTTP(S) scheme 和异常 authority 会 fail closed。
 - 真实网络测试仍受设备时钟、DNS、TLS、代理和外部站点变化影响，离线契约不能替代网络哨兵。
-- 流式 GET 仅直连 IPv4 TCP/TLS、identity Content-Encoding 和有界 ASCII/UTF-8 headers；
-  无 WinInet 代理/cache、Range、stream POST、压缩或完整文件名编码解释。完整正文上限
-  4 MiB（≥64 KiB 走 `0x42000000+` 池），stream 1 GiB；EXE 预算见应用数据设计。
+- 流式请求（`StreamGet` 及 `PHttp_StreamCreateRequest` 六方法/256 KiB 正文/300 s 超时）仅直连 IPv4 TCP/TLS、identity Content-Encoding 和有界 ASCII/UTF-8 headers；无 WinInet 代理/cache、Range、压缩或完整文件名编码解释。完整正文上限 4 MiB（≥64 KiB 走 `0x42000000+` 池），stream 1 GiB；EXE 预算见应用数据设计。
 - 新 transport 的取消/期限控制非阻塞 I/O 等待，不实时抢占 TLS crypto 或宿主 callback。
   同步 OS DNS 被最多四个复制数据 job 隔离，取消可返回但 OS job 不保证已结束；饱和返回
   LIMIT。四项长期挂起/saturation、真实慢 DNS 与低资源峰值仍需专门门，不能从一次取消
@@ -51,6 +49,7 @@ ZIP 仅有界 STORE/DEFLATE；PXI 首装与 HTTP 完整正文 gzip 已接线。
 ## 纯资源应用 Runtime
 
 - 首装限 revision1；更新限同 schema/权限。安全回收仅删无引用且 `.ownership` 完整的 `apps\pxi-*`，旧无清单目录保留。
+- Runtime API v2（`network.http` 流式 SSE、`clipboard.write`、64 KiB SQL 封装）与 `positron_app/examples/chatbox` 示例已过四配置与 Win32 E2E，但尚待 WM6/CE5 设备门；ChatBox 的 API 密钥明文存于应用隔离 SQLite，不提供系统安全密钥库，真实远端服务、触摸/SIP/旋转仍需真机验收。
 
 ## HTML、CSS 与布局
 
@@ -567,52 +566,7 @@ ZIP 仅有界 STORE/DEFLATE；PXI 首装与 HTTP 完整正文 gzip 已接线。
 - TEST1189–1192 覆盖 output/object/img 的有限 form-owner、labels/metadata 与
   successful-control 排除；不创建 plugin/替代内容窗口，也不覆盖完整资源行为或 native
   表单视觉。
-- TEST1193 是离线的 Core/Browser `HTMLImageElement` 元数据与资源状态夹具，无新增立即
-  人工风险；自动门证明 `document.images` snapshot、attribute/boolean/尺寸属性边界、
-  非 `img` fail-closed，以及成功 SVG、终态 fetch failure、无 source 和仅 `srcset` 的
-  `naturalWidth`/`naturalHeight`/`complete` 投影，并确认 retained decode 后才暴露自然
-  尺寸。该门不覆盖后续 TEST1196 的密度选择、绝对 URL、CORS/referrer、完整 loading
-  策略或 native 图像视觉；这些仍是未来能力或人工观察范围。
-- TEST1194 是离线的 Browser `HTMLImageElement.decode()` 与宿主终态事件夹具，无新增立即
-  人工风险；自动门证明无 source/成功/失败/source mutation/teardown 的 Promise 结果、
-  `EncodingError`/`AbortError` 分类、Core relation 就绪门、trusted 非冒泡不可取消的
-  `load`/`error`、重复通知幂等以及过时/相反/缺失目标的 fail-closed。该桥不实现
-  绝对 URL、CORS/referrer、完整 loading 策略或 native 图像视觉；宿主仍负责
-  fetch/decode/layout、终态通知和 microtask 调度，候选选择由 Core 统一执行。
-- TEST1195 是离线的 Core image-map 命中夹具，无新增立即人工风险；自动门证明已布局
-  `<img usemap>` 最多解析 64 个 linked `<area>` 和 64 个坐标，支持
-  `default`/`rect`/`circle`/`poly`，并验证自然坐标缩放、malformed/nohref fail-closed、
-  area 链接 metadata/几何、active/hover 状态、area→map 事件冒泡以及 Browser
-  `isTrusted`/`trusted` 字段一致。transforms、完整 HTML image-map 算法、pointer/touch
-  手势和 native 图像视觉仍未实现。
-- TEST1196 是离线的 Core/Browser `srcset` 密度选择夹具，无新增立即人工风险；自动门证明
-  两个 DPI 下的最小足够密度/最高候选、`currentSrc` 与 Core fetch/layout/cache/natural
-  size/`complete` 一致、缓存重扫不重复抓取，以及无 `src`、混合 `w`/`x` 和畸形密度
-  的回退或 fail-closed。不同密度资源的真实视觉、绝对 URL、CORS/referrer、完整 loading
-  策略、自动图像事件和 native 图像视觉仍未实现或需人工观察。
-- TEST1197 是离线的 Core/Browser `srcset` 宽度选择夹具，无新增立即人工风险；自动门证明
-  `w` 候选按 `sizes` 的 px/vw/vh 长度和单一 min/max-width 条件选择，在 240/480 CSS
-视口下与 Core fetch/cache/layout/currentSrc/natural-size 一致；无 `sizes`、畸形 `sizes`
-和混合 descriptor 安全回退。复杂媒体条件、绝对 URL、CORS/referrer、完整 loading、
-动态网络切换、旋转和不同密度资源的真实视觉仍未实现或需人工观察。
-- TEST1198 覆盖 Core/Browser 的有界 `<picture><source>` 选择：最多 16 层祖先、8 个
-  preceding source 和 64 个 direct-child 节点按文档顺序过滤 media/type，再复用 source
-  的 `srcset`/`sizes` 选择；unsupported/malformed source 回退到后续 source 或 img
-  候选，240/480 CSS 视口下的 `currentSrc`、fetch/cache/layout/natural-size 保持一致。
-  完整媒体查询、绝对 URL、CORS/referrer、loading 策略和 native 图像视觉仍未实现或需
-  人工观察；source mutation 的生命周期通知由 TEST1199 覆盖。
-- TEST1200 覆盖脚本图片来源 mutation 的可选 typed callback：`img.sizes`、source 的
-  `media`/`type`/`srcset`/`sizes` 以及 set/remove attribute 都产生正确的 id、kind、
-attribute 和 removed 元数据；重复注册、native-function 数量不变、不一致 metadata
-fail closed 和注销后的静默均已自动断言。该门不执行自动资源替换，也不覆盖通用动态 DOM
-  插入/删除（TEST1201、TEST1214–1216 仅覆盖有界 removal 路径）、完整 loading、
-  视觉或触摸/SIP 风险。
-- TEST1300 覆盖 generation-aware image source replacement：source A→B→A 时旧
-  `decode()` 以 `EncodingError` 退休，Core 选出的 `currentSrc` 仍是唯一真值；旧
-  generation、缺失 generation 的 legacy event 和相反终态均被拒绝，失败候选只接受匹配
-  generation 的 `error`。夹具使用带 id 的 `<picture>`/`<img>` 关系；匿名或不可寻址的
-  source 关系仍按上述 fail-closed 限制处理。该门不增加自动 fetch/decode/layout/paint，
-  也不覆盖绝对 URL、CORS/referrer、完整 loading 策略或 native 图像视觉。
+- TEST1193–1200 与 TEST1300 覆盖离线 Core/Browser `HTMLImageElement` 元数据、`decode()`/`load`/`error`、image-map、`srcset` 密度/宽度、`<picture><source>`、图片来源 mutation 回调及 generation-aware replacement 合同（每 session 64 项映射/pending 上限，详见 `docs/TESTING.md`）；均不证明绝对 URL、CORS/referrer、完整媒体查询、自动抓取或真实设备视觉。
 - Core multipart 与 Browser FormData/URLSearchParams 的预算/失败回归见
   [测试合同](../docs/TESTING.md)；公共对象与 wire 边界见上文“DOM、表单与事件”。它们不证明
   File/Blob→Core snapshot、权限、网络发送或 native 视觉；HTTP 流式 GET 不改变 multipart

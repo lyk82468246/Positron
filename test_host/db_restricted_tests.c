@@ -275,6 +275,9 @@ BOOL test1366_db_migration_contract(void)
         "CREATE TABLE __PDB_secret(x)", "CREATE INDEX __PDB_idx ON notes(body)",
         "CREATE INDEX steal ON __pdb_meta(value)", "SELECT * FROM __pdb_meta",
         "INSERT INTO sqlite_master(type,name) VALUES('table','stolen')",
+        "SELECT * FROM sqlite_sequence", "INSERT INTO sqlite_sequence VALUES('notes',999)",
+        "UPDATE sqlite_sequence SET seq=999", "DELETE FROM sqlite_sequence",
+        "CREATE TABLE sqlite_sequence(name,seq)",
         "CREATE TABLE leak AS SELECT rowid FROM sqlite_master", "SELECT rowid FROM sqlite_master",
         "CREATE TABLE copy AS SELECT 1", "SELECT 1", "INSERT INTO notes VALUES(98,'x') RETURNING id",
         "CREATE TEMP TABLE t(x)", "ATTACH ':memory:' AS extra", "DETACH main", "PRAGMA user_version=1",
@@ -307,10 +310,10 @@ BOOL test1366_db_migration_contract(void)
     REQUIRE(PDb_OpenUtf8(":memory:", PDB_OPEN_LOCAL_FULL_SQL, &db) == PDB_OK, "migration local connection");
     f.db = db; version = -91;
     REQUIRE(PDb_GetMigrationVersion(db, &version) == PDB_OK && version == 0, "missing schema version is zero");
-    REQUIRE(migration_run(db, 0, 1, "/* schema */CREATE TABLE notes(id INTEGER PRIMARY KEY,body TEXT UNIQUE);"
+    REQUIRE(migration_run(db, 0, 1, "/* schema */CREATE TABLE notes(id INTEGER PRIMARY KEY AUTOINCREMENT,body TEXT UNIQUE);"
         "CREATE TABLE tags(name TEXT PRIMARY KEY);CREATE INDEX notes_id ON notes(id);INSERT INTO notes VALUES(1,'first'); -- end\n",
         &options, &report, PDB_OK) && report.statement_count == 4 && report.previous_version == 0 && report.current_version == 1,
-        "CREATE TABLE/UNIQUE/TEXT primary/index/DML atomically admitted");
+        "CREATE TABLE/AUTOINCREMENT/UNIQUE/TEXT primary/index/DML atomically admitted");
     REQUIRE(migration_run(db, 1, 2, "INSERT INTO notes SELECT 2,'second';CREATE UNIQUE INDEX tags_name ON tags(name)",
         &options, &report, PDB_OK) && report.statement_count == 2, "next manifest version with ordinary DML subquery");
     for (i = 0; i < sizeof(denied) / sizeof(denied[0]); i++) {

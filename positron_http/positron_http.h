@@ -95,6 +95,29 @@ typedef struct PHttpStreamOptions {
     void* user_data;
 } PHttpStreamOptions;
 
+#define PHTTP_STREAM_REQUEST_VERSION 1
+#define PHTTP_STREAM_REQUEST_BODY_MAX_BYTES (256UL * 1024UL)
+#define PHTTP_STREAM_REQUEST_TIMEOUT_MAX_MS 300000UL
+typedef struct PHttpStreamRequestOptions {
+    unsigned long size;
+    unsigned long version;
+    const char* method; /* GET, POST, PUT, DELETE, PATCH, HEAD; exact uppercase. */
+    const char* url; /* absolute HTTP(S) URL. */
+    const char** headers; /* optional NULL-terminated Name: Value array. */
+    const void* body;
+    unsigned long body_bytes;
+} PHttpStreamRequestOptions;
+
+/* Copies body at creation; GET/HEAD reject bodies. Options timeout 1..300000.
+ * Same one-shot ownership/callback/cancellation rules as StreamCreateGet.
+ * 303 changes unsafe methods to GET without body/Content-Type; 307/308 replay
+ * method/body. Unsafe 301/302 and sensitive cross-origin redirects reject.
+ * HEAD/204/304 deliver headers only; non-2xx bodies stream normally. */
+PHTTP_API int PHttp_StreamCreateRequest(const PHttpStreamRequestOptions* req,
+        const PHttpStreamOptions* options, HANDLE* out_request);
+/* Execute either CreateGet or CreateRequest handles; StreamGet is an alias. */
+PHTTP_API int PHttp_StreamExecute(HANDLE request);
+
 /* Create copies canonical URL, options and <=32 request headers/8192 bytes.
  * Reserved framing/proxy headers and CR/LF are rejected. Authorization/Cookie
  * are allowed, but carrying them through a cross-origin redirect is rejected

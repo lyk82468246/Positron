@@ -186,7 +186,13 @@ extern BOOL test1340_core_image_dimension_contract(void);
 extern const char *test1340_core_image_dimension_last_error(void);
 extern BOOL test1341_browser_service_contract(void);
 extern const char *test1341_browser_service_last_error(void);
+extern BOOL test1399_browser_service_v2_contract(void);
+extern BOOL test1400_runtime_v2_and_budgets_contract(void);
+extern const char *test1400_runtime_v2_and_budgets_last_error(void);
+extern const char *test1399_browser_service_v2_last_error(void);
 extern BOOL test1342_http_stream_contract(void);
+extern BOOL test1398_http_stream_request_contract(void);
+extern const char *test1398_http_stream_request_last_error(void);
 extern const char *test1342_http_stream_last_error(void);
 extern BOOL test1343_http_stream_verified_https(void);
 extern BOOL test1350_http_probe_contract(void);
@@ -1534,7 +1540,7 @@ static BOOL test1395_image_arena_guarded(void)
     return ok;
 }
 
-#define TEST_MAX_NUMBER 1397
+#define TEST_MAX_NUMBER 1400
 #define TEST_COMPLETION_BEEP_NUMBER 999
 
 /* The Browser native-EDIT transaction stores input data in a bounded
@@ -118753,10 +118759,25 @@ static int run_configured_tests(const unsigned char *selected,
             if (ok) { show_info(L"TEST 1341 OK", "Bounded async Browser service contract passed."); }
             else { show_error(L"TEST 1341 FAIL", test1341_browser_service_last_error()); }
             break;
+        case 1399:
+            ok = test1399_browser_service_v2_contract();
+            if (ok) { show_info(L"TEST 1399 OK", "Service v2 large payload, FIFO events and single-request cancellation passed."); }
+            else { show_error(L"TEST 1399 FAIL", test1399_browser_service_v2_last_error()); }
+            break;
+        case 1400:
+            ok = test1400_runtime_v2_and_budgets_contract();
+            if (ok) { show_info(L"TEST 1400 OK", "Runtime v2 permissions, heap queues, SQL and atomic HTML budgets passed."); }
+            else { show_error(L"TEST 1400 FAIL", test1400_runtime_v2_and_budgets_last_error()); }
+            break;
         case 1342:
             ok = test1342_http_stream_contract();
             if (ok) { show_info(L"TEST 1342 OK", "Bounded streaming HTTP and cross-thread cancellation passed."); }
             else { show_error(L"TEST 1342 FAIL", test1342_http_stream_last_error()); }
+            break;
+        case 1398:
+            ok = test1398_http_stream_request_contract();
+            if (ok) { show_info(L"TEST 1398 OK", "General streaming request, SSE, redirects and cancellation passed."); }
+            else { show_error(L"TEST 1398 FAIL", test1398_http_stream_request_last_error()); }
             break;
         case 1328:
             ok = test1328_core_flex_button_visual_child();

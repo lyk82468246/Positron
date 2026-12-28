@@ -39,8 +39,8 @@ context 不支持并发调用；执行中的 host callback 不得重入或销毁
 ### native JSON 结果容量
 
 旧 `PScript_RegisterGlobalJsonFunction()` 保持 256-byte 临时缓冲（最多 255 JSON bytes）。
-需要更大结果的组合层可以使用 additive 的 `PScript_RegisterGlobalJsonFunctionEx()`，以
-`PScriptJsonFunctionOptions` 的 size/version 和 result_capacity 显式选择 256–8192 bytes。
+需要更大结果的组合层可以使用 additive 的 `PScript_RegisterGlobalJsonFunctionEx()`（v1，256–8192 bytes）或 `PScript_RegisterGlobalJsonFunctionEx2()`（`PSCRIPT_JSON_FUNCTION_EX2_VERSION`，最高 263168 bytes / 256 KiB + 1 KiB 封装及大参数模式），以
+`PScriptJsonFunctionOptions` 的 size/version 和 result_capacity 显式选择容量。
 Ex 临时缓冲由 Duktape 管理并计入原 context heap，回调/异常退出后不留 CRT allocation；
 不增加 source、native function 数或执行预算。回调仍只同步写入一个完整 JSON 值，不能
 跨线程、重入或保存 buffer。参数错误不替换已有注册；较大的 JS 值仍受原 GetResult 的

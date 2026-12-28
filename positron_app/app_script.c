@@ -645,6 +645,73 @@ static int app_script_set_inner_html(void *pw, const char *id, const char *html)
             PCore_NodeSetInnerHTMLById(context->document, id, html));
 }
 
+static int app_script_insert_adjacent_html(void *pw, const char *id,
+        unsigned int position, const char *html)
+{
+    AppScriptContext *context;
+
+    context = (AppScriptContext *) pw;
+    if (context == NULL || context->document == NULL || id == NULL || html == NULL) return -1;
+    return app_script_extended_write_result(context,
+            PCore_NodeInsertAdjacentHTMLById(context->document, id, position, html));
+}
+
+static int app_script_set_outer_html(void *pw, const char *id, const char *html)
+{
+    AppScriptContext *context;
+
+    context = (AppScriptContext *) pw;
+    if (context == NULL || context->document == NULL || id == NULL || html == NULL) return -1;
+    return app_script_extended_write_result(context,
+            PCore_NodeSetOuterHTMLById(context->document, id, html));
+}
+
+static int app_script_create_element_child_at(void *pw, const char *parent_id,
+        const char *tag_name, const char *element_id, unsigned int child_index)
+{
+    AppScriptContext *context;
+
+    context = (AppScriptContext *) pw;
+    if (context == NULL || context->document == NULL || parent_id == NULL ||
+            tag_name == NULL || element_id == NULL) return -1;
+    return app_script_extended_write_result(context,
+            PCore_NodeCreateElementChildAtById(context->document, parent_id,
+            tag_name, element_id, child_index));
+}
+
+static int app_script_create_comment_child_at(void *pw, const char *parent_id,
+        unsigned int child_index, const char *data)
+{
+    AppScriptContext *context;
+
+    context = (AppScriptContext *) pw;
+    if (context == NULL || context->document == NULL || parent_id == NULL ||
+            data == NULL) return -1;
+    return app_script_extended_write_result(context,
+            PCore_NodeCreateCommentChildAtById(context->document, parent_id,
+            child_index, data));
+}
+
+static int app_script_set_document_title(void *pw, const char *text)
+{
+    AppScriptContext *context;
+    int result;
+
+    context = (AppScriptContext *) pw;
+    if (context == NULL || context->document == NULL || text == NULL) return -1;
+    result = PCore_DocumentSetTitle(context->document, text);
+    if (result == 0) {
+        if (context->callbacks.title_changed != NULL) {
+            context->callbacks.title_changed(context->callbacks.pw, context);
+        }
+        return 1;
+    }
+    if (result == 2 || result == 3) {
+        return 0;
+    }
+    return -1;
+}
+
 static int app_script_get_value(void *pw, const char *id, char *out_value,
         int out_capacity, int *out_len)
 {
@@ -1833,7 +1900,7 @@ static int app_script_register_callbacks(AppScriptContext *context)
 {
     PBrowserScriptDomReadCallbacksEx dom_read;
     PBrowserScriptDomRelationCallbacks relation;
-    PBrowserScriptDomWriteCallbacksEx8 write;
+    PBrowserScriptDomWriteCallbacksEx13 write;
     PBrowserScriptContentEditableCallbacks content_editable;
     PBrowserScriptContentEditableSelectionCallbacks content_selection;
     PBrowserScriptDocumentWriteCallbacks document_write;
@@ -1888,6 +1955,11 @@ static int app_script_register_callbacks(AppScriptContext *context)
     write.insert_text_child = app_script_insert_text;
     write.insert_text_child_list = app_script_insert_text_list;
     write.set_inner_html = app_script_set_inner_html;
+    write.insert_adjacent_html = app_script_insert_adjacent_html;
+    write.set_outer_html = app_script_set_outer_html;
+    write.create_element_child_at = app_script_create_element_child_at;
+    write.create_comment_child_at = app_script_create_comment_child_at;
+    write.set_document_title = app_script_set_document_title;
     memset(&content_editable, 0, sizeof(content_editable));
     content_editable.size = sizeof(content_editable);
     content_editable.pw = context;
@@ -2042,7 +2114,7 @@ static int app_script_register_callbacks(AppScriptContext *context)
             &dom_read) != PSCRIPT_OK ||
             PBrowser_ScriptSessionRegisterDomRelationCallbacks(
             context->session, &relation) != PSCRIPT_OK ||
-            PBrowser_ScriptSessionRegisterDomWriteCallbacksEx8(context->session,
+            PBrowser_ScriptSessionRegisterDomWriteCallbacksEx13(context->session,
             &write) != PSCRIPT_OK ||
             PBrowser_ScriptSessionRegisterContentEditableCallbacks(
             context->session, &content_editable) != PSCRIPT_OK ||
@@ -2749,8 +2821,9 @@ void AppScript_BindSettings(AppScriptContext *context, AppSettingsStore *store,
 int AppScript_BindRuntime(AppScriptContext *context, AppRuntimeApp *app,
         unsigned long tab_id, unsigned long generation)
 {
-    if (!AppRuntimeApp_RequiresSql(app)) return 0;
-    if (!AppRuntimeApp_SqlReady(app)) return 1;
+    if (!AppRuntimeApp_HasServices(app) && AppRuntimeApp_ApiVersion(app) != 2) return 0;
+    if (AppRuntimeApp_State(app) != APP_RUNTIME_READY &&
+            AppRuntimeApp_State(app) != APP_RUNTIME_OPEN) return 1;
     if (context == NULL || !context->bootstrap_pending || context->runtime_bound ||
             generation != context->bootstrap_generation) return 1;
     if (AppRuntimeServices_Begin(&context->runtime_services, app, tab_id, generation)) return 1;

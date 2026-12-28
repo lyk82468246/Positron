@@ -97,11 +97,16 @@ static int app_runtime_canonical(const WCHAR *input, WCHAR *output,
     unsigned int count;
     int last;
 
-    if (input == NULL || input[0] != L'\\' || input[1] == L'\\' ||
-            input[1] == L'\0' || wcslen(input) >= MAX_PATH)
-        return PRUNTIME_INVALID;
-    probe[0] = L'\0';
-    cursor = input + 1;
+    if (input == NULL || wcslen(input) >= MAX_PATH) return PRUNTIME_INVALID;
+#ifndef _WIN32_WCE
+    /* Drive-rooted native paths only; never UNC, relative or device aliases. */
+    if (!((input[0]>=L'A' && input[0]<=L'Z') || (input[0]>=L'a' && input[0]<=L'z')) ||
+            input[1]!=L':' || input[2]!=L'\\' || !input[3]) return PRUNTIME_INVALID;
+    probe[0]=input[0]; probe[1]=L':'; probe[2]=0; cursor=input+3;
+#else
+    if (input[0] != L'\\' || input[1] == L'\\' || input[1] == L'\0') return PRUNTIME_INVALID;
+    probe[0] = L'\0'; cursor = input + 1;
+#endif
     while (*cursor != L'\0') {
         count = 0;
         while (*cursor && *cursor != L'\\') {

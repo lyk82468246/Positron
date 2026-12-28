@@ -36,6 +36,7 @@ typedef struct pscript_native_function {
     PScriptJsonFunctionFn fn;
     void *pw;
     unsigned long result_capacity;
+    int large_args;
 } pscript_native_function;
 
 struct pscript_context {
@@ -497,6 +498,7 @@ static duk_ret_t pscript_native_dispatch(duk_context *duk)
     duk_idx_t base;
     const char *name;
     const char *args_json;
+    duk_size_t args_bytes;
     char native_name[PSCRIPT_MAX_GLOBAL_NAME_BYTES + 1];
     char old_output[256];
     char *output;
@@ -572,16 +574,17 @@ static duk_ret_t pscript_native_dispatch(duk_context *duk)
         return duk_error(duk, DUK_ERR_ERROR,
                 "native callback arguments are not JSON");
     }
-    args_json = duk_get_string(duk, base);
+    args_json = duk_get_lstring(duk, base, &args_bytes);
     if (args_json == NULL) {
         return duk_error(duk, DUK_ERR_ERROR,
                 "native callback arguments are empty");
     }
-    args_len = (int) strlen(args_json);
-    if (args_len < 0 || args_len > (int) PSCRIPT_MAX_SOURCE_BYTES) {
+    if (args_bytes > 2147483647UL ||
+            (!native->large_args && args_bytes > PSCRIPT_MAX_SOURCE_BYTES)) {
         return duk_error(duk, DUK_ERR_ERROR,
                 "native callback arguments are too large");
     }
+    args_len = (int) args_bytes;
 
     output_capacity = (int) native->result_capacity;
     output = old_output;
@@ -1840,7 +1843,7 @@ PSCRIPT_API int PScript_CallGlobalJson(HANDLE hScript, const char *name,
 
 static int pscript_register_json_function(HANDLE hScript,
         const char *name, int name_len, PScriptJsonFunctionFn fn, void *pw,
-        unsigned long result_capacity)
+        unsigned long result_capacity, int large_args)
 {
     pscript_context *ctx;
     duk_context *duk;
@@ -1904,6 +1907,7 @@ static int pscript_register_json_function(HANDLE hScript,
     ctx->native_functions[native_index].fn = fn;
     ctx->native_functions[native_index].pw = pw;
     ctx->native_functions[native_index].result_capacity = result_capacity;
+    ctx->native_functions[native_index].large_args = large_args;
     if (is_new) {
         ctx->native_count++;
     }
@@ -1913,7 +1917,7 @@ static int pscript_register_json_function(HANDLE hScript,
 PSCRIPT_API int PScript_RegisterGlobalJsonFunction(HANDLE hScript,
         const char *name, int name_len, PScriptJsonFunctionFn fn, void *pw)
 {
-    return pscript_register_json_function(hScript, name, name_len, fn, pw, 256);
+    return pscript_register_json_function(hScript, name, name_len, fn, pw, 256, 0);
 }
 
 PSCRIPT_API int PScript_RegisterGlobalJsonFunctionEx(HANDLE hScript,
@@ -1927,7 +1931,21 @@ PSCRIPT_API int PScript_RegisterGlobalJsonFunctionEx(HANDLE hScript,
         return PSCRIPT_ERROR_ARGUMENT;
     }
     return pscript_register_json_function(hScript, name, name_len, fn, pw,
-            options->result_capacity);
+            options->result_capacity, 0);
+}
+
+PSCRIPT_API int PScript_RegisterGlobalJsonFunctionEx2(HANDLE hScript,
+        const char *name, int name_len, PScriptJsonFunctionFn fn, void *pw,
+        const PScriptJsonFunctionOptions *options)
+{
+    if (options == NULL || options->size != sizeof(*options) ||
+            options->version != PSCRIPT_JSON_FUNCTION_EX2_VERSION ||
+            options->result_capacity < 256 ||
+            options->result_capacity > PSCRIPT_JSON_FUNCTION_EX2_MAX_CAPACITY) {
+        return PSCRIPT_ERROR_ARGUMENT;
+    }
+    return pscript_register_json_function(hScript, name, name_len, fn, pw,
+            options->result_capacity, 1);
 }
 
 PSCRIPT_API int PScript_UnregisterGlobalJsonFunction(HANDLE hScript,

@@ -721,8 +721,8 @@ static int app_controls_select_window_height(const PCoreSelectInfo *info)
     if (visible_items > 6) {
         visible_items = 6;
     }
-    if (visible_items < 1) {
-        visible_items = 1;
+    if (visible_items < 3) {
+        visible_items = 3;
     }
     height = info->height * (visible_items + 1);
     if (height < info->height + 1) {

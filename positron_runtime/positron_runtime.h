@@ -40,6 +40,13 @@ extern "C" {
 #define PRUNTIME_PATH_BYTES 255
 #define PRUNTIME_MAX_MIGRATIONS 16
 #define PRUNTIME_PERMISSION_SQL 1UL
+#define PRUNTIME_API_VERSION_1 1U
+#define PRUNTIME_API_VERSION_2 2U
+#define PRUNTIME_PERMISSION_HTTP (1UL << 1)
+#define PRUNTIME_PERMISSION_CLIPBOARD (1UL << 2)
+#define PRUNTIME_PERMISSION_ALL (PRUNTIME_PERMISSION_SQL | PRUNTIME_PERMISSION_HTTP | PRUNTIME_PERMISSION_CLIPBOARD)
+#define PRUNTIME_SERVICE_V2_JSON_BYTES 65536U
+#define PRUNTIME_SERVICE_QUEUE_EX_VERSION 2U
 #define PRUNTIME_URL_BYTES 1023
 #define PRUNTIME_SUFFIX_BYTES 255
 #define PRUNTIME_URL_QUERY 1U
@@ -246,6 +253,38 @@ typedef struct PRuntimeServiceQueueOptions {
     unsigned long page_generation;
     unsigned long delivery_thread_id;
 } PRuntimeServiceQueueOptions;
+typedef struct PRuntimeServiceQueueOptionsEx {
+    unsigned int size;
+    unsigned int version;
+    unsigned long tab_id;
+    unsigned long page_generation;
+    unsigned long delivery_thread_id;
+    unsigned int max_json_bytes;
+} PRuntimeServiceQueueOptionsEx;
+typedef struct PRuntimeServiceResultHeader {
+    unsigned int size;
+    unsigned int version;
+    unsigned long tab_id;
+    unsigned long page_generation;
+    unsigned long bridge_id;
+    unsigned long request_id;
+    int result;
+    unsigned int json_bytes;
+} PRuntimeServiceResultHeader;
+/* 4096..65536; caller capacity >= max_json_bytes+1. Errors preserve outputs.
+ * Queue copies are allocated on submit and freed on consume/cancel/revoke;
+ * running cancellation frees only after worker completion. No idle payloads. */
+PRUNTIME_API int PRuntime_StorageExecuteJsonEx(PRuntimeStorageHandle storage,
+        const char* request, unsigned int request_bytes, char* output,
+        unsigned int capacity, unsigned int* written, unsigned int max_json_bytes);
+PRUNTIME_API int PRuntime_ServiceQueueCreateEx(PRuntimeStorageHandle storage,
+        const PRuntimeServiceQueueOptionsEx* options, PRuntimeServiceQueueHandle* output);
+/* Exact v2 header; capacity >= queue budget+1, including on v1 queues.
+ * Capacity failure preserves header/buffer and does not consume the result.
+ * Header and JSON storage must be disjoint. V1 TakeResult remains available
+ * for any result <=4096 bytes, and likewise never consumes oversized results. */
+PRUNTIME_API int PRuntime_ServiceQueueTakeResultEx(PRuntimeServiceQueueHandle queue,
+        PRuntimeServiceResultHeader* header, char* json_buffer, unsigned int json_capacity);
 typedef struct PRuntimeServiceRequest {
     unsigned int size;
     unsigned int version;
@@ -758,10 +797,12 @@ PRUNTIME_API int PRuntime_NormalizeId(const char* id, unsigned int bytes,
  * wildcard/quote characters. No I/O; host must not percent-decode it or infer
  * physical containment from this lexical check. */
 PRUNTIME_API int PRuntime_ValidateResourcePath(const char* path, unsigned int bytes);
-/* Strict v1 manifest admission, immutable caller-owned handle. All eight
- * fields required, unknown/duplicate keys rejected. manifestVersion and
- * runtimeApiVersion numeric integer 1; app version integer 1..2147483647.
- * permissions array: [] or ["storage.sql"]. migrations array <=16 objects
+/* Strict manifest admission, immutable caller-owned handle. All eight
+ * fields required, unknown/duplicate keys rejected. manifestVersion numeric
+ * integer 1; runtimeApiVersion integer 1 or 2; app version 1..2147483647.
+ * V1 permissions: [] or ["storage.sql"]. V2 additionally admits network.http
+ * and clipboard.write; duplicate permissions INVALID, unknown UNSUPPORTED.
+ * migrations array <=16 objects
  * {"version": positive contiguous integer starting at 1, "file": path}.
  * Migrations require storage.sql, unique ASCII-case-insensitive file paths.
  * Name 1..127 UTF-8 bytes without controls. Entry and migration files use the
@@ -777,6 +818,7 @@ PRUNTIME_API int PRuntime_ManifestCreate(const char* json, unsigned int bytes,
         PRuntimeManifestHandle* output);
 PRUNTIME_API int PRuntime_ManifestGetInfo(PRuntimeManifestHandle manifest,
         PRuntimeManifestInfo* info);
+PRUNTIME_API int PRuntime_ManifestGetApiVersion(PRuntimeManifestHandle manifest, unsigned int* out_version);
 PRUNTIME_API int PRuntime_ManifestGetMigration(PRuntimeManifestHandle manifest,
         unsigned int index, PRuntimeMigrationInfo* info);
 /* Pure lexical resolver, NOT identity, permission or physical containment.
@@ -819,6 +861,7 @@ PRUNTIME_API int PRuntime_DevelopmentDirectoryOpen(const char* directory,
         PRuntimeDirectoryHandle* output);
 PRUNTIME_API int PRuntime_DirectoryGetInfo(PRuntimeDirectoryHandle directory,
         PRuntimeManifestInfo* info);
+PRUNTIME_API int PRuntime_DirectoryGetApiVersion(PRuntimeDirectoryHandle directory, unsigned int* out_version);
 PRUNTIME_API int PRuntime_DirectoryResolveReference(PRuntimeDirectoryHandle directory,
         const char* base, unsigned int base_bytes, const char* reference,
         unsigned int reference_bytes, PRuntimeResourceReference* output);
@@ -938,8 +981,10 @@ PRUNTIME_API int PRuntime_StorageClose(PRuntimeStorageHandle* storage);
  * Queue is a documented cross-thread COPY channel, unlike directory/storage
  * and all live Core/Browser/JS handles. No DLL thread, pump, callback or I/O
  * in Submit/Take/Revoke. Native critical section protects <=8 copied slots,
- * each <=4096 request + <=4096 result bytes, fixed ~70 KiB per queue/~280 KiB
- * total. Worker serializes all queue processing; host owns wake/order policy.
+ * each <=4096 request + <=4096 result bytes for v1; Ex uses its explicit
+ * budget. Buffers allocated on submit, freed on consume/cancel/revoke; idle
+ * queues retain no payload buffers. Worker serializes all queue processing;
+ * host owns wake/order policy.
  * Browser owns registration/pump/JS. Host installs only storage.sql, copies
  * Browser request fields into Submit, wakes worker, and completes/pumps on UI.
  * First accepted bridge_id binds this queue; accepted request_id strictly

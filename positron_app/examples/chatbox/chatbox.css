@@ -1,0 +1,21 @@
+body { margin: 8px; background: #f5f7fa; color: #182536; font-family: sans-serif; font-size: 14px; }
+h1 { font-size: 1.4em; margin: 0.4em 0; } h2 { font-size: 1.1em; }
+p { margin: 0.5em 0; } label { display: block; margin: 0.5em 0 0.2em; }
+label.inline { display: inline; }
+input[type=text], input[type=password], textarea, select { width: 100%; box-sizing: border-box; font-size: inherit; line-height: 1; padding: 3px; }
+button { font-size: inherit; padding: 5px 8px; margin: 2px 0; background: #e5edf7; color: #182536; border: 1px solid #8fa7c2; }
+button.primary, button.nav-btn.active { background: #1f5fa8; color: #ffffff; border-color: #15457a; font-weight: bold; }
+button:disabled { color: #777; background: #ddd; border-color: #bbb; }
+.view.hidden { display: none; }
+.guide, .hint { padding: 8px; margin: 7px 0; background: #ffffff; border: 1px solid #c0ccda; color: #2b3e54; }
+#status { padding: 6px; background: #e5edf7; overflow-wrap: break-word; }
+#status.error { color: #9b2020; background: #ffe8e8; }
+.conversation, .message { padding: 8px; margin: 7px 0; border: 1px solid #c0ccda; background: #fff; }
+.message { cursor: pointer; }
+.role { font-weight: bold; font-size: 0.9em; color: #34495e; margin-top: 0; }
+.user { background: #eaf3ff; } .assistant { background: #f0f8ed; } .error { background: #ffe8e8; }
+.message-body, pre, code, .conversation { overflow-wrap: break-word; word-wrap: break-word; }
+.message-body { white-space: pre-wrap; }
+pre { white-space: pre-wrap; background: #e3e8ee; padding: 5px; } code { font-family: monospace; }
+#msg-list { max-height: 420px; overflow: auto; }
+@media (min-width: 600px) { body { max-width: 760px; margin: 12px auto; } #msg-list { max-height: 520px; } }

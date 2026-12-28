@@ -419,10 +419,10 @@ PCORE_API int PCore_NodeReplaceChildrenWithNodeListById(HANDLE hDoc,
  * absent or a document-structure element, 3 for invalid UTF-8 or a bound
  * violation, and 1 for another DOM/parser failure. A successful update
  * invalidates retained layout; callers must style/layout/paint again. */
-#define PCORE_NODE_HTML_MUTATION_MAX_BYTES   16384U
-#define PCORE_NODE_HTML_MUTATION_MAX_NODES     256U
+#define PCORE_NODE_HTML_MUTATION_MAX_BYTES   65536U
+#define PCORE_NODE_HTML_MUTATION_MAX_NODES     512U
 #define PCORE_NODE_HTML_MUTATION_MAX_DEPTH      64U
-#define PCORE_NODE_HTML_MUTATION_MAX_CHILDREN   64U
+#define PCORE_NODE_HTML_MUTATION_MAX_CHILDREN  256U
 PCORE_API int PCore_NodeSetInnerHTMLById(HANDLE hDoc,
         const char *element_id, const char *html);
 

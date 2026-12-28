@@ -8,8 +8,14 @@
 
 struct PRuntimeManifest {
     PRuntimeManifestInfo info;
+    unsigned int runtime_api_version;
     PRuntimeMigrationInfo migrations[PRUNTIME_MAX_MIGRATIONS];
 };
+static unsigned long runtime_permission_mask(unsigned int version)
+{
+    return version == PRUNTIME_API_VERSION_1 ? PRUNTIME_PERMISSION_SQL :
+        version == PRUNTIME_API_VERSION_2 ? PRUNTIME_PERMISSION_ALL : 0;
+}
 BOOL WINAPI DllMain(HANDLE module, DWORD reason, LPVOID reserved)
 { (void)module; (void)reason; (void)reserved; return TRUE; }
 
@@ -152,6 +158,8 @@ PRUNTIME_API int PRuntime_ManifestCreate(const char* json, unsigned int bytes,
     PRuntimeManifest* manifest;
     const char* text;
     unsigned long version;
+    unsigned long permission;
+    double api_version;
     unsigned int i;
     unsigned int j;
     int rc;
@@ -169,8 +177,10 @@ PRUNTIME_API int PRuntime_ManifestCreate(const char* json, unsigned int bytes,
     if (!runtime_keys(root, fields, 8)) goto done;
     if (!runtime_integer(root, "manifestVersion", &version)) goto done;
     if (version != 1) { rc = PRUNTIME_UNSUPPORTED; goto done; }
-    if (!runtime_integer(root, "runtimeApiVersion", &version)) goto done;
-    if (version != 1) { rc = PRUNTIME_UNSUPPORTED; goto done; }
+    if (!PJson_GetDouble(root, "runtimeApiVersion", &api_version) || api_version < -2147483648.0 ||
+            api_version > 2147483647.0 || api_version != (double)(long)api_version) goto done;
+    if (api_version != PRUNTIME_API_VERSION_1 && api_version != PRUNTIME_API_VERSION_2) { rc = PRUNTIME_UNSUPPORTED; goto done; }
+    manifest->runtime_api_version = (unsigned int)api_version;
     if (!runtime_integer(root, "version", &manifest->info.app_version)) goto done;
     text = PJson_GetString(root, "id");
     if (text == NULL) goto done;
@@ -188,16 +198,20 @@ PRUNTIME_API int PRuntime_ManifestCreate(const char* json, unsigned int bytes,
     permissions = PJson_GetObject(root, "permissions");
     migrations = PJson_GetObject(root, "migrations");
     if (PJson_GetType(permissions) != PJSON_TYPE_ARRAY || PJson_GetType(migrations) != PJSON_TYPE_ARRAY) goto done;
-    if (PJson_GetArraySize(permissions) > 1) goto done;
-    if (PJson_GetArraySize(permissions) == 1) {
-        text = PJson_GetStringValue(PJson_GetArrayItem(permissions, 0));
+    for (i = 0; i < (unsigned int)PJson_GetArraySize(permissions); i++) {
+        text = PJson_GetStringValue(PJson_GetArrayItem(permissions, (int)i));
         if (text == NULL) goto done;
-        if (strcmp(text, "storage.sql")) { rc = PRUNTIME_UNSUPPORTED; goto done; }
-        manifest->info.requested_permissions = PRUNTIME_PERMISSION_SQL;
+        if (!strcmp(text, "storage.sql")) permission = PRUNTIME_PERMISSION_SQL;
+        else if (!strcmp(text, "network.http")) permission = PRUNTIME_PERMISSION_HTTP;
+        else if (!strcmp(text, "clipboard.write")) permission = PRUNTIME_PERMISSION_CLIPBOARD;
+        else { rc = PRUNTIME_UNSUPPORTED; goto done; }
+        if (!(permission & runtime_permission_mask(manifest->runtime_api_version))) { rc = PRUNTIME_UNSUPPORTED; goto done; }
+        if (manifest->info.requested_permissions & permission) goto done;
+        manifest->info.requested_permissions |= permission;
     }
     manifest->info.migration_count = (unsigned int)PJson_GetArraySize(migrations);
     if (manifest->info.migration_count > PRUNTIME_MAX_MIGRATIONS) { rc = PRUNTIME_LIMIT; goto done; }
-    if (manifest->info.migration_count && !manifest->info.requested_permissions) goto done;
+    if (manifest->info.migration_count && !(manifest->info.requested_permissions & PRUNTIME_PERMISSION_SQL)) goto done;
     for (i = 0; i < manifest->info.migration_count; i++) {
         item = PJson_GetArrayItem(migrations, (int)i);
         if (!runtime_keys(item, migration_fields, 2) || !runtime_integer(item, "version", &version) || version != i + 1) goto done;
@@ -219,6 +233,11 @@ PRUNTIME_API int PRuntime_ManifestGetInfo(PRuntimeManifestHandle manifest, PRunt
 {
     if (manifest == NULL || info == NULL || info->size != sizeof(*info) || info->version != PRUNTIME_VERSION) return PRUNTIME_ARGUMENT;
     *info = manifest->info; return PRUNTIME_OK;
+}
+PRUNTIME_API int PRuntime_ManifestGetApiVersion(PRuntimeManifestHandle manifest, unsigned int* out_version)
+{
+    if (!manifest || !out_version) return PRUNTIME_ARGUMENT;
+    *out_version = manifest->runtime_api_version; return PRUNTIME_OK;
 }
 PRUNTIME_API int PRuntime_ManifestGetMigration(PRuntimeManifestHandle manifest,
         unsigned int index, PRuntimeMigrationInfo* info)
@@ -572,6 +591,13 @@ PRUNTIME_API int PRuntime_DirectoryGetInfo(PRuntimeDirectoryHandle directory, PR
     if (rc != PRUNTIME_OK) return rc;
     return PRuntime_ManifestGetInfo(directory->manifest, info);
 }
+PRUNTIME_API int PRuntime_DirectoryGetApiVersion(PRuntimeDirectoryHandle directory, unsigned int* out_version)
+{
+    int rc;
+    rc = runtime_directory_ready(directory);
+    if (rc != PRUNTIME_OK) return rc;
+    return PRuntime_ManifestGetApiVersion(directory->manifest, out_version);
+}
 PRUNTIME_API int PRuntime_DirectoryResolveReference(PRuntimeDirectoryHandle directory,
         const char* base, unsigned int base_bytes, const char* reference,
         unsigned int reference_bytes, PRuntimeResourceReference* output)
@@ -648,7 +674,7 @@ PRUNTIME_API int PRuntime_DirectoryPrepareMigrations(PRuntimeDirectoryHandle dir
     if (rc != PRUNTIME_OK) return rc;
     if (!options || !output || options->size != sizeof(*options) || options->version != PRUNTIME_VERSION)
         return PRUNTIME_ARGUMENT;
-    if (options->granted_permissions & ~PRUNTIME_PERMISSION_SQL) return PRUNTIME_UNSUPPORTED;
+    if (options->granted_permissions & ~runtime_permission_mask(directory->manifest->runtime_api_version)) return PRUNTIME_UNSUPPORTED;
     if (!(options->granted_permissions & directory->manifest->info.requested_permissions & PRUNTIME_PERMISSION_SQL))
         return PRUNTIME_DENIED;
     if (options->current_schema_version > directory->manifest->info.migration_count) return PRUNTIME_SCHEMA;
@@ -805,6 +831,16 @@ static int runtime_storage_ready(PRuntimeStorageHandle storage)
     if (storage->owner != GetCurrentThreadId() || storage->active || runtime_storage_parent_busy(storage)) return PRUNTIME_STATE;
     return PRUNTIME_OK;
 }
+static int runtime_storage_native_path(const char *path, unsigned int bytes)
+{
+    if (bytes && path[0]=='\\') return 1;
+#ifndef _WIN32_WCE
+    if (bytes>=3 && ((path[0]>='A' && path[0]<='Z') || (path[0]>='a' && path[0]<='z')) &&
+            path[1]==':' && path[2]=='\\') return 1;
+#endif
+    return 0;
+}
+
 PRUNTIME_API int PRuntime_DevelopmentStorageOpen(PRuntimeDirectoryHandle directory,
         const PRuntimeStorageOptions* options, const PRuntimeStorageProvider* provider,
         PRuntimeStorageHandle* output, PRuntimeStorageError* error)
@@ -829,7 +865,7 @@ PRUNTIME_API int PRuntime_DevelopmentStorageOpen(PRuntimeDirectoryHandle directo
             (error && (error->size != sizeof(*error) || error->version != PRUNTIME_VERSION))) return PRUNTIME_ARGUMENT;
     if (directory->storage_count) return PRUNTIME_STATE;
     if (error) runtime_storage_error_init(error, PRUNTIME_OK);
-    if (options->granted_permissions & ~PRUNTIME_PERMISSION_SQL) rc = PRUNTIME_UNSUPPORTED;
+    if (options->granted_permissions & ~runtime_permission_mask(directory->manifest->runtime_api_version)) rc = PRUNTIME_UNSUPPORTED;
     else if (!(options->granted_permissions & directory->manifest->info.requested_permissions & PRUNTIME_PERMISSION_SQL)) rc = PRUNTIME_DENIED;
     if (rc != PRUNTIME_OK) { if (error) error->result = rc; return rc; }
     storage = (PRuntimeStorageHandle)calloc(1, sizeof(*storage)); if (!storage) { if (error) error->result = PRUNTIME_MEMORY; return PRUNTIME_MEMORY; }
@@ -842,7 +878,7 @@ PRUNTIME_API int PRuntime_DevelopmentStorageOpen(PRuntimeDirectoryHandle directo
     if (rc == PRUNTIME_OK) rc = runtime_provider_result(storage->provider.open_location(storage->provider.user_data,
             storage->info.key, &storage->location), 0);
     if (rc == PRUNTIME_OK && (!storage->location.token || !storage->location.path_bytes ||
-            storage->location.path_bytes > PRUNTIME_ROOT_BYTES || storage->location.path[0] != '\\' ||
+            storage->location.path_bytes > PRUNTIME_ROOT_BYTES || !runtime_storage_native_path(storage->location.path, storage->location.path_bytes) ||
             !runtime_text(storage->location.path, storage->location.path_bytes) || storage->location.path[storage->location.path_bytes])) rc = PRUNTIME_IO;
     if (rc == PRUNTIME_OK) rc = runtime_storage_cancel(storage);
     if (rc == PRUNTIME_OK) {
@@ -927,8 +963,9 @@ typedef struct RuntimeSqlWork {
     PRuntimeStorageHandle storage;
     PDbRestrictedStatement statements[8];
     PDbRestrictedValue params[8][16];
-    char rows[4097];
-    char scalar[4097];
+    char* rows;
+    char* scalar;
+    unsigned int max_json_bytes;
     unsigned int used;
     unsigned int row_count;
     int result;
@@ -998,17 +1035,42 @@ static int runtime_sql_statement(HANDLE item, const char* method, PDbRestrictedS
 static void runtime_sql_put(RuntimeSqlWork* work, const char* text, unsigned int bytes)
 {
     if (work->result != PRUNTIME_OK) return;
-    if (bytes > PRUNTIME_SERVICE_JSON_BYTES - 128 - work->used) { work->result = PRUNTIME_LIMIT; return; }
+    if (bytes > work->max_json_bytes - 128 - work->used) { work->result = PRUNTIME_LIMIT; return; }
     memcpy(work->rows + work->used, text, bytes); work->used += bytes; work->rows[work->used] = 0;
 }
 static void runtime_sql_literal(RuntimeSqlWork* work, const char* text)
 { runtime_sql_put(work, text, (unsigned int)strlen(text)); }
 static void runtime_sql_encode(RuntimeSqlWork* work, PJsonScalar* scalar)
 {
+    PJsonScalar part;
     unsigned int bytes;
+    unsigned int offset;
+    unsigned int count;
     int rc;
     if (work->result != PRUNTIME_OK) return;
-    rc = PJson_EncodeScalar(scalar, work->scalar, sizeof(work->scalar), &bytes);
+    /* Preserve JSON's v1 scalar ABI/budget. Large strings are composed from
+     * independently JSON-escaped UTF-8 chunks, never by a second encoder.
+     * Split only at codepoint boundaries; omit each chunk's surrounding quotes. */
+    if (scalar->type == PJSON_TYPE_STRING && scalar->text_bytes > PJSON_SCALAR_TEXT_BYTES) {
+        part = *scalar; offset = 0; runtime_sql_literal(work, "\"");
+        while (offset < scalar->text_bytes && work->result == PRUNTIME_OK) {
+            count = scalar->text_bytes - offset;
+            if (count > PJSON_SCALAR_TEXT_BYTES) {
+                count = PJSON_SCALAR_TEXT_BYTES;
+                while (count && ((unsigned char)scalar->text[offset + count] & 192) == 128) count--;
+            }
+            if (!count) { work->result = PRUNTIME_UNSUPPORTED; break; }
+            part.text = scalar->text + offset; part.text_bytes = count;
+            rc = PJson_EncodeScalar(&part, work->scalar, work->max_json_bytes + 1, &bytes);
+            if (rc != PJSON_ENCODE_OK) {
+                work->result = rc == PJSON_ENCODE_LIMIT ? PRUNTIME_LIMIT : rc == PJSON_ENCODE_MEMORY ? PRUNTIME_MEMORY : PRUNTIME_UNSUPPORTED;
+                break;
+            }
+            runtime_sql_put(work, work->scalar + 1, bytes - 2); offset += count;
+        }
+        runtime_sql_literal(work, "\""); return;
+    }
+    rc = PJson_EncodeScalar(scalar, work->scalar, work->max_json_bytes + 1, &bytes);
     if (rc == PJSON_ENCODE_OK) runtime_sql_put(work, work->scalar, bytes);
     else if (rc == PJSON_ENCODE_LIMIT) work->result = PRUNTIME_LIMIT;
     else if (rc == PJSON_ENCODE_MEMORY) work->result = PRUNTIME_MEMORY;
@@ -1057,14 +1119,15 @@ static int runtime_sql_cancel(void* user)
     }
     return 0;
 }
-PRUNTIME_API int PRuntime_StorageExecuteJson(PRuntimeStorageHandle storage,
-        const char* request, unsigned int bytes, char* output, unsigned int capacity, unsigned int* written)
+PRUNTIME_API int PRuntime_StorageExecuteJsonEx(PRuntimeStorageHandle storage,
+        const char* request, unsigned int bytes, char* output, unsigned int capacity, unsigned int* written,
+        unsigned int max_json_bytes)
 {
     static const char* const single_keys[] = { "version", "method", "sql", "params" };
     static const char* const batch_keys[] = { "version", "method", "statements" };
     RuntimeSqlWork* work;
     PJsonParseLimits limits;
-    PDbRestrictedOptions options;
+    PDbRestrictedOptionsEx options;
     PDbRestrictedReport report;
     PDbConnectionState state;
     HANDLE root;
@@ -1081,13 +1144,18 @@ PRUNTIME_API int PRuntime_StorageExecuteJson(PRuntimeStorageHandle storage,
     if (storage->update_children || (storage->queue_count && !storage->queue_processing)) return PRUNTIME_STATE;
     if (storage->info.state != PRUNTIME_STORAGE_READY) return PRUNTIME_STATE;
     if (!request || !bytes || !output || !written) { runtime_storage_error_init(&storage->error, PRUNTIME_ARGUMENT); return PRUNTIME_ARGUMENT; }
-    if (bytes > PRUNTIME_SERVICE_JSON_BYTES || capacity < PRUNTIME_SERVICE_JSON_BYTES + 1) {
+    if (max_json_bytes < PRUNTIME_SERVICE_JSON_BYTES || max_json_bytes > PRUNTIME_SERVICE_V2_JSON_BYTES) {
+        runtime_storage_error_init(&storage->error, PRUNTIME_ARGUMENT); return PRUNTIME_ARGUMENT;
+    }
+    if (bytes > max_json_bytes || capacity < max_json_bytes + 1) {
         runtime_storage_error_init(&storage->error, PRUNTIME_LIMIT); return PRUNTIME_LIMIT;
     }
-    work = (RuntimeSqlWork*)calloc(1, sizeof(*work));
+    work = (RuntimeSqlWork*)calloc(1, sizeof(*work) + 2 * (max_json_bytes + 1));
     if (!work) { runtime_storage_error_init(&storage->error, PRUNTIME_MEMORY); return PRUNTIME_MEMORY; }
     work->storage = storage; root = NULL;
-    limits.size = sizeof(limits); limits.version = PJSON_PARSE_VERSION; limits.max_bytes = 4096; limits.max_depth = 8; limits.max_tokens = 768;
+    work->max_json_bytes = max_json_bytes; work->rows = (char*)(work + 1);
+    work->scalar = work->rows + max_json_bytes + 1;
+    limits.size = sizeof(limits); limits.version = PJSON_PARSE_VERSION; limits.max_bytes = max_json_bytes; limits.max_depth = 8; limits.max_tokens = 768;
     rc = PJson_ParseEx(request, bytes, &limits, &root);
     rc = rc == PJSON_PARSE_OK ? PRUNTIME_OK : rc == PJSON_PARSE_LIMIT ? PRUNTIME_LIMIT : PRUNTIME_INVALID;
     count = 0;
@@ -1113,10 +1181,11 @@ PRUNTIME_API int PRuntime_StorageExecuteJson(PRuntimeStorageHandle storage,
         storage->active = 1; runtime_storage_parent_active(storage, 1);
         storage->instance_cancelled = 0;
         rc = runtime_storage_refresh(storage);
-        memset(&options, 0, sizeof(options)); options.size = sizeof(options); options.version = PDB_RESTRICTED_VERSION;
+        memset(&options, 0, sizeof(options)); options.size = sizeof(options); options.version = PDB_RESTRICTED_EX_VERSION;
+        options.max_text_bytes = max_json_bytes;
         options.vm_budget = storage->options.vm_budget; options.cancelled = runtime_sql_cancel; options.row = runtime_sql_row; options.user_data = work;
         memset(&report, 0, sizeof(report)); report.size = sizeof(report); report.version = PDB_RESTRICTED_VERSION;
-        native = rc == PRUNTIME_OK ? PDb_ExecuteRestricted(storage->db, work->statements, count, &options, &report) : PDB_STATE;
+        native = rc == PRUNTIME_OK ? PDb_ExecuteRestrictedEx(storage->db, work->statements, count, &options, &report) : PDB_STATE;
         if (rc != PRUNTIME_OK) { /* Registration failure occurs before any SQL. */ }
         else if (native != PDB_OK) {
             rc = runtime_storage_db_error(storage, native, 0);
@@ -1138,16 +1207,24 @@ PRUNTIME_API int PRuntime_StorageExecuteJson(PRuntimeStorageHandle storage,
     PJson_Free(root); free(work); return rc;
 }
 
+PRUNTIME_API int PRuntime_StorageExecuteJson(PRuntimeStorageHandle storage,
+        const char* request, unsigned int bytes, char* output, unsigned int capacity, unsigned int* written)
+{
+    return PRuntime_StorageExecuteJsonEx(storage, request, bytes, output, capacity, written, PRUNTIME_SERVICE_JSON_BYTES);
+}
+
 typedef struct RuntimeServiceJob {
     int state; /* 0 free, 1 waiting, 2 running, 3 result */
     volatile LONG cancelled;
     unsigned int request_bytes;
-    char request[4097];
-    PRuntimeServiceResult result;
+    char* req_json;
+    char* res_json;
+    PRuntimeServiceResultHeader result;
 } RuntimeServiceJob;
 struct PRuntimeServiceQueue {
     PRuntimeStorageHandle storage;
     PRuntimeServiceQueueOptions options;
+    unsigned int max_json_bytes;
     CRITICAL_SECTION lock;
     RuntimeServiceJob jobs[8];
     unsigned long bridge_id;
@@ -1166,8 +1243,12 @@ static int runtime_queue_either_thread(PRuntimeServiceQueueHandle queue)
     if (!queue) return PRUNTIME_ARGUMENT;
     return GetCurrentThreadId() == queue->owner || GetCurrentThreadId() == queue->options.delivery_thread_id ? PRUNTIME_OK : PRUNTIME_STATE;
 }
-PRUNTIME_API int PRuntime_ServiceQueueCreate(PRuntimeStorageHandle storage,
-        const PRuntimeServiceQueueOptions* options, PRuntimeServiceQueueHandle* output)
+static void runtime_queue_job_clear(RuntimeServiceJob* job)
+{
+    free(job->req_json); free(job->res_json); memset(job, 0, sizeof(*job));
+}
+static int runtime_queue_create(PRuntimeStorageHandle storage,
+        const PRuntimeServiceQueueOptions* options, PRuntimeServiceQueueHandle* output, unsigned int max_json_bytes)
 {
     PRuntimeServiceQueueHandle queue;
     unsigned int i;
@@ -1193,9 +1274,26 @@ PRUNTIME_API int PRuntime_ServiceQueueCreate(PRuntimeStorageHandle storage,
     }
     queue = (PRuntimeServiceQueueHandle)calloc(1, sizeof(*queue)); if (!queue) return PRUNTIME_MEMORY;
     queue->storage = storage; queue->options = *options; queue->owner = GetCurrentThreadId();
+    queue->max_json_bytes = max_json_bytes;
     InitializeCriticalSection(&queue->lock); storage->queue_count++;
     for (i = 0; i < PRUNTIME_SERVICE_MAX_QUEUES; i++) if (!storage->queues[i]) { storage->queues[i] = queue; break; }
     *output = queue; return PRUNTIME_OK;
+}
+PRUNTIME_API int PRuntime_ServiceQueueCreate(PRuntimeStorageHandle storage,
+        const PRuntimeServiceQueueOptions* options, PRuntimeServiceQueueHandle* output)
+{
+    return runtime_queue_create(storage, options, output, PRUNTIME_SERVICE_JSON_BYTES);
+}
+PRUNTIME_API int PRuntime_ServiceQueueCreateEx(PRuntimeStorageHandle storage,
+        const PRuntimeServiceQueueOptionsEx* options, PRuntimeServiceQueueHandle* output)
+{
+    PRuntimeServiceQueueOptions legacy;
+    if (!options || options->size != sizeof(*options) || options->version != PRUNTIME_SERVICE_QUEUE_EX_VERSION ||
+            options->max_json_bytes < PRUNTIME_SERVICE_JSON_BYTES || options->max_json_bytes > PRUNTIME_SERVICE_V2_JSON_BYTES) return PRUNTIME_ARGUMENT;
+    legacy.size = sizeof(legacy); legacy.version = PRUNTIME_VERSION;
+    legacy.tab_id = options->tab_id; legacy.page_generation = options->page_generation;
+    legacy.delivery_thread_id = options->delivery_thread_id;
+    return runtime_queue_create(storage, &legacy, output, options->max_json_bytes);
 }
 PRUNTIME_API int PRuntime_ServiceQueueSubmit(PRuntimeServiceQueueHandle queue, const PRuntimeServiceRequest* request)
 {
@@ -1205,7 +1303,7 @@ PRUNTIME_API int PRuntime_ServiceQueueSubmit(PRuntimeServiceQueueHandle queue, c
     rc = runtime_queue_thread(queue, 1); if (rc != PRUNTIME_OK) return rc;
     if (!request || request->size != sizeof(*request) || request->version != PRUNTIME_VERSION ||
             !request->bridge_id || !request->request_id || !request->method || !request->json || !request->json_bytes) return PRUNTIME_ARGUMENT;
-    if (request->json_bytes > PRUNTIME_SERVICE_JSON_BYTES) return PRUNTIME_LIMIT;
+    if (request->json_bytes > queue->max_json_bytes) return PRUNTIME_LIMIT;
     if (strcmp(request->method, "storage.sql")) return PRUNTIME_DENIED;
     if (request->tab_id != queue->options.tab_id || request->page_generation != queue->options.page_generation) return PRUNTIME_STATE;
     if (memchr(request->json, 0, request->json_bytes)) return PRUNTIME_INVALID;
@@ -1215,12 +1313,19 @@ PRUNTIME_API int PRuntime_ServiceQueueSubmit(PRuntimeServiceQueueHandle queue, c
         for (i = 0; i < 8; i++) if (!queue->jobs[i].state) { job = &queue->jobs[i]; break; }
         if (!job) rc = PRUNTIME_LIMIT;
         else {
-            memset(job, 0, sizeof(*job)); job->state = 1;
-            job->request_bytes = request->json_bytes; memcpy(job->request, request->json, request->json_bytes);
-            job->result.size = sizeof(job->result); job->result.version = PRUNTIME_VERSION;
-            job->result.tab_id = request->tab_id; job->result.page_generation = request->page_generation;
-            job->result.bridge_id = request->bridge_id; job->result.request_id = request->request_id;
-            queue->bridge_id = request->bridge_id; queue->last_request_id = request->request_id;
+            job->req_json = (char*)malloc(request->json_bytes + 1);
+            job->res_json = (char*)malloc(queue->max_json_bytes + 1);
+            if (!job->req_json || !job->res_json) {
+                runtime_queue_job_clear(job); rc = PRUNTIME_MEMORY;
+            } else {
+                job->state = 1;
+                job->request_bytes = request->json_bytes; memcpy(job->req_json, request->json, request->json_bytes);
+                job->req_json[request->json_bytes] = 0;
+                job->result.size = sizeof(job->result); job->result.version = PRUNTIME_SERVICE_QUEUE_EX_VERSION;
+                job->result.tab_id = request->tab_id; job->result.page_generation = request->page_generation;
+                job->result.bridge_id = request->bridge_id; job->result.request_id = request->request_id;
+                queue->bridge_id = request->bridge_id; queue->last_request_id = request->request_id;
+            }
         }
     }
     LeaveCriticalSection(&queue->lock); return rc;
@@ -1243,18 +1348,19 @@ PRUNTIME_API int PRuntime_ServiceQueueProcessOne(PRuntimeServiceQueueHandle queu
     }
     LeaveCriticalSection(&queue->lock); if (rc != PRUNTIME_OK) return rc;
     queue->storage->operation_cancel = &job->cancelled; queue->storage->queue_processing = 1;
-    job->result.result = PRuntime_StorageExecuteJson(queue->storage, job->request, job->request_bytes,
-        job->result.json, sizeof(job->result.json), &job->result.json_bytes);
+    job->result.result = PRuntime_StorageExecuteJsonEx(queue->storage, job->req_json, job->request_bytes,
+        job->res_json, queue->max_json_bytes + 1, &job->result.json_bytes, queue->max_json_bytes);
     queue->storage->queue_processing = 0; queue->storage->operation_cancel = NULL;
     if (job->result.result != PRUNTIME_OK) {
         error.size = sizeof(error); error.version = PRUNTIME_VERSION;
         if (PRuntime_StorageGetError(queue->storage, &error) != PRUNTIME_OK) memset(&error, 0, sizeof(error));
-        sprintf(job->result.json, "{\"version\":1,\"error\":{\"code\":%d,\"dbResult\":%d,\"category\":%d}}",
+        sprintf(job->res_json, "{\"version\":1,\"error\":{\"code\":%d,\"dbResult\":%d,\"category\":%d}}",
             job->result.result, error.db_result, error.db_category);
-        job->result.json_bytes = (unsigned int)strlen(job->result.json);
+        job->result.json_bytes = (unsigned int)strlen(job->res_json);
     }
     EnterCriticalSection(&queue->lock);
-    job->state = queue->revoked || InterlockedCompareExchange((LONG*)&job->cancelled, 0, 0) ? 0 : 3;
+    if (queue->revoked || InterlockedCompareExchange((LONG*)&job->cancelled, 0, 0)) runtime_queue_job_clear(job);
+    else { free(job->req_json); job->req_json = NULL; job->state = 3; }
     queue->processing = 0; LeaveCriticalSection(&queue->lock); *processed = 1; return PRUNTIME_OK;
 }
 PRUNTIME_API int PRuntime_ServiceQueueTakeResult(PRuntimeServiceQueueHandle queue, PRuntimeServiceResult* result)
@@ -1269,7 +1375,36 @@ PRUNTIME_API int PRuntime_ServiceQueueTakeResult(PRuntimeServiceQueueHandle queu
     else {
         for (i = 0; i < 8; i++) if (queue->jobs[i].state == 3 && (!job || queue->jobs[i].result.request_id < job->result.request_id)) job = &queue->jobs[i];
         if (!job) rc = PRUNTIME_NOT_FOUND;
-        else { *result = job->result; job->state = 0; }
+        else if (job->result.json_bytes > PRUNTIME_SERVICE_JSON_BYTES) rc = PRUNTIME_LIMIT;
+        else {
+            memset(result, 0, sizeof(*result)); result->size = sizeof(*result); result->version = PRUNTIME_VERSION;
+            result->tab_id = job->result.tab_id; result->page_generation = job->result.page_generation;
+            result->bridge_id = job->result.bridge_id; result->request_id = job->result.request_id;
+            result->result = job->result.result; result->json_bytes = job->result.json_bytes;
+            memcpy(result->json, job->res_json, job->result.json_bytes + 1);
+            runtime_queue_job_clear(job);
+        }
+    }
+    LeaveCriticalSection(&queue->lock); return rc;
+}
+PRUNTIME_API int PRuntime_ServiceQueueTakeResultEx(PRuntimeServiceQueueHandle queue,
+        PRuntimeServiceResultHeader* header, char* json_buffer, unsigned int json_capacity)
+{
+    RuntimeServiceJob* job;
+    unsigned int i;
+    int rc;
+    rc = runtime_queue_thread(queue, 1); if (rc != PRUNTIME_OK) return rc;
+    if (!header || header->size != sizeof(*header) || header->version != PRUNTIME_SERVICE_QUEUE_EX_VERSION || !json_buffer) return PRUNTIME_ARGUMENT;
+    if (json_capacity < queue->max_json_bytes + 1) return PRUNTIME_LIMIT;
+    EnterCriticalSection(&queue->lock); job = NULL;
+    if (queue->revoked) rc = PRUNTIME_STATE;
+    else {
+        for (i = 0; i < 8; i++) if (queue->jobs[i].state == 3 && (!job || queue->jobs[i].result.request_id < job->result.request_id)) job = &queue->jobs[i];
+        if (!job) rc = PRUNTIME_NOT_FOUND;
+        else {
+            *header = job->result; memcpy(json_buffer, job->res_json, job->result.json_bytes + 1);
+            runtime_queue_job_clear(job);
+        }
     }
     LeaveCriticalSection(&queue->lock); return rc;
 }
@@ -1282,7 +1417,7 @@ PRUNTIME_API int PRuntime_ServiceQueueCancel(PRuntimeServiceQueueHandle queue, u
     rc = PRUNTIME_NOT_FOUND; EnterCriticalSection(&queue->lock);
     for (i = 0; i < 8; i++) if (queue->jobs[i].state && queue->jobs[i].result.bridge_id == bridge && queue->jobs[i].result.request_id == request) {
         if (queue->jobs[i].state == 2) InterlockedExchange((LONG*)&queue->jobs[i].cancelled, 1);
-        else queue->jobs[i].state = 0;
+        else runtime_queue_job_clear(&queue->jobs[i]);
         rc = PRUNTIME_OK; break;
     }
     LeaveCriticalSection(&queue->lock); return rc;
@@ -1295,7 +1430,7 @@ PRUNTIME_API int PRuntime_ServiceQueueRevoke(PRuntimeServiceQueueHandle queue)
     EnterCriticalSection(&queue->lock); queue->revoked = 1;
     for (i = 0; i < 8; i++) {
         if (queue->jobs[i].state == 2) InterlockedExchange((LONG*)&queue->jobs[i].cancelled, 1);
-        else queue->jobs[i].state = 0;
+        else runtime_queue_job_clear(&queue->jobs[i]);
     }
     LeaveCriticalSection(&queue->lock); return PRUNTIME_OK;
 }
@@ -1410,9 +1545,9 @@ static int rv_snapshot_valid_ex(const PRuntimeApprovalSnapshot* s, int extended)
             strcmp(canonical, s->id) || rv_length(s->installation_id, 33) != 32 ||
             !rv_id(s->installation_id, 32) || !s->app_version || s->app_version > 2147483647U)
         return PRUNTIME_INVALID;
-    if ((!extended && s->revision != 1) || !s->revision || s->revision > 2147483647U || s->runtime_api_version != 1 || s->digest_algorithm != PRUNTIME_DIGEST_SHA256 ||
+    if ((!extended && s->revision != 1) || !s->revision || s->revision > 2147483647U || !runtime_permission_mask(s->runtime_api_version) || s->digest_algorithm != PRUNTIME_DIGEST_SHA256 ||
             s->approval_policy != 1 ||
-            ((s->requested_permissions | s->approved_permissions) & ~PRUNTIME_PERMISSION_SQL)) return PRUNTIME_UNSUPPORTED;
+            ((s->requested_permissions | s->approved_permissions) & ~runtime_permission_mask(s->runtime_api_version))) return PRUNTIME_UNSUPPORTED;
     if (s->approved_permissions != s->requested_permissions) return PRUNTIME_DENIED;
     return PRUNTIME_OK;
 }
@@ -1513,7 +1648,7 @@ PRUNTIME_API int PRuntime_InstalledStorageOpen(PRuntimeRevisionHandle r,
             (error && (error->size != sizeof(*error) || error->version != 1))) return PRUNTIME_ARGUMENT;
     if (!r->installed) rc = PRUNTIME_DENIED;
     else if (r->state != PRUNTIME_REVISION_COMPLETE || r->storage_children || r->intent_children || r->update_children) rc = PRUNTIME_STATE;
-    else if (options->granted_permissions & ~PRUNTIME_PERMISSION_SQL) rc = PRUNTIME_UNSUPPORTED;
+    else if (options->granted_permissions & ~runtime_permission_mask(r->manifest->runtime_api_version)) rc = PRUNTIME_UNSUPPORTED;
     else if (!(options->granted_permissions & r->record.approval.approved_permissions & PRUNTIME_PERMISSION_SQL)) rc = PRUNTIME_DENIED;
     if (rc != PRUNTIME_OK) { if (error) runtime_storage_error_init(error, rc); return rc; }
     storage = (PRuntimeStorageHandle)calloc(1, sizeof(*storage));
@@ -1533,7 +1668,7 @@ PRUNTIME_API int PRuntime_InstalledStorageOpen(PRuntimeRevisionHandle r,
     if (rc == PRUNTIME_OK) rc = rv_provider_rc(provider->open_existing_location(provider->user_data,
             storage->info.key, &storage->location));
     if (rc == PRUNTIME_OK && (!storage->location.token || !storage->location.path_bytes ||
-            storage->location.path_bytes > PRUNTIME_ROOT_BYTES || storage->location.path[0] != '\\' ||
+            storage->location.path_bytes > PRUNTIME_ROOT_BYTES || !runtime_storage_native_path(storage->location.path, storage->location.path_bytes) ||
             !runtime_text(storage->location.path, storage->location.path_bytes) ||
             storage->location.path[storage->location.path_bytes])) rc = PRUNTIME_IO;
     if (rc == PRUNTIME_OK) rc = runtime_storage_cancel(storage);
@@ -1762,6 +1897,7 @@ static int rv_step(PRuntimeRevisionHandle r)
         rc = rv_refresh(r); if (rc != PRUNTIME_OK) return rc;
         if (strcmp(r->manifest->info.id, r->record.approval.id) ||
                 r->manifest->info.app_version != r->record.approval.app_version ||
+                r->manifest->runtime_api_version != r->record.approval.runtime_api_version ||
                 r->manifest->info.requested_permissions != r->record.approval.requested_permissions ||
                 memcmp(r->content_id, r->record.approval.content_id, 32)) return PRUNTIME_INVALID;
     }
@@ -1822,7 +1958,7 @@ PRUNTIME_API int PRuntime_RevisionBuildApproval(PRuntimeRevisionHandle r,
     memset(&snapshot, 0, sizeof(snapshot)); snapshot.size = sizeof(snapshot); snapshot.version = PRUNTIME_VERSION;
     strcpy(snapshot.id, r->manifest->info.id); strcpy(snapshot.installation_id, options->installation_id);
     snapshot.revision = 1; snapshot.app_version = r->manifest->info.app_version;
-    snapshot.runtime_api_version = 1; snapshot.digest_algorithm = PRUNTIME_DIGEST_SHA256;
+    snapshot.runtime_api_version = r->manifest->runtime_api_version; snapshot.digest_algorithm = PRUNTIME_DIGEST_SHA256;
     memcpy(snapshot.content_id, r->content_id, 32); snapshot.approval_policy = 1;
     snapshot.requested_permissions = snapshot.approved_permissions = r->manifest->info.requested_permissions;
     *output = snapshot; return PRUNTIME_OK;
@@ -1886,6 +2022,7 @@ static int rv_registration_valid(PRuntimeRevisionHandle r, const PRuntimeRegistr
             record->target_schema != r->manifest->info.migration_count ||
             strcmp(record->approval.id, r->manifest->info.id) ||
             record->approval.app_version != r->manifest->info.app_version ||
+            record->approval.runtime_api_version != r->manifest->runtime_api_version ||
             record->approval.requested_permissions != r->manifest->info.requested_permissions ||
             memcmp(record->approval.content_id, r->content_id, 32)) return PRUNTIME_INVALID;
     return PRUNTIME_OK;
@@ -2276,7 +2413,7 @@ static int rd_step(PRuntimeInstallDataHandle data)
     case 1:
         rc = rv_provider_rc(data->provider.open_location(data->provider.user_data, data->info.key, &data->location));
         if (rc == PRUNTIME_OK && (!data->location.token || !data->location.path_bytes ||
-                data->location.path_bytes > PRUNTIME_ROOT_BYTES || data->location.path[0] != '\\' ||
+                data->location.path_bytes > PRUNTIME_ROOT_BYTES || !runtime_storage_native_path(data->location.path, data->location.path_bytes) ||
                 !runtime_text(data->location.path, data->location.path_bytes) || data->location.path[data->location.path_bytes])) rc = PRUNTIME_IO;
         break;
     case 2:
@@ -2579,7 +2716,8 @@ static int ru_history(PRuntimeRevisionHandle current, PRuntimeRevisionHandle can
     PRuntimeRevisionFile* af;
     PRuntimeRevisionFile* bf;
     unsigned int i;
-    if (current->manifest->info.requested_permissions != candidate->manifest->info.requested_permissions ||
+    if (current->manifest->runtime_api_version != candidate->manifest->runtime_api_version ||
+            current->manifest->info.requested_permissions != candidate->manifest->info.requested_permissions ||
             current->manifest->info.migration_count != candidate->manifest->info.migration_count) return PRUNTIME_UNSUPPORTED;
     for (i = 0; i < current->manifest->info.migration_count; ++i) {
         a = &current->manifest->migrations[i]; b = &candidate->manifest->migrations[i];
@@ -3059,7 +3197,7 @@ static int restore_check_storage(const PRuntimeRegistrationRecord* expected,
     rc = rv_provider_rc(storage->open_existing_location(storage->user_data, key, location));
     if (rc != PRUNTIME_OK) return rc;
     if (!location->token || !location->path_bytes || location->path_bytes > PRUNTIME_ROOT_BYTES ||
-            location->path[0] != '\\' || location->path[location->path_bytes] ||
+            !runtime_storage_native_path(location->path, location->path_bytes) || location->path[location->path_bytes] ||
             !runtime_text(location->path, location->path_bytes)) return PRUNTIME_INVALID;
     sprintf(identity, "Positron.storage.v1:installed:%s:%s",
             expected->approval.id, expected->approval.installation_id);
@@ -3160,6 +3298,7 @@ PRUNTIME_API int PRuntime_InstalledRestore(PRuntimeRevisionHandle prepared,
             expected->target_schema != prepared->manifest->info.migration_count ||
             strcmp(expected->approval.id, prepared->manifest->info.id) ||
             expected->approval.app_version != prepared->manifest->info.app_version ||
+            expected->approval.runtime_api_version != prepared->manifest->runtime_api_version ||
             expected->approval.requested_permissions != prepared->manifest->info.requested_permissions ||
             memcmp(expected->approval.content_id, prepared->content_id, 32)) return PRUNTIME_INVALID;
     return restore_run(prepared, expected, prepared->root.canonical, options,

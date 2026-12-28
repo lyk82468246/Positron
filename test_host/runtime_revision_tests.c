@@ -354,7 +354,7 @@ BOOL test1377_runtime_revision_contract(void)
         case 6: f.record.generation = 6; rc = PRUNTIME_INVALID; break;
         case 7: f.changed_generation = 1; rc = PRUNTIME_INVALID; break;
         case 8: f.record.approval.approved_permissions = 0; rc = PRUNTIME_DENIED; break;
-        case 9: f.record.approval.runtime_api_version = 2; rc = PRUNTIME_UNSUPPORTED; break;
+        case 9: f.record.approval.runtime_api_version = 3; rc = PRUNTIME_UNSUPPORTED; break;
         case 10: strcpy(f.record.approval.installation_id, "11112233445566778899aabbccddeeff"); rc = PRUNTIME_INVALID; break;
         case 11: f.partial_root = 1; rc = PRUNTIME_IO; break;
         case 12: f.partial_registry = 1; rc = PRUNTIME_IO; break;
@@ -845,6 +845,9 @@ BOOL test1380_runtime_install_data_contract(void)
     revision_error[0] = 0;
     RCHECK(GetModuleFileNameW(NULL, module, MAX_PATH) && wcslen(module) < MAX_PATH - 55);
     slash = wcsrchr(module, L'\\'); RCHECK(slash != NULL); *slash = 0;
+#ifndef _WIN32_WCE
+    if (module[1] == L':') memmove(module, module + 2, (wcslen(module + 2) + 1) * sizeof(WCHAR));
+#endif
     wsprintfW(root, L"%s\\installed-data-%lu", module, GetCurrentProcessId());
     owned_root = CreateDirectoryW(root, NULL) != 0; RCHECK(owned_root);
     memset(&intent_provider, 0, sizeof(intent_provider)); intent_provider.size = sizeof(intent_provider); intent_provider.version = 1;
@@ -1027,6 +1030,9 @@ static BOOL existing_db_cases(int writable)
     revision_error[0] = 0;
     RCHECK(GetModuleFileNameW(NULL, module, MAX_PATH) && wcslen(module) < MAX_PATH - 55);
     slash = wcsrchr(module, L'\\'); RCHECK(slash != NULL); *slash = 0;
+#ifndef _WIN32_WCE
+    if (module[1] == L':') memmove(module, module + 2, (wcslen(module + 2) + 1) * sizeof(WCHAR));
+#endif
     wsprintfW(root, L"%s\\existing-db-%lu", module, GetCurrentProcessId());
     owned_root = CreateDirectoryW(root, NULL) != 0; RCHECK(owned_root);
     memset(&options, 0, sizeof(options)); options.size = sizeof(options); options.version = 1;
@@ -1112,6 +1118,9 @@ BOOL test1382_db_existing_writable(void)
     RCHECK(existing_db_cases(1));
     RCHECK(GetModuleFileNameW(NULL, module, MAX_PATH) && wcslen(module) < MAX_PATH - 50);
     slash = wcsrchr(module, L'\\'); RCHECK(slash != NULL); *slash = 0;
+#ifndef _WIN32_WCE
+    if (module[1] == L':') memmove(module, module + 2, (wcslen(module + 2) + 1) * sizeof(WCHAR));
+#endif
     wsprintfW(path, L"%s\\writable-existing-%lu.db", module, GetCurrentProcessId());
     RCHECK(GetFileAttributesW(path) == 0xffffffffUL);
     RCHECK(WideCharToMultiByte(CP_UTF8, 0, path, -1, utf8, sizeof(utf8), NULL, NULL));
@@ -1244,6 +1253,9 @@ BOOL test1383_runtime_ready_storage(void)
     memset(&f, 0, sizeof(f)); memset(&platform, 0, sizeof(platform));
     RCHECK(GetModuleFileNameW(NULL, module, MAX_PATH) && wcslen(module) < MAX_PATH-55);
     slash = wcsrchr(module, L'\\'); RCHECK(slash != NULL); *slash = 0;
+#ifndef _WIN32_WCE
+    if (module[1] == L':') memmove(module, module + 2, (wcslen(module + 2) + 1) * sizeof(WCHAR));
+#endif
     wsprintfW(root, L"%s\\ready-storage-%lu", module, GetCurrentProcessId());
     RCHECK(CreateDirectoryW(root, NULL));
     output = (char*)malloc(4097); RCHECK(output != NULL);

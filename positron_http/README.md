@@ -133,7 +133,9 @@ allocator、线程栈、TLS 和系统 socket 开销，不把固定缓冲预算�
 Sink、协议、预算、timeout、取消及 transport 错误有独立机器分类，保留底层 transport 分类。
 失败可能已有部分 sink bytes，宿主须丢弃或明确标为未完成；OK 只表示传输完成，不代表
 2xx、保存文件成功或页面提交。HTTPS 始终校验 chain/hostname，流式入口不受诊断用
-`PHttp_SetInsecure` 影响，不降级、不默默回退；首版没有 Range、POST stream 或下载管理。
+`PHttp_SetInsecure` 影响，不降级、不默默回退；不提供 Range 或下载管理。
+
+通用流式请求与 SSE 消费者可使用 additive 入口 `PHttp_StreamCreateRequest` / `PHttp_StreamExecute`（`PHttpStreamRequestOptions`），支持 `GET`/`POST`/`PUT`/`DELETE`/`PATCH`/`HEAD`、最多 256 KiB 请求正文、自定义请求头、最长 300 s 期限（依赖 `PTLS_TRANSPORT_VERSION_2`）、跨线程 `PHttp_StreamCancel` 与按块增量交付，同时处理 303/307/308 重定向并在跨 origin 重定向前拒绝携带 `Authorization`/`Cookie`/`x-api-key`/`api-key` 等敏感头。
 
 新 HTTP DLL 静态导入 `PTls_Transport*`，必须部署同一次正式 stage 的 HTTP/TLS DLL。
 消费者不直接链接 Winsock/TLS 或解析英文错误；应用 worker/消息、文件命名及原子保存策略

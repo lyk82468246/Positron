@@ -1,12 +1,68 @@
 #include <string.h>
+#include <stdlib.h>
+#include <stdio.h>
 #include "app_runtime_services.h"
 #include "resource.h"
+#include "../positron_json/positron_json.h"
 #ifdef _DEBUG
 #include <stdio.h>
 #include "app_debug.h"
 #endif
 
 static const char *const app_runtime_methods[] = { "storage.sql" };
+
+static int app_runtime_clipboard(AppRuntimeServices *services,
+        const PBrowserServiceRequest *source)
+{
+    PJsonParseLimits limits;
+    HANDLE root;
+    HGLOBAL memory;
+    WCHAR *wide;
+    const char *text;
+    unsigned int i;
+    double version;
+    DWORD native_error;
+    int length, ok;
+    if (!(services->granted_permissions & PRUNTIME_PERMISSION_CLIPBOARD)) return 1;
+    for (i=0;i<16 && services->clipboard[i].pending;++i) { }
+    if (i==16) return 1;
+    root=NULL; memory=NULL; ok=0; native_error=0;
+    limits.size=sizeof(limits); limits.version=1; limits.max_bytes=262144;
+    limits.max_depth=16; limits.max_tokens=1024;
+    if (PJson_ParseEx(source->params_json,source->params_bytes,&limits,&root)==PJSON_PARSE_OK &&
+            PJson_GetType(root)==PJSON_TYPE_OBJECT && PJson_GetDouble(root,"version",&version) && version==1) {
+        text=PJson_GetString(root,"text");
+        if (text && strlen(text)<=65536) {
+            length=MultiByteToWideChar(CP_UTF8,0,text,-1,NULL,0);
+            if (length>0) memory=GlobalAlloc(GMEM_MOVEABLE,(SIZE_T)length*sizeof(WCHAR));
+            wide=memory ? (WCHAR *)GlobalLock(memory) : NULL;
+            if (wide) {
+                ok=MultiByteToWideChar(CP_UTF8,0,text,-1,wide,length)==length;
+                GlobalUnlock(memory);
+            }
+            if (ok) {
+                ok=0;
+                /* Bootstrap runs on a temporary worker; create the native
+                 * clipboard owner lazily on the live session owner thread. */
+                if (!IsWindow(services->clipboard_owner)) services->clipboard_owner=CreateWindowW(
+                        L"STATIC",L"",WS_POPUP,0,0,0,0,NULL,NULL,GetModuleHandle(NULL),NULL);
+                if (services->clipboard_owner && OpenClipboard(services->clipboard_owner)) {
+                    if (EmptyClipboard() && SetClipboardData(CF_UNICODETEXT,memory)) {
+                        memory=NULL; ok=1;
+                    } else native_error=GetLastError();
+                    CloseClipboard();
+                } else native_error=GetLastError();
+            }
+        }
+    }
+    if (memory) GlobalFree(memory);
+    PJson_Free(root);
+    services->clipboard[i].token=source->token;
+    services->clipboard[i].succeeded=ok;
+    services->clipboard[i].native_error=native_error;
+    services->clipboard[i].pending=1;
+    return 0;
+}
 
 #ifdef _DEBUG
 static void app_runtime_services_debug(AppRuntimeServices *services,
@@ -36,6 +92,13 @@ static int app_runtime_submit(void *parameter, const PBrowserServiceRequest *sou
             source->version != PBROWSER_SERVICE_VERSION ||
             source->tab_id != services->tab_id ||
             source->page_generation != services->generation) return 1;
+    if (services->api_version>=2) {
+        if (!strcmp(source->method,"http.request") || !strcmp(source->method,"http.stream"))
+            return (services->granted_permissions & PRUNTIME_PERMISSION_HTTP) ?
+                    AppRuntimeHttp_Submit(services->http,source) : 1;
+        if (!strcmp(source->method,"clipboard.write")) return app_runtime_clipboard(services,source);
+    }
+    if (strcmp(source->method,"storage.sql") || !(services->granted_permissions & PRUNTIME_PERMISSION_SQL)) return 1;
     memset(&request, 0, sizeof(request));
     request.size = sizeof(request);
     request.version = PRUNTIME_VERSION;
@@ -52,10 +115,17 @@ static int app_runtime_submit(void *parameter, const PBrowserServiceRequest *sou
 static void app_runtime_cancel(void *parameter, const PBrowserServiceToken *token)
 {
     AppRuntimeServices *services;
+    unsigned int i;
 
     services = (AppRuntimeServices *) parameter;
     if (token != NULL) AppRuntimePage_Cancel(services->page,
             token->bridge_id, token->request_id);
+    if (token != NULL) {
+        AppRuntimeHttp_Cancel(services->http,token->bridge_id,token->request_id);
+        for (i=0;i<16;++i) if (services->clipboard[i].pending &&
+                services->clipboard[i].token.bridge_id==token->bridge_id &&
+                services->clipboard[i].token.request_id==token->request_id) services->clipboard[i].pending=0;
+    }
 }
 
 int AppRuntimeServices_Begin(AppRuntimeServices *services, AppRuntimeApp *app,
@@ -64,22 +134,39 @@ int AppRuntimeServices_Begin(AppRuntimeServices *services, AppRuntimeApp *app,
     memset(services, 0, sizeof(*services));
     services->tab_id = tab_id;
     services->generation = generation;
-    services->page = AppRuntimeApp_BeginPage(app, tab_id, generation);
-    return services->page == NULL ? 1 : 0;
+    services->api_version=AppRuntimeApp_ApiVersion(app);
+    services->granted_permissions=AppRuntimeApp_GrantedPermissions(app);
+    if (services->granted_permissions & PRUNTIME_PERMISSION_SQL) {
+        services->page = AppRuntimeApp_BeginPage(app, tab_id, generation);
+        if (!services->page) return 1;
+        if (services->api_version>=2) {
+            services->sql_json=(char *)malloc(PRUNTIME_SERVICE_V2_JSON_BYTES+1);
+            if (!services->sql_json) { AppRuntimeServices_Revoke(services); return 1; }
+        }
+    }
+    if (services->granted_permissions & PRUNTIME_PERMISSION_HTTP) {
+        services->http=AppRuntimeHttp_Create();
+        if (!services->http) { AppRuntimeServices_Revoke(services); return 1; }
+    }
+    return services->api_version==2 || services->page ? 0 : 1;
 }
 
 int AppRuntimeServices_Prepare(AppRuntimeServices *services, HANDLE session)
 {
     PBrowserServiceOptions options;
+    PBrowserServiceOptionsEx options_ex;
+    char grants[160];
+    unsigned long count;
     HINSTANCE instance;
     HRSRC resource;
     HGLOBAL loaded;
     const char *source;
     DWORD bytes;
     int ready;
+    int rc;
 
     if (services->registered) return 1;
-    ready = AppRuntimePage_Ready(services->page);
+    ready = services->page ? AppRuntimePage_Ready(services->page) : 1;
     if (ready <= 0) return ready;
     memset(&options, 0, sizeof(options));
     options.size = sizeof(options);
@@ -92,16 +179,54 @@ int AppRuntimeServices_Prepare(AppRuntimeServices *services, HANDLE session)
     options.cancel = app_runtime_cancel;
     options.pw = services;
     services->session = session;
-    if (PBrowser_ScriptSessionRegisterServices(session, &options) != PBROWSER_OK) return -1;
+    if (services->api_version==1) {
+        if (PBrowser_ScriptSessionRegisterServices(session, &options) != PBROWSER_OK) return -1;
+    } else {
+        count=0;
+        if (services->granted_permissions & PRUNTIME_PERMISSION_SQL) services->methods[count++]="storage.sql";
+        if (services->granted_permissions & PRUNTIME_PERMISSION_HTTP) {
+            services->methods[count++]="http.request"; services->methods[count++]="http.stream";
+        }
+        if (services->granted_permissions & PRUNTIME_PERMISSION_CLIPBOARD) services->methods[count++]="clipboard.write";
+        memset(&options_ex,0,sizeof(options_ex)); options_ex.size=sizeof(options_ex); options_ex.version=2;
+        options_ex.tab_id=services->tab_id; options_ex.page_generation=services->generation;
+        options_ex.methods=services->methods; options_ex.method_count=count;
+        options_ex.submit=app_runtime_submit; options_ex.cancel=app_runtime_cancel; options_ex.pw=services;
+        options_ex.max_request_json_bytes=262144; options_ex.max_response_json_bytes=262144;
+        options_ex.max_queued_events=32;
+        rc=count ? PBrowser_ScriptSessionRegisterServicesEx(session,&options_ex) : PBROWSER_OK;
+        if (rc!=PBROWSER_OK) {
+#ifdef _DEBUG
+            app_runtime_services_debug(services,"register-v2",rc);
+#endif
+            return -1;
+        }
+        _snprintf(grants,sizeof(grants),"window.__positronGranted={sql:%d,http:%d,clipboard:%d};",
+                (services->granted_permissions & PRUNTIME_PERMISSION_SQL)!=0,
+                (services->granted_permissions & PRUNTIME_PERMISSION_HTTP)!=0,
+                (services->granted_permissions & PRUNTIME_PERMISSION_CLIPBOARD)!=0);
+        if (PBrowser_ScriptSessionEvaluate(session,grants,(int)strlen(grants))!=0) {
+#ifdef _DEBUG
+            app_runtime_services_debug(services,"grants",-1);
+#endif
+            return -1;
+        }
+    }
     services->registered = 1;
     instance = GetModuleHandle(NULL);
-    resource = FindResource(instance, MAKEINTRESOURCE(IDR_APP_RUNTIME_SDK), RT_RCDATA);
+    resource = FindResource(instance, MAKEINTRESOURCE(services->api_version==1 ?
+            IDR_APP_RUNTIME_SDK : IDR_APP_RUNTIME_SDK_V2), RT_RCDATA);
     if (resource == NULL) return -1;
     bytes = SizeofResource(instance, resource);
     loaded = LoadResource(instance, resource);
     source = loaded == NULL ? NULL : (const char *) LockResource(loaded);
     if (source == NULL || !bytes || bytes > 8192 ||
-            PBrowser_ScriptSessionEvaluate(session, source, (int) bytes) != 0) return -1;
+            PBrowser_ScriptSessionEvaluate(session, source, (int) bytes) != 0) {
+#ifdef _DEBUG
+        app_runtime_services_debug(services,"sdk",-1);
+#endif
+        return -1;
+    }
     return 1;
 }
 
@@ -111,16 +236,29 @@ int AppRuntimeServices_Pump(AppRuntimeServices *services)
     PBrowserServiceToken token;
     unsigned long delivered;
     unsigned int drained;
+    unsigned int i;
+    PRuntimeServiceResultHeader header;
+    const AppRuntimeHttpMessage *message;
+    const char *json;
+    char clipboard_json[192];
     int rc;
 
     if (!services->registered) return 0;
     /* One bounded heap-owned copy per context, no allocation in idle ticks. */
     result = &services->result;
-    for (drained = 0; drained < 4; ++drained) {
+    for (drained = 0; services->page && drained < 4; ++drained) {
         if (!services->registered) return 0;
         result->size = sizeof(*result);
         result->version = PRUNTIME_VERSION;
-        rc = AppRuntimePage_Take(services->page, result);
+        if (services->api_version>=2) {
+            header.size=sizeof(header); header.version=PRUNTIME_SERVICE_QUEUE_EX_VERSION;
+            rc=AppRuntimePage_TakeEx(services->page,&header,services->sql_json,PRUNTIME_SERVICE_V2_JSON_BYTES+1);
+            if (rc==PRUNTIME_OK) {
+                result->tab_id=header.tab_id; result->page_generation=header.page_generation;
+                result->bridge_id=header.bridge_id; result->request_id=header.request_id;
+                result->result=header.result; result->json_bytes=header.json_bytes;
+            }
+        } else rc = AppRuntimePage_Take(services->page, result);
         if (rc == PRUNTIME_NOT_FOUND) break;
         if (rc == PRUNTIME_OK) {
             if (result->tab_id != services->tab_id ||
@@ -128,9 +266,12 @@ int AppRuntimeServices_Pump(AppRuntimeServices *services)
             else {
                 token.bridge_id = result->bridge_id;
                 token.request_id = result->request_id;
-                if (PBrowser_ScriptSessionCompleteService(services->session, &token,
-                        result->result == PRUNTIME_OK, result->json,
-                        result->json_bytes) != PBROWSER_OK) rc = PRUNTIME_STATE;
+                rc = PBrowser_ScriptSessionCompleteService(services->session, &token,
+                        result->result == PRUNTIME_OK, services->sql_json ? services->sql_json : result->json,
+                        result->json_bytes);
+                /* NOT_FOUND means this single request was already cancelled by JS. */
+                if (rc == PBROWSER_OK || rc == PBROWSER_ERROR_NOT_FOUND) rc = PRUNTIME_OK;
+                else rc = PRUNTIME_STATE;
             }
         }
         if (rc != PRUNTIME_OK) {
@@ -141,8 +282,33 @@ int AppRuntimeServices_Pump(AppRuntimeServices *services)
         }
     }
     if (!services->registered) return 0;
+    for (drained=0;drained<32;++drained) {
+        message=AppRuntimeHttp_Peek(services->http);
+        if (!message) break;
+        token.bridge_id=message->bridge_id; token.request_id=message->request_id;
+        rc=message->is_event ? PBrowser_ScriptSessionEmitServiceEvent(services->session,&token,
+                message->json_ptr,message->json_bytes) : PBrowser_ScriptSessionCompleteService(services->session,&token,
+                message->succeeded,message->json_ptr,message->json_bytes);
+        if (rc==PBROWSER_ERROR_LIMIT) break; /* retain head, pump Browser first */
+        AppRuntimeHttp_Consume(services->http);
+        /* NOT_FOUND is an already-cancelled token; discard without revoking others. */
+        if (rc!=PBROWSER_OK && rc!=PBROWSER_ERROR_NOT_FOUND) return 1;
+    }
+    for (i=0;i<16;++i) if (services->clipboard[i].pending) {
+        _snprintf(clipboard_json,sizeof(clipboard_json)-1,
+                "{\"version\":1,\"error\":{\"native\":%lu,\"message\":\"Clipboard write failed\"}}",
+                (unsigned long)services->clipboard[i].native_error);
+        clipboard_json[sizeof(clipboard_json)-1]=0;
+        json=services->clipboard[i].succeeded ? "{\"version\":1,\"copied\":true}" : clipboard_json;
+        rc=PBrowser_ScriptSessionCompleteService(services->session,&services->clipboard[i].token,
+                services->clipboard[i].succeeded,json,(unsigned long)strlen(json));
+        if (rc==PBROWSER_ERROR_LIMIT) break;
+        services->clipboard[i].pending=0;
+        if (rc!=PBROWSER_OK && rc!=PBROWSER_ERROR_NOT_FOUND) return 1;
+    }
     delivered = 0;
-    rc = PBrowser_ScriptSessionPumpServices(services->session, 4, &delivered);
+    if (services->api_version==2 && !services->granted_permissions) return 0;
+    rc = PBrowser_ScriptSessionPumpServices(services->session, services->api_version>=2 ? 16 : 4, &delivered);
 #ifdef _DEBUG
     if (rc != PBROWSER_OK) app_runtime_services_debug(services, "callback", rc);
 #endif
@@ -156,5 +322,10 @@ void AppRuntimeServices_Revoke(AppRuntimeServices *services)
         (void) PBrowser_ScriptSessionRevokeServices(services->session);
     }
     services->session = NULL;
+    AppRuntimeHttp_Destroy(services->http); services->http=NULL;
+    free(services->sql_json); services->sql_json=NULL;
+    memset(services->clipboard,0,sizeof(services->clipboard));
+    if (services->clipboard_owner) DestroyWindow(services->clipboard_owner);
+    services->clipboard_owner=NULL;
     AppRuntimePage_Release(&services->page);
 }

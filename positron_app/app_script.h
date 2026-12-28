@@ -73,6 +73,7 @@ typedef struct AppScriptHostCallbacks {
     AppScriptNavigateFn navigate;
     AppScriptScrollFn scroll;
     AppScriptMutationFn mutation;
+    AppScriptMutationFn title_changed;
     AppScriptFormResetAppliedFn form_reset_applied;
     /* Project successful DOM value writes into existing native EDITs. */
     AppScriptFormResetAppliedFn control_value_applied;

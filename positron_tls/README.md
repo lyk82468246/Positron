@@ -74,8 +74,8 @@ Debug/Release 构建目录成对部署匹配的 `positron_http.dll` 与 `positro
 ### 有界可取消 transport
 
 协议适配器可用 `PTls_TransportOpenEx` / `Read` / `Write` / `Close`，旧 connect 和 peer
-ABI 不变。size/version options 显式选择直连 TCP 或 TLS、TLS 验证、1–120000 ms 整个
-连接期限及借用的 manual-reset cancel event；所有连接操作归一个 worker，其他线程仅
+ABI 不变。size/version options 显式选择直连 TCP 或 TLS、TLS 验证、1–120000 ms（v1）或
+1–300000 ms（`PTLS_TRANSPORT_VERSION_2`，供长连接流式 API 使用）整个连接期限及借用的 manual-reset cancel event；所有连接操作归一个 worker，其他线程仅
 SetEvent，不释放连接。读写返回本请求的固定 TRANSPORT 错误分类，不解析全局 LastError。
 Close 不等待 close_notify；本族 handle 不能交给旧 Read/Write/Close。
 

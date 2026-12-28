@@ -42,7 +42,7 @@ PJson_Free(root);
 
 安全敏感的配置/manifest 消费者使用 additive `PJson_ParseEx`，旧 `PJson_Parse` 行为不变。
 调用方初始化 `PJsonParseLimits.size/version`，显式给出输入字节数，以及 `max_bytes`
-（1–65536）、`max_depth`（1–16 个容器层级）、`max_tokens`（1–1024，含键名/容器）。
+（1–262144，由调用方按需收紧）、`max_depth`（1–16 个容器层级）、`max_tokens`（1–1024，含键名/容器）。
 预检在 cJSON 分配树前限制深度和词元，实际语法/转义仍由同一 cJSON 解析。
 
 新入口拒绝 BOM、尾随内容、非法 UTF-8、原始/解码后 NUL、重复键（含转义等价键）、

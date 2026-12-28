@@ -53,7 +53,7 @@ PJSON_API HANDLE PJson_Parse(const char* json_string);
 typedef struct PJsonParseLimits {
     unsigned int size;
     unsigned int version;
-    unsigned int max_bytes;  /* 1..65536 */
+    unsigned int max_bytes;  /* 1..262144; caller selects its own budget */
     unsigned int max_depth;  /* 1..16 container levels */
     unsigned int max_tokens; /* 1..1024; includes object keys/containers */
 } PJsonParseLimits;

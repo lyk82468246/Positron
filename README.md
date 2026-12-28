@@ -31,7 +31,7 @@ Windows Mobile 6 / 6.5（Windows CE 5.2，ARMV4I）以及更早的 Windows Mobil
 | `positron_json.dll` | 基于 cJSON 的有界 JSON opaque-handle 包装 | `PJson_Parse`、读取函数、`PJson_Free` |
 | `positron_db.dll` | 基于 SQLite 的本地数据库、migration、outbox 和 REST 行级同步状态 | `PDb_OpenUtf8`、`PDb_ApplyMigration`、`PDb_SyncBuildRequest`、`PDb_SyncApplyResponse` |
 | `positron_archive.dll` | 基于 miniz 的有界 ZIP 枚举、校验、STORE/DEFLATE 解压及新归档创建 | `PArchive_Open/Read`、`PArchive_WriterCreate/Add/Finish`；见[调用与边界](positron_archive/README.md) |
-| `positron_runtime.dll` | 资源应用（`app://`）元数据、开发目录/隔离 SQL，以及首次安装资源的只读身份核验 | `PRuntime_ManifestCreate`、`PRuntime_PrepareRevision/OpenInstalled`；见[调用与边界](positron_runtime/README.md) |
+| `positron_runtime.dll` | 资源应用（`app://`）元数据、开发目录/隔离 SQL（v1/v2 权限与服务队列）及首次安装资源的只读身份核验 | `PRuntime_ManifestCreate`、`PRuntime_PrepareRevision/OpenInstalled`；见[调用与边界](positron_runtime/README.md) |
 | `positron_media.dll` | 基于 FFmpeg 软解与设备探测的有界媒体解码与宿主时钟调度 | `pm_probe`、`pm_open`、`pm_pump`、`pm_close` |
 | `positron_http.dll` | 基于 TLS 的 HTTP/1.1 GET/POST、流式下载预检与 URL reference 解析 | `PHttp_Init`、`PHttp_GetEx`、`PHttp_PostEx` |
 | `positron_image.dll` | 基于 libjpeg-turbo、libsvgtiny/NanoSVG 与系统编码的位图/SVG 解码、绘制与编码 | `PImage_CreateBitmapFromMemory`、`PImage_DrawBitmap` |
@@ -104,6 +104,7 @@ scripts\device_gate.bat -Candidate local-check
 | `positron_cab/` | VS2008 Smart Device CAB 部署项目 |
 | `assets/` | 项目正式图标（`assets/icons/`：Positron 与 `.pxi` SVG/ICO）及内嵌字体（`assets/fonts/`） |
 | `test_host/` | 回归宿主、设备 fixture 和示例消费者 |
+| `positron_app/examples/` | 纯资源 `.pxi` 示例源码（[`notes`](positron_app/examples/notes/README.md) v1、[`chatbox`](positron_app/examples/chatbox/README.md) v2） |
 | `samples/` | 独立 DLL 消费示例 |
 | `compat/` | WinCE/VS2008 缺失 CRT 与 C99 兼容层 |
 | `netsurf-all-3.11/` | 固定版本的 NetSurf 及支持库源码 |

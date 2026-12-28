@@ -225,22 +225,11 @@ Browser 的默认页面 JS 预算维持 `1.5 MiB`，应用级/上限已借 `0x42
 
 #### Runtime. 纯资源应用与隔离存储
 
-**状态：首次安装、资源更新、CAB 关联与已安装应用页已验收。**
+**状态：v1 首次安装、资源更新、CAB 关联、卸载/恢复与安全回收已验收；Runtime API v2（`network.http` 流式 SSE、`clipboard.write`、64 KiB SQL/HTML、SDK v2）与 [ChatBox 示例](../positron_app/examples/chatbox/README.md) 源码已落地并通过四配置与 Win32 E2E，尚待 WM6/CE5 设备门验收。**
 第三方只提供资源/manifest，使用 `app://` 和原浏览器 UI。稳定规则与分工见
-[运行时计划](../docs/RUNTIME_PLAN.md)，现有预算见[宿主](../positron_app/RUNTIME_HOST.md)，证据归 HANDOFF。
-已接通的资源、受限 SQL、SDK、owner 和空资源不再列为待开发；继续保护旧页保留、取消/stale 与旧 ABI。
+[运行时计划](../docs/RUNTIME_PLAN.md)，现有预算与 v2 服务接线见[宿主](../positron_app/RUNTIME_HOST.md)，证据归 HANDOFF。
 
-保留提交结果读回、未知不重放、后缀恢复、错误数据不 CREATE 和开发目录确认回归。下一阶段的数据迁移需要一致副本合同；权限变化需独立设计。EXE 卸载、原包恢复、所有权清单、引用检查、目录预检、删除租约、逆序安全回收（含中断续删）与 apps 回收入口均已验收，人工确认归 backlog。外置映射卷 CANTOPEN/native2 继续取证，保留已绑定数据。
-URL/ID/开发句柄不替代安装证明，不把授权表开放给作者 SQL，不先以 ID 命中绕过警告。
-安装失败不留有效登记，更新失败保留旧版本/数据，开发与安装数据身份仍分离。
-
-恢复状态原生确认 UI 与 Notes 双语仍为人工 backlog。旧启动/CANTOPEN/mkdir183 根因仍未知，
-再次失败时取非零快照及 VFS 原始返回再判 owner，不用新设备或新门关闭旧失败，不重开 FULL/断电门。
-受限 SQL 仍服从[DB 合同](../positron_db/README.md#opt-in-restricted-requests)，live handle 不交 UI。
-
-用户已授权独立 Archive DLL，不再依赖系统 ZIP provider；实际 PXI 首次安装已接入，CAB 关联已验收。
-Archive 管格式/CRC/预算，Runtime 管 manifest/身份/批准，EXE 管物理 I/O/隔离目录/提交，
-PXI 首装结论依据独立安装门，不把归档读写通过扩大为更新/卸载已实现。普通网页不因 URL 获权；构建与设备门保持串行。
+继续保护旧页保留、取消/stale、旧 ABI 与开发/安装数据身份隔离；URL/ID/开发句柄不替代安装证明，不把授权表开放给作者 SQL。下一步在 WM6/CE5 设备门复验 `TEST 1398`–`1400` 与 ChatBox `.pxi` 实机交互（触摸/SIP/旋转/真实远端 HTTPS），后续再按需评估权限升级、数据迁移副本合同及可选密钥保护。恢复状态原生确认 UI 与 Notes 双语仍为人工 backlog；外置映射卷 CANTOPEN/mkdir183 根因仍待取证，不重开 FULL/断电门。
 
 #### Script. 编译热点与单次长调用
 

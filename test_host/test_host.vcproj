@@ -382,7 +382,10 @@
 			<File RelativePath=".\browser_bootstrap_tests.c"></File>
 			<File RelativePath=".\image_dimension_tests.c"></File>
 			<File RelativePath=".\browser_service_tests.c"></File>
+			<File RelativePath=".\browser_service_v2_tests.c"></File>
+			<File RelativePath=".\runtime_v2_and_budgets_tests.c"></File>
 			<File RelativePath=".\http_stream_tests.c"></File>
+			<File RelativePath=".\http_stream_request_tests.c"></File>
 			<File RelativePath=".\http_cookie_tests.c"></File>
 			<File RelativePath=".\http_cache_tests.c"></File>
 			<File RelativePath=".\css_cache_tests.c"></File>
