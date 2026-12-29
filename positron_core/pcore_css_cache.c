@@ -55,27 +55,21 @@ static const char *pcss_normalize_url(const char *url)
     return (url != NULL && url[0] != '\0') ? url : "http://positron.local/";
 }
 
-static unsigned long pcss_hash_fnv1a(const char *data, int len)
+static void pcss_hash_dual(const char *data, int len,
+        pcore_css_cache_hash *hash)
 {
-    unsigned long h = 2166136261UL;
+    unsigned long a = 2166136261UL;
+    unsigned long b = 5381UL;
     int i;
 
     for (i = 0; i < len; i++) {
-        h ^= (unsigned long) (unsigned char) data[i];
-        h *= 16777619UL;
+        unsigned long byte = (unsigned long) (unsigned char) data[i];
+        a = (a ^ byte) * 16777619UL;
+        b = ((b << 5) + b) ^ byte;
     }
-    return h;
-}
-
-static unsigned long pcss_hash_djb2(const char *data, int len)
-{
-    unsigned long h = 5381UL;
-    int i;
-
-    for (i = 0; i < len; i++) {
-        h = ((h << 5) + h) ^ (unsigned long) (unsigned char) data[i];
-    }
-    return h;
+    hash->a = a;
+    hash->b = b;
+    hash->valid = 1;
 }
 
 static void pcss_entry_destroy(pcore_css_cache_entry *entry)
@@ -236,15 +230,16 @@ static pcore_css_cache_entry *pcss_evict_lru_locked(void)
 
 css_stylesheet *pcore_css_cache_lookup(const char *url, const char *data,
         int len, PCoreResolveUrlFn resolve, void *pw,
-        pcore_css_cache_entry **out_entry)
+        pcore_css_cache_entry **out_entry, pcore_css_cache_hash *hash)
 {
     const char *eff_url;
-    unsigned long hash_a;
-    unsigned long hash_b;
+    pcore_css_cache_hash local_hash;
     pcore_css_cache_entry *cands[PCORE_CSS_CACHE_MAX_SLOTS];
     int cand_count = 0;
     int i;
 
+    if (hash == NULL) { hash = &local_hash; }
+    hash->valid = 0;
     if (out_entry != NULL) {
         *out_entry = NULL;
     }
@@ -256,16 +251,15 @@ css_stylesheet *pcore_css_cache_lookup(const char *url, const char *data,
     if (strlen(eff_url) >= PCORE_CSS_CACHE_MAX_URL_BYTES) {
         return NULL;
     }
-    hash_a = pcss_hash_fnv1a(data, len);
-    hash_b = pcss_hash_djb2(data, len);
+    pcss_hash_dual(data, len, hash);
 
     pcss_lock_ensure();
     EnterCriticalSection(&g_css_lock);
     for (i = 0; i < PCORE_CSS_CACHE_MAX_SLOTS; i++) {
         pcore_css_cache_entry *e = g_css_slots[i];
 
-        if (e != NULL && e->raw_len == len && e->raw_hash_a == hash_a &&
-                e->raw_hash_b == hash_b && strcmp(e->url, eff_url) == 0 &&
+        if (e != NULL && e->raw_len == len && e->raw_hash_a == hash->a &&
+                e->raw_hash_b == hash->b && strcmp(e->url, eff_url) == 0 &&
                 memcmp(e->raw_data, data, (size_t) len) == 0) {
             e->borrow_refs++;
             cands[cand_count++] = e;
@@ -293,7 +287,8 @@ css_stylesheet *pcore_css_cache_lookup(const char *url, const char *data,
 
 int pcore_css_cache_store(const char *url, const char *data, int len,
         css_stylesheet *sheet, size_t parsed_size,
-        pcore_css_resolve_recorder *rec, pcore_css_cache_entry **out_entry)
+        pcore_css_resolve_recorder *rec, pcore_css_cache_entry **out_entry,
+        const pcore_css_cache_hash *hash)
 {
     const char *eff_url;
     size_t url_len;
@@ -303,6 +298,7 @@ int pcore_css_cache_store(const char *url, const char *data, int len,
     int to_free_count = 0;
     int slot = -1;
     int i;
+    pcore_css_cache_hash local_hash;
 
     if (out_entry != NULL) {
         *out_entry = NULL;
@@ -356,8 +352,12 @@ int pcore_css_cache_store(const char *url, const char *data, int len,
     memcpy(entry->url, eff_url, url_len + 1);
     memcpy(entry->raw_data, data, (size_t) len);
     entry->raw_len = len;
-    entry->raw_hash_a = pcss_hash_fnv1a(data, len);
-    entry->raw_hash_b = pcss_hash_djb2(data, len);
+    if (hash == NULL || !hash->valid) {
+        pcss_hash_dual(data, len, &local_hash);
+        hash = &local_hash;
+    }
+    entry->raw_hash_a = hash->a;
+    entry->raw_hash_b = hash->b;
     entry->sheet = sheet;
     entry->parsed_size = parsed_size;
     entry->account_bytes = account_bytes;

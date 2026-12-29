@@ -556,6 +556,104 @@ static int t1393_run_large_timing(unsigned long *out_cold_ms,
     return 1;
 }
 
+static int t1393_run_heavy_vars(void)
+{
+    static const char HTML[] =
+        "<!doctype html><html><head><link rel='stylesheet' href='vars.css'>"
+        "</head><body><h1>A</h1><p>B</p><span>C</span><h2>D</h2>"
+        "<h3>E</h3><h4>J</h4><h5>K</h5><em>F</em><strong>G</strong><i>H</i>"
+        "<div data-batch-a-69='ready'>I</div>"
+        "</body></html>";
+    static const char *tags[] = {"h1", "p", "span", "h2", "h3", "em",
+            "strong", "i", "div", "h4", "h5"};
+    static const unsigned long colors[] = {0xff123456UL, 0xff112233UL,
+            0xff445566UL, 0xff778899UL, 0xff112233UL, 0xff102030UL,
+            0xff203040UL, 0xff445566UL, 0xff010203UL, 0xffabcdefUL,
+            0xfffedcbaUL};
+    char *css;
+    char *changed;
+    size_t pos = 0;
+    size_t cap = 32768U;
+    t1393_ctx ctx;
+    HANDLE doc = NULL;
+    unsigned long color = 0;
+    unsigned long expected;
+    int pass;
+    int j;
+    int ok = 0;
+
+    css = (char *) malloc(cap);
+    if (css == NULL) {
+        t1393_fail("heavy-vars allocation failed");
+        return 0;
+    }
+    pos += (size_t) _snprintf(css + pos, cap - pos, ":root{");
+    for (j = 0; j < 320; j++) {
+        pos += (size_t) _snprintf(css + pos, cap - pos,
+                "--v%d:#000000;", j);
+    }
+    pos += (size_t) _snprintf(css + pos, cap - pos,
+            "--v319:#123456;--Foo:#112233;--foo:#445566;"
+            "--nested:var(--v319);--a:var(--b);--b:var(--a);}"
+            "body{background-image:url(icon.png)}"
+            "div{background-image:url(icon.png)}"
+            "span{background-image:url(icon.png)}"
+            "@layer tokens{@supports (color:red){"
+            "h1{color:var(--nested)}p{color:var(--Foo)}"
+            "span{color:var(--foo)}"
+            "h2{--Foo:#778899;--local:#abcdef;color:var(--Foo)}"
+            "h3{color:var(--Foo)}em{color:var(--local,#102030)}"
+            "h4{--local:#abcdef;color:var(--local)}"
+            "h5{--local:#fedcba;color:var(--local)}"
+            "strong{color:var(--a,#203040)}"
+            "i{color:var(--missing,var(--foo))}"
+            "div{color:rgb(1 2 3)}}}");
+    /* More distinct names than the pass-local select cache can hold. */
+    for (j = 0; j < 70; j++) {
+        pos += (size_t) _snprintf(css + pos, cap - pos,
+                "[data-batch-a-%d]{color:#ffffff}", j);
+    }
+    pos += (size_t) _snprintf(css + pos, cap - pos,
+            "[data-batch-a-69='ready']{color:rgb(1 2 3)}");
+    changed = strstr(css, "--v319:#123456");
+    if (changed == NULL || pos >= cap) {
+        t1393_fail("heavy-vars fixture construction failed");
+        goto cleanup;
+    }
+    for (pass = 0; pass < 4; pass++) {
+        if (pass == 2) { changed[8] = '6'; }
+        memset(&ctx, 0, sizeof(ctx));
+        ctx.css_url = "https://css-cache.test/vars.css";
+        ctx.css_body = css;
+        ctx.css_len = (int) pos;
+        doc = PCore_ParseHTML(HTML, (unsigned int) sizeof(HTML) - 1U);
+        if (doc == NULL || PCore_StyleDocumentEx2(doc, NULL,
+                "https://css-cache.test/vars.html", t1393_resolve,
+                t1393_fetch, t1393_free, &ctx) != 0 ||
+                ctx.icon_resolves != ((pass & 1) ? 1 : 3)) {
+            t1393_fail("heavy-vars cold/hit/1-byte-miss selection failed");
+            goto cleanup;
+        }
+        for (j = 0; j < (int) (sizeof(colors) / sizeof(colors[0])); j++) {
+            expected = (j == 0 && pass >= 2) ? 0xff623456UL : colors[j];
+            if (PCore_NodeComputedColor(doc, tags[j], &color) != 0 ||
+                    color != expected) {
+                _snprintf(g_t1393_err, sizeof(g_t1393_err) - 1,
+                        "heavy-vars pass=%d tag=%s color=%08lx want=%08lx",
+                        pass, tags[j], color, expected);
+                goto cleanup;
+            }
+        }
+        PCore_FreeDocument(doc);
+        doc = NULL;
+    }
+    ok = 1;
+cleanup:
+    if (doc != NULL) { PCore_FreeDocument(doc); }
+    free(css);
+    return ok;
+}
+
 BOOL test1393_css_cache_contract(void)
 {
     unsigned long cold_ms = 0;
@@ -571,12 +669,15 @@ BOOL test1393_css_cache_contract(void)
     if (!t1393_run_eviction_and_shutdown()) {
         return FALSE;
     }
+    if (!t1393_run_heavy_vars()) {
+        return FALSE;
+    }
     if (!t1393_run_large_timing(&cold_ms, &warm5_ms, &css_bytes)) {
         return FALSE;
     }
     _snprintf(g_t1393_summary, sizeof(g_t1393_summary) - 1,
             "Cross-doc CSS cache OK (exact hit/1B diff/URL diff/resolver diff/"
-            "@import/17-sheet eviction/shutdown; %dB CSS cold=%lums 5x_warm=%lums)",
+            "@import/17-sheet eviction/shutdown/320-vars; %dB CSS cold=%lums 5x_warm=%lums)",
             css_bytes, cold_ms, warm5_ms);
     g_t1393_summary[sizeof(g_t1393_summary) - 1] = '\0';
     return TRUE;

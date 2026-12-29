@@ -334,37 +334,34 @@ static int pcore_css_range_len(const char *css, unsigned int len,
 static char *pcore_css_compat_ranges(const char *css, unsigned int len,
                                      unsigned int *out_len)
 {
-    char *out;
+    char *out = NULL;
     unsigned int i = 0;
     unsigned int o = 0;
+    unsigned int span = 0;
     int quote = 0;
     int comment = 0;
 
     if (len > 0x7fffffffU / 2U) {
         return NULL;
     }
-    if (memchr(css, '<', len) == NULL && memchr(css, '>', len) == NULL) {
+    for (i = 0; i < len && css[i] != '<' && css[i] != '>'; i++) { }
+    if (i == len) {
         return NULL;
     }
-    out = (char *) malloc((size_t) len * 2U + 64U);
-    if (out == NULL) {
-        return NULL;
-    }
+    i = 0;
 
     while (i < len) {
         if (comment) {
-            out[o++] = css[i];
             if (css[i] == '*' && i + 1 < len && css[i + 1] == '/') {
-                out[o++] = css[++i];
+                i++;
                 comment = 0;
             }
             i++;
             continue;
         }
         if (quote != 0) {
-            out[o++] = css[i];
             if (css[i] == '\\' && i + 1 < len) {
-                out[o++] = css[++i];
+                i++;
             } else if (css[i] == quote) {
                 quote = 0;
             }
@@ -372,14 +369,13 @@ static char *pcore_css_compat_ranges(const char *css, unsigned int len,
             continue;
         }
         if (css[i] == '/' && i + 1 < len && css[i + 1] == '*') {
-            out[o++] = css[i++];
-            out[o++] = css[i++];
+            i += 2U;
             comment = 1;
             continue;
         }
         if (css[i] == '\'' || css[i] == '"') {
             quote = css[i];
-            out[o++] = css[i++];
+            i++;
             continue;
         }
         if (css[i] == '(') {
@@ -462,15 +458,25 @@ static char *pcore_css_compat_ranges(const char *css, unsigned int len,
                             adj, unit);
                 }
                 if (n > 0 && n < (int) sizeof(buf)) {
+                    if (out == NULL) {
+                        out = (char *) malloc((size_t) len * 2U + 64U);
+                        if (out == NULL) { return NULL; }
+                    }
+                    memcpy(out + o, css + span, i - span);
+                    o += i - span;
                     memcpy(out + o, buf, (size_t) n);
                     o += (unsigned int) n;
                     i = p + 1U;
+                    span = i;
                     continue;
                 }
             }
         }
-        out[o++] = css[i++];
+        i++;
     }
+    if (out == NULL) { return NULL; }
+    memcpy(out + o, css + span, len - span);
+    o += len - span;
     out[o] = '\0';
     *out_len = o;
     return out;
@@ -503,6 +509,8 @@ typedef struct pcore_css_var_ctx {
     pcore_css_var vars[PCORE_CSS_VAR_MAX];
     unsigned char active[PCORE_CSS_VAR_MAX];
     unsigned int count;
+    unsigned short *slots;
+    int slots_attempted;
 } pcore_css_var_ctx;
 
 typedef struct pcore_css_doc_vars {
@@ -702,6 +710,70 @@ static unsigned int pcore_css_block_end(const char *css, unsigned int len,
     return len;
 }
 
+static unsigned int pcore_css_var_hash(const char *name, unsigned int len)
+{
+    unsigned int h = 2166136261U;
+    unsigned int i;
+    for (i = 0; i < len; i++) {
+        h = (h ^ (unsigned char) name[i]) * 16777619U;
+    }
+    return h;
+}
+
+static void pcore_css_var_slot_add(pcore_css_var_ctx *ctx, unsigned int index)
+{
+    unsigned int slot;
+    if (ctx->slots == NULL) { return; }
+    slot = pcore_css_var_hash(ctx->vars[index].name,
+            ctx->vars[index].name_len) & 4095U;
+    while (ctx->slots[slot] != 0xFFFFU) {
+        slot = (slot + 1U) & 4095U;
+    }
+    ctx->slots[slot] = (unsigned short) index;
+}
+
+static void pcore_css_var_reindex(pcore_css_var_ctx *ctx)
+{
+    unsigned int i;
+    if (!ctx->slots_attempted) {
+        ctx->slots_attempted = 1;
+        ctx->slots = (unsigned short *) malloc(4096U * sizeof(unsigned short));
+    }
+    if (ctx->slots == NULL) { return; }
+    memset(ctx->slots, 0xFF, 4096U * sizeof(unsigned short));
+    for (i = 0; i < ctx->count; i++) {
+        pcore_css_var_slot_add(ctx, i);
+    }
+}
+
+static int pcore_css_var_index(pcore_css_var_ctx *ctx,
+        const char *name, unsigned int len)
+{
+    unsigned int i;
+    unsigned int slot;
+    if (!ctx->slots_attempted) { pcore_css_var_reindex(ctx); }
+    if (ctx->slots != NULL) {
+        slot = pcore_css_var_hash(name, len) & 4095U;
+        while (ctx->slots[slot] != 0xFFFFU) {
+            i = ctx->slots[slot];
+            if (ctx->vars[i].name_len == len &&
+                    memcmp(ctx->vars[i].name, name, len) == 0) {
+                return (int) i;
+            }
+            slot = (slot + 1U) & 4095U;
+        }
+        return -1;
+    }
+    /* An unavailable optional index never changes variable semantics. */
+    for (i = 0; i < ctx->count; i++) {
+        if (ctx->vars[i].name_len == len &&
+                memcmp(ctx->vars[i].name, name, len) == 0) {
+            return (int) i;
+        }
+    }
+    return -1;
+}
+
 static void pcore_css_add_root_decl(pcore_css_var_ctx *ctx,
         const char *css, unsigned int start, unsigned int end)
 {
@@ -710,7 +782,7 @@ static void pcore_css_add_root_decl(pcore_css_var_ctx *ctx,
     unsigned int name_end;
     unsigned int value_start;
     unsigned int value_end;
-    unsigned int i;
+    int existing;
 
     p = pcore_css_skip_trivia(css, end, start);
     if (p + 3 > end || css[p] != '-' || css[p + 1] != '-') {
@@ -764,13 +836,11 @@ static void pcore_css_add_root_decl(pcore_css_var_ctx *ctx,
         return;
     }
 
-    for (i = 0; i < ctx->count; i++) {
-        if (ctx->vars[i].name_len == name_end - p &&
-                memcmp(ctx->vars[i].name, css + p, name_end - p) == 0) {
-            ctx->vars[i].value = css + value_start;
-            ctx->vars[i].value_len = value_end - value_start;
-            return;
-        }
+    existing = pcore_css_var_index(ctx, css + p, name_end - p);
+    if (existing >= 0) {
+        ctx->vars[existing].value = css + value_start;
+        ctx->vars[existing].value_len = value_end - value_start;
+        return;
     }
     if (ctx->count < PCORE_CSS_VAR_MAX) {
         pcore_css_var *var = &ctx->vars[ctx->count++];
@@ -778,6 +848,7 @@ static void pcore_css_add_root_decl(pcore_css_var_ctx *ctx,
         var->name_len = name_end - p;
         var->value = css + value_start;
         var->value_len = value_end - value_start;
+        pcore_css_var_slot_add(ctx, ctx->count - 1U);
     }
 }
 
@@ -971,19 +1042,6 @@ static int pcore_css_buffer_append(pcore_css_buffer *out, const char *data,
     return 1;
 }
 
-static int pcore_css_var_index(const pcore_css_var_ctx *ctx,
-        const char *name, unsigned int len)
-{
-    unsigned int i;
-    for (i = 0; i < ctx->count; i++) {
-        if (ctx->vars[i].name_len == len &&
-                memcmp(ctx->vars[i].name, name, len) == 0) {
-            return (int) i;
-        }
-    }
-    return -1;
-}
-
 static int pcore_css_expand_segment(pcore_css_var_ctx *ctx,
         const char *css, unsigned int len, pcore_css_buffer *out,
         unsigned int depth, int strict);
@@ -1157,6 +1215,7 @@ static void pcore_css_add_local_decl(pcore_css_var_ctx *ctx,
     unsigned int value_start;
     unsigned int value_end;
     unsigned int i;
+    int existing;
 
     p = pcore_css_skip_trivia(css, end, start);
     if (p + 3 > end || css[p] != '-' || css[p + 1] != '-') {
@@ -1184,31 +1243,30 @@ static void pcore_css_add_local_decl(pcore_css_var_ctx *ctx,
     if (value_start == value_end) {
         return;
     }
-    for (i = 0; i < ctx->count; i++) {
-        if (ctx->vars[i].name_len == name_end - p &&
-                memcmp(ctx->vars[i].name, css + p, name_end - p) == 0) {
-            if (i < saved_count) {
-                unsigned int b;
-                int already = 0;
-                for (b = 0; b < *backup_count; b++) {
-                    if (backups[b].index == i) {
-                        already = 1;
-                        break;
-                    }
-                }
-                if (!already) {
-                    if (*backup_count >= PCORE_CSS_LOCAL_VAR_MAX) {
-                        return;
-                    }
-                    backups[*backup_count].index = i;
-                    backups[*backup_count].prev = ctx->vars[i];
-                    (*backup_count)++;
+    existing = pcore_css_var_index(ctx, css + p, name_end - p);
+    if (existing >= 0) {
+        i = (unsigned int) existing;
+        if (i < saved_count) {
+            unsigned int b;
+            int already = 0;
+            for (b = 0; b < *backup_count; b++) {
+                if (backups[b].index == i) {
+                    already = 1;
+                    break;
                 }
             }
-            ctx->vars[i].value = css + value_start;
-            ctx->vars[i].value_len = value_end - value_start;
-            return;
+            if (!already) {
+                if (*backup_count >= PCORE_CSS_LOCAL_VAR_MAX) {
+                    return;
+                }
+                backups[*backup_count].index = i;
+                backups[*backup_count].prev = ctx->vars[i];
+                (*backup_count)++;
+            }
         }
+        ctx->vars[i].value = css + value_start;
+        ctx->vars[i].value_len = value_end - value_start;
+        return;
     }
     if (ctx->count < PCORE_CSS_VAR_MAX &&
             ctx->count - saved_count < PCORE_CSS_LOCAL_VAR_MAX) {
@@ -1217,6 +1275,7 @@ static void pcore_css_add_local_decl(pcore_css_var_ctx *ctx,
         var->name_len = name_end - p;
         var->value = css + value_start;
         var->value_len = value_end - value_start;
+        pcore_css_var_slot_add(ctx, ctx->count - 1U);
     }
 }
 
@@ -1352,6 +1411,7 @@ static int pcore_css_expand_segment(pcore_css_var_ctx *ctx,
                     ctx->vars[backups[b - 1].index] = backups[b - 1].prev;
                 }
                 ctx->count = saved_count;
+                pcore_css_var_reindex(ctx);
                 if (!ok_block || !pcore_css_buffer_append(out, "}", 1)) {
                     return 0;
                 }
@@ -1509,6 +1569,7 @@ void pcore_css_doc_vars_destroy(pcore_css_doc_vars *dv)
         return;
     }
     free(dv->arena);
+    free(dv->ctx.slots);
     free(dv);
 }
 
@@ -1580,17 +1641,20 @@ void pcore_css_doc_vars_collect(pcore_css_doc_vars *dv,
             dv->ctx.vars[existing].value = val_copy;
             dv->ctx.vars[existing].value_len = src->value_len;
         } else if (dv->ctx.count < PCORE_CSS_VAR_MAX) {
+            unsigned int value_offset = (unsigned int) (val_copy - dv->arena);
             const char *name_copy = pcore_css_doc_vars_intern(dv, src->name,
                     src->name_len);
             if (name_copy != NULL) {
                 pcore_css_var *dst = &dv->ctx.vars[dv->ctx.count++];
                 dst->name = name_copy;
                 dst->name_len = src->name_len;
-                dst->value = val_copy;
+                dst->value = dv->arena + value_offset;
                 dst->value_len = src->value_len;
+                pcore_css_var_slot_add(&dv->ctx, dv->ctx.count - 1U);
             }
         }
     }
+    free(tmp->slots);
     free(tmp);
 }
 
@@ -1631,6 +1695,8 @@ void pcore_css_doc_vars_collect_inline(pcore_css_doc_vars *dv,
         if (existing < 0 && dv->ctx.count < PCORE_CSS_VAR_MAX) {
             const char *val_copy = pcore_css_doc_vars_intern(dv, src->value,
                     src->value_len);
+            unsigned int value_offset = val_copy != NULL ?
+                    (unsigned int) (val_copy - dv->arena) : 0U;
             const char *name_copy = (val_copy != NULL) ?
                     pcore_css_doc_vars_intern(dv, src->name, src->name_len) :
                     NULL;
@@ -1638,12 +1704,14 @@ void pcore_css_doc_vars_collect_inline(pcore_css_doc_vars *dv,
                 pcore_css_var *dst = &dv->ctx.vars[dv->ctx.count++];
                 dst->name = name_copy;
                 dst->name_len = src->name_len;
-                dst->value = val_copy;
+                dst->value = dv->arena + value_offset;
                 dst->value_len = src->value_len;
                 dv->multi_source = 1;
+                pcore_css_var_slot_add(&dv->ctx, dv->ctx.count - 1U);
             }
         }
     }
+    free(tmp->slots);
     free(tmp);
 }
 
@@ -1676,6 +1744,7 @@ static char *pcore_css_compat_root_vars(const char *css, unsigned int len,
     }
     limit = (unsigned long) len * 8UL + 4096UL;
     if (limit > 0x7ffffffeUL) {
+        free(ctx->slots);
         free(ctx);
         return NULL;
     }
@@ -1685,6 +1754,7 @@ static char *pcore_css_compat_root_vars(const char *css, unsigned int len,
     }
     out.data = (char *) malloc(out.cap);
     if (out.data == NULL) {
+        free(ctx->slots);
         free(ctx);
         return NULL;
     }
@@ -1693,9 +1763,11 @@ static char *pcore_css_compat_root_vars(const char *css, unsigned int len,
     out.data[0] = '\0';
     if (!pcore_css_expand_segment(ctx, css, len, &out, 0, 0)) {
         free(out.data);
+        free(ctx->slots);
         free(ctx);
         return NULL;
     }
+    free(ctx->slots);
     free(ctx);
     *out_len = out.len;
     return out.data;
@@ -1746,16 +1818,28 @@ static css_stylesheet *pcore_parse_css_mode(const char *css, unsigned int len,
                 &parse_len);
         if (struct_css != NULL) {
             parse_css = struct_css;
+            free(compat_css);
+            compat_css = NULL;
         }
     }
     vars_css = pcore_css_compat_root_vars(parse_css, parse_len, doc_vars,
             inline_style ? 1 : 0, &parse_len);
     if (vars_css != NULL) {
         parse_css = vars_css;
+        free(struct_css);
+        struct_css = NULL;
+        free(compat_css);
+        compat_css = NULL;
     }
     values_css = pcore_css_compat_values(parse_css, parse_len, &parse_len);
     if (values_css != NULL) {
         parse_css = values_css;
+        free(vars_css);
+        vars_css = NULL;
+        free(struct_css);
+        struct_css = NULL;
+        free(compat_css);
+        compat_css = NULL;
     }
 
     resolve_ctx.resolve = resolve;

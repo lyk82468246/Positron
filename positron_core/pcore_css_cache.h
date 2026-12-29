@@ -36,6 +36,12 @@ typedef struct pcore_css_resolve_recorder {
 
 typedef struct pcore_css_cache_entry pcore_css_cache_entry;
 
+typedef struct pcore_css_cache_hash {
+    unsigned long a;
+    unsigned long b;
+    int valid;
+} pcore_css_cache_hash;
+
 void pcore_css_resolve_recorder_init(pcore_css_resolve_recorder *rec);
 void pcore_css_resolve_recorder_free(pcore_css_resolve_recorder *rec);
 void pcore_css_resolve_recorder_add(pcore_css_resolve_recorder *rec,
@@ -44,18 +50,21 @@ void pcore_css_resolve_recorder_add(pcore_css_resolve_recorder *rec,
 /* Look up a cached parsed stylesheet matching (url, data, len) whose recorded
  * url(...) resolutions still match under (resolve, pw). On hit, increments
  * borrow_refs on *out_entry and returns the borrowed css_stylesheet*. Caller
- * must release *out_entry after destroying the css_select_ctx. */
+ * must release *out_entry after destroying the css_select_ctx. Optional hash
+ * output can be passed to store on a miss for these same immutable bytes. */
 css_stylesheet *pcore_css_cache_lookup(const char *url, const char *data,
         int len, PCoreResolveUrlFn resolve, void *pw,
-        pcore_css_cache_entry **out_entry);
+        pcore_css_cache_entry **out_entry, pcore_css_cache_hash *hash);
 
 /* Store a freshly parsed CSS_OK stylesheet into the bounded LRU cache.
  * On return 0: ownership of `sheet` and `rec` strings transfers to the cache,
  * and *out_entry is returned with borrow_refs == 1 (caller must release it).
- * On non-zero return: caller retains ownership of `sheet` and `rec`. */
+ * On non-zero return: caller retains ownership of `sheet` and `rec`.
+ * A valid hash must come from lookup of the same data/len; NULL recomputes. */
 int pcore_css_cache_store(const char *url, const char *data, int len,
         css_stylesheet *sheet, size_t parsed_size,
-        pcore_css_resolve_recorder *rec, pcore_css_cache_entry **out_entry);
+        pcore_css_resolve_recorder *rec, pcore_css_cache_entry **out_entry,
+        const pcore_css_cache_hash *hash);
 
 /* Drop one borrow reference acquired via lookup or store. */
 void pcore_css_cache_release(pcore_css_cache_entry *entry);

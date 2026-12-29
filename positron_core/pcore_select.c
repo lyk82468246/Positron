@@ -56,6 +56,11 @@ typedef struct pcore_select_pw {
     dom_node *hover_node;
     /* Borrowed synchronously by libcss; no pointer-valued hint payloads. */
     css_hint pres_hints[12];
+    struct {
+        lwc_string *key;
+        dom_string *val;
+    } attr_names[64];
+    unsigned int attr_name_count;
 } pcore_select_pw;
 
 /* libcss owns the value stored under this key. It must remain attached while
@@ -868,17 +873,43 @@ static css_error node_has_id(void *pw, void *node,
 /* attribute matching                                                  */
 /* ------------------------------------------------------------------ */
 
-static css_error pcore_attr_name(const css_qname *qname, dom_string **name)
+static void pcore_attr_names_free(pcore_select_pw *ctx)
+{
+    unsigned int i;
+    for (i = 0; i < ctx->attr_name_count; i++) {
+        lwc_string_unref(ctx->attr_names[i].key);
+        dom_string_unref(ctx->attr_names[i].val);
+    }
+    ctx->attr_name_count = 0;
+}
+
+static css_error pcore_attr_name(void *pw, const css_qname *qname,
+        dom_string **name)
 {
     dom_exception err;
+    pcore_select_pw *ctx = (pcore_select_pw *) pw;
+    unsigned int i;
 
+    if (ctx != NULL) {
+        for (i = 0; i < ctx->attr_name_count; i++) {
+            if (ctx->attr_names[i].key == qname->name) {
+                *name = dom_string_ref(ctx->attr_names[i].val);
+                return CSS_OK;
+            }
+        }
+    }
     err = dom_string_create_interned(
             (const uint8_t *) lwc_string_data(qname->name),
             lwc_string_length(qname->name), name);
+    if (err == DOM_NO_ERR && ctx != NULL && ctx->attr_name_count < 64U) {
+        i = ctx->attr_name_count++;
+        ctx->attr_names[i].key = lwc_string_ref(qname->name);
+        ctx->attr_names[i].val = dom_string_ref(*name);
+    }
     return (err == DOM_NO_ERR) ? CSS_OK : CSS_NOMEM;
 }
 
-static css_error pcore_get_attr(dom_node *node, const css_qname *qname,
+static css_error pcore_get_attr(void *pw, dom_node *node, const css_qname *qname,
         dom_string **value)
 {
     dom_string *name;
@@ -886,7 +917,7 @@ static css_error pcore_get_attr(dom_node *node, const css_qname *qname,
     css_error ret;
 
     *value = NULL;
-    ret = pcore_attr_name(qname, &name);
+    ret = pcore_attr_name(pw, qname, &name);
     if (ret != CSS_OK) {
         return ret;
     }
@@ -906,7 +937,7 @@ static css_error node_has_attribute(void *pw, void *node,
 
     (void) pw;
     *match = false;
-    if (pcore_attr_name(qname, &name) != CSS_OK) {
+    if (pcore_attr_name(pw, qname, &name) != CSS_OK) {
         return CSS_NOMEM;
     }
     err = dom_element_has_attribute(node, name, match);
@@ -927,7 +958,7 @@ static css_error node_has_attribute_equal(void *pw, void *node,
     if (lwc_string_length(value) == 0) {
         return CSS_OK;
     }
-    if (pcore_get_attr(node, qname, &attr) != CSS_OK) {
+    if (pcore_get_attr(pw, node, qname, &attr) != CSS_OK) {
         return CSS_NOMEM;
     }
     if (attr != NULL) {
@@ -952,7 +983,7 @@ static css_error node_has_attribute_dashmatch(void *pw, void *node,
     if (vlen == 0) {
         return CSS_OK;
     }
-    if (pcore_get_attr(node, qname, &attr) != CSS_OK) {
+    if (pcore_get_attr(pw, node, qname, &attr) != CSS_OK) {
         return CSS_NOMEM;
     }
     if (attr != NULL) {
@@ -986,7 +1017,7 @@ static css_error node_has_attribute_includes(void *pw, void *node,
     if (vlen == 0) {
         return CSS_OK;
     }
-    if (pcore_get_attr(node, qname, &attr) != CSS_OK) {
+    if (pcore_get_attr(pw, node, qname, &attr) != CSS_OK) {
         return CSS_NOMEM;
     }
     if (attr != NULL) {
@@ -1022,7 +1053,7 @@ static css_error node_has_attribute_prefix(void *pw, void *node,
     if (vlen == 0) {
         return CSS_OK;
     }
-    if (pcore_get_attr(node, qname, &attr) != CSS_OK) {
+    if (pcore_get_attr(pw, node, qname, &attr) != CSS_OK) {
         return CSS_NOMEM;
     }
     if (attr != NULL) {
@@ -1055,7 +1086,7 @@ static css_error node_has_attribute_suffix(void *pw, void *node,
     if (vlen == 0) {
         return CSS_OK;
     }
-    if (pcore_get_attr(node, qname, &attr) != CSS_OK) {
+    if (pcore_get_attr(pw, node, qname, &attr) != CSS_OK) {
         return CSS_NOMEM;
     }
     if (attr != NULL) {
@@ -1091,7 +1122,7 @@ static css_error node_has_attribute_substring(void *pw, void *node,
     if (vlen == 0) {
         return CSS_OK;
     }
-    if (pcore_get_attr(node, qname, &attr) != CSS_OK) {
+    if (pcore_get_attr(pw, node, qname, &attr) != CSS_OK) {
         return CSS_NOMEM;
     }
     if (attr != NULL) {
@@ -2212,6 +2243,7 @@ cleanup:
     if (pw.universal != NULL) {
         lwc_string_unref(pw.universal);
     }
+    pcore_attr_names_free(&pw);
     return rc;
 }
 
@@ -3002,9 +3034,11 @@ static css_stylesheet *pcore_record_css_sheet(pcore_collect_ctx *cc,
     pcore_stylesheet_resource *entry;
     pcore_css_cache_entry *global_entry;
     pcore_css_resolve_recorder recorder;
+    pcore_css_cache_hash hash;
     size_t parsed_size;
     int slot;
 
+    hash.valid = 0;
     if (*cc->n >= cc->max || data == NULL || len < 0) {
         return NULL;
     }
@@ -3035,7 +3069,7 @@ static css_stylesheet *pcore_record_css_sheet(pcore_collect_ctx *cc,
     if (cache_allowed && len > 0 && cc->global_entries != NULL) {
         global_entry = NULL;
         sheet = pcore_css_cache_lookup(url, data, len, cc->resolve, cc->pw,
-                &global_entry);
+                &global_entry, &hash);
         if (sheet != NULL) {
             slot = (*cc->n)++;
             cc->sheets[slot] = (HANDLE) sheet;
@@ -3068,7 +3102,7 @@ static css_stylesheet *pcore_record_css_sheet(pcore_collect_ctx *cc,
                 css_stylesheet_size(sheet, &parsed_size) == CSS_OK) {
             global_entry = NULL;
             if (pcore_css_cache_store(url, data, len, sheet, parsed_size,
-                    &recorder, &global_entry) == 0) {
+                    &recorder, &global_entry, &hash) == 0) {
                 cc->borrowed[slot] = 1;
                 cc->global_entries[slot] = global_entry;
                 stored_global = 1;
@@ -3814,6 +3848,7 @@ cleanup:
         }
     }
     free(cc.scratch);
+    pcore_attr_names_free(&pw);
     if (pw.universal != NULL) {
         lwc_string_unref(pw.universal);
     }

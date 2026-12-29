@@ -23,6 +23,7 @@ typedef struct pcore_value_buffer {
     unsigned int len;
     unsigned int cap;
     unsigned int limit;
+    const char *source; /* borrowed unchanged prefix until the first rewrite */
 } pcore_value_buffer;
 
 typedef struct pcore_calc_value {
@@ -66,6 +67,11 @@ static int pcore_value_append(pcore_value_buffer *out, const char *data,
     if (out->len > out->limit || len > out->limit - out->len) {
         return 0;
     }
+    if (out->data == NULL && out->source != NULL &&
+            data == out->source + out->len) {
+        out->len += len;
+        return 1;
+    }
     need = out->len + len + 1U;
     if (need > out->cap) {
         cap = out->cap;
@@ -83,6 +89,9 @@ static int pcore_value_append(pcore_value_buffer *out, const char *data,
         grown = (char *) realloc(out->data, cap);
         if (grown == NULL) {
             return 0;
+        }
+        if (out->data == NULL && out->source != NULL && out->len != 0U) {
+            memcpy(grown, out->source, out->len);
         }
         out->data = grown;
         out->cap = cap;
@@ -1358,6 +1367,7 @@ static int pcore_flatten_is_where_prelude(const char *src, unsigned int len,
         next.len = 0;
         next.cap = cur_len + 128U;
         next.limit = PCORE_IS_MAX_BYTES;
+        next.source = NULL;
         next.data[0] = '\0';
 
         for (sidx = 0; sidx < sel_count; sidx++) {
@@ -1651,29 +1661,23 @@ char *pcore_css_compat_structure(const char *css, unsigned int len,
     if (css == NULL || out_len == NULL || len < 6U) {
         return NULL;
     }
-    if (!pcore_str_ci_contains(css, 0U, len, "@layer") &&
-            !pcore_str_ci_contains(css, 0U, len, "@supports") &&
-            !pcore_str_ci_contains(css, 0U, len, "@property") &&
-            !pcore_str_ci_contains(css, 0U, len, ":is(") &&
-            !pcore_str_ci_contains(css, 0U, len, ":where(") &&
-            !pcore_str_ci_contains(css, 0U, len, "-webkit-scrollbar")) {
+    /* Conservative single probe: all supported structural rewrites contain
+     * an at-sign, colon or hyphen. Quotes/comments remain the parser's job. */
+    for (i = 0; i < len && css[i] != '@' && css[i] != ':' && css[i] != '-';
+            i++) { }
+    if (i == len) {
         return NULL;
     }
+    i = 0;
     limit = (unsigned long) len * 4UL + 8192UL;
     if (limit > 0x7ffffffeUL) {
         return NULL;
     }
-    out.cap = len + 128U;
-    if (out.cap < len || out.cap > (unsigned int) limit + 1U) {
-        out.cap = (unsigned int) limit + 1U;
-    }
-    out.data = (char *) malloc(out.cap);
-    if (out.data == NULL) {
-        return NULL;
-    }
+    out.cap = 0;
+    out.data = NULL;
+    out.source = css;
     out.len = 0;
     out.limit = (unsigned int) limit;
-    out.data[0] = '\0';
 
     while (i < len) {
         if (comment) {
@@ -1877,6 +1881,10 @@ char *pcore_css_compat_structure(const char *css, unsigned int len,
         }
     }
     if (conversions == 0U) {
+        free(out.data);
+        return NULL;
+    }
+    if (!pcore_value_append(&out, "", 0U)) {
         free(out.data);
         return NULL;
     }
@@ -4429,6 +4437,7 @@ char *pcore_css_compat_values(const char *css, unsigned int len,
     unsigned long limit;
     unsigned int i = 0;
     unsigned int conversions = 0;
+    unsigned int span = 0;
     int quote = 0;
     int comment = 0;
     int pending_keyframes = 0;
@@ -4665,21 +4674,14 @@ char *pcore_css_compat_values(const char *css, unsigned int len,
     if (limit > 0x7ffffffeUL) {
         return NULL;
     }
-    out.cap = len + 64U;
-    if (out.cap < len || out.cap > (unsigned int) limit + 1U) {
-        out.cap = (unsigned int) limit + 1U;
-    }
-    out.data = (char *) malloc(out.cap);
-    if (out.data == NULL) {
-        return NULL;
-    }
+    out.cap = 0;
+    out.data = NULL;
+    out.source = css;
     out.len = 0;
     out.limit = (unsigned int) limit;
-    out.data[0] = '\0';
 
     while (i < len) {
         if (comment) {
-            unsigned int start = i;
             while (i < len) {
                 if (css[i] == '*' && i + 1U < len && css[i + 1U] == '/') {
                     i += 2U;
@@ -4688,14 +4690,9 @@ char *pcore_css_compat_values(const char *css, unsigned int len,
                 }
                 i++;
             }
-            if (!pcore_value_append(&out, css + start, i - start)) {
-                free(out.data);
-                return NULL;
-            }
             continue;
         }
         if (quote != 0) {
-            unsigned int start = i;
             while (i < len) {
                 if (css[i] == '\\' && i + 1U < len) {
                     i += 2U;
@@ -4708,10 +4705,6 @@ char *pcore_css_compat_values(const char *css, unsigned int len,
                     i++;
                 }
             }
-            if (!pcore_value_append(&out, css + start, i - start)) {
-                free(out.data);
-                return NULL;
-            }
             continue;
         }
         if (css[i] == '/' && i + 1U < len && css[i + 1U] == '*') {
@@ -4720,10 +4713,6 @@ char *pcore_css_compat_values(const char *css, unsigned int len,
         }
         if (css[i] == '\'' || css[i] == '"') {
             quote = css[i];
-            if (!pcore_value_append(&out, css + i, 1)) {
-                free(out.data);
-                return NULL;
-            }
             i++;
             continue;
         }
@@ -4975,23 +4964,25 @@ char *pcore_css_compat_values(const char *css, unsigned int len,
                 }
             }
             if (converted) {
-                if (!pcore_value_append(&out, replacement, replacement_len)) {
+                if (!pcore_value_append(&out, css + span, i - span) ||
+                        !pcore_value_append(&out, replacement, replacement_len)) {
                     free(out.data);
                     return NULL;
                 }
                 i = close + 1U;
+                span = i;
                 conversions++;
                 continue;
             }
-        }
-        if (!pcore_value_append(&out, css + i, 1)) {
-            free(out.data);
-            return NULL;
         }
         i++;
     }
 
     if (conversions == 0) {
+        free(out.data);
+        return NULL;
+    }
+    if (!pcore_value_append(&out, css + span, len - span)) {
         free(out.data);
         return NULL;
     }
