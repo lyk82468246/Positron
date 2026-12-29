@@ -35,8 +35,8 @@ if ($audit['status'] -ne 'PASS' -or
     throw 'Require a fresh, preserved ModuleAuditOnly deployment.'
 }
 $remote = [string]$audit['remote_root']
-if ($remote -notmatch '^\\Storage Card\\Temp\\Positron-device-gate\\db-file-[a-z0-9-]+-\d{8}-\d{6}$') {
-    throw 'Binary deployment must use an explicit dedicated SD gate root.'
+if ($remote -match '(^|\\)\.\.?($|\\)' -or $remote -notmatch '^\\(?!Temp\\)[^\\]+\\Temp\\Positron-device-gate\\db-file-[a-z0-9-]+-\d{8}-\d{6}$') {
+    throw 'Binary deployment must use an explicit dedicated external volume gate root.'
 }
 $stage = Join-Path $run 'stage'
 $evidence = Join-Path $run 'db-file-evidence'

@@ -285,6 +285,78 @@ function Get-RemoteBaseSelection(
     return "internal_fallback"
 }
 
+function Select-RemoteDeploymentBase(
+        [bool] $automatic,
+        [string] $explicitRemoteBase,
+        [object[]] $externalVolumes,
+        [uint64] $requiredBytes,
+        [string] $fallbackRemoteBase)
+{
+    if (!$automatic) {
+        $trimmed = $explicitRemoteBase.TrimEnd("\")
+        return New-Object PSObject -Property @{
+            Selection = "explicit"
+            RemoteBase = $trimmed
+            PreferredRemoteBase = $trimmed
+            SelectedVolume = $null
+            QualifyingExternalBases = @()
+            FallbackReason = "none"
+        }
+    }
+
+    $allVolumes = @()
+    if ($null -ne $externalVolumes) {
+        $allVolumes = @($externalVolumes | Where-Object { $null -ne $_ })
+    }
+    $probed = @($allVolumes | Where-Object {
+        $null -ne $_.Storage -and $_.Storage.Available -and
+        $_.Storage.PathSpecific -and [uint64]$_.Storage.TotalBytes -gt 0
+    } | Sort-Object @{Expression = { [uint64]$_.Storage.FreeBytes }; Descending = $true},
+                    @{Expression = { [string]$_.RootPath }; Ascending = $true})
+    $qualifying = @($probed | Where-Object {
+        [uint64]$_.Storage.FreeBytes -ge $requiredBytes
+    })
+
+    if ($qualifying.Count -gt 0) {
+        $best = $qualifying[0]
+        $qualifyingBases = @($qualifying | ForEach-Object {
+            ($_.RootPath.TrimEnd("\") + "\Temp\Positron-device-gate")
+        })
+        return New-Object PSObject -Property @{
+            Selection = "external"
+            RemoteBase = $qualifyingBases[0]
+            PreferredRemoteBase = $qualifyingBases[0]
+            SelectedVolume = $best
+            QualifyingExternalBases = $qualifyingBases
+            FallbackReason = "none"
+        }
+    }
+
+    if ($allVolumes.Count -eq 0) {
+        $reason = "no mounted external storage volumes detected"
+        $preferred = "none"
+    } elseif ($probed.Count -eq 0) {
+        $names = ($allVolumes | ForEach-Object { $_.RootPath }) -join ", "
+        $reason = "mounted external volumes ($names) did not expose path-specific free space"
+        $preferred = $allVolumes[0].RootPath.TrimEnd("\") + "\Temp\Positron-device-gate"
+    } else {
+        $best = $probed[0]
+        $reason = ("no external storage volume meets required {0} bytes (largest: {1} free={2} total={3})" -f
+                $requiredBytes, $best.RootPath, [uint64]$best.Storage.FreeBytes,
+                [uint64]$best.Storage.TotalBytes)
+        $preferred = $best.RootPath.TrimEnd("\") + "\Temp\Positron-device-gate"
+    }
+
+    return New-Object PSObject -Property @{
+        Selection = "internal_fallback"
+        RemoteBase = $fallbackRemoteBase.TrimEnd("\")
+        PreferredRemoteBase = $preferred
+        SelectedVolume = if ($probed.Count -gt 0) { $probed[0] } else { $null }
+        QualifyingExternalBases = @()
+        FallbackReason = $reason
+    }
+}
+
 if ($Candidate -notmatch "^[A-Za-z0-9][A-Za-z0-9._-]*$") {
     throw "Candidate must contain only letters, digits, dot, underscore or dash."
 }
@@ -323,9 +395,11 @@ if (![string]::IsNullOrEmpty($PlatformName) -or
         ![string]::IsNullOrEmpty($DeviceName)) {
     throw "-PlatformName and -DeviceName are not valid for the RAPI gate. RAPI always consumes WMDC's current connected device and never selects a VMID or target."
 }
-# An empty -RemoteBase selects this policy.  An explicit path stays strict and
-# never silently moves a deployment to another volume.
-$preferredRemoteBase = "\Storage Card\Temp\Positron-device-gate"
+# An empty -RemoteBase enumerates mounted external volumes, selects the one
+# with the largest absolute free space meeting deployment requirements, and
+# falls back to internal flash (\Temp\Positron-device-gate) only if no external
+# volume qualifies.  An explicit -RemoteBase stays strict and never moves.
+$preferredRemoteBase = "none"
 $fallbackRemoteBase = "\Temp\Positron-device-gate"
 $automaticRemoteBase = [string]::IsNullOrEmpty($RemoteBase)
 $repoRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot ".."))
@@ -437,8 +511,14 @@ public static class PositronDeviceRapi
     private const uint FILE_SHARE_WRITE = 0x00000002;
     private const uint CREATE_ALWAYS = 2;
     private const uint OPEN_EXISTING = 3;
+    private const uint FILE_ATTRIBUTE_READONLY = 0x00000001;
+    private const uint FILE_ATTRIBUTE_HIDDEN = 0x00000002;
+    private const uint FILE_ATTRIBUTE_SYSTEM = 0x00000004;
     private const uint FILE_ATTRIBUTE_DIRECTORY = 0x00000010;
+    private const uint FILE_ATTRIBUTE_INROM = 0x00000040;
     private const uint FILE_ATTRIBUTE_NORMAL = 0x00000080;
+    private const uint FILE_ATTRIBUTE_TEMPORARY = 0x00000100;
+    private const uint FILE_ATTRIBUTE_ROMMODULE = 0x00002000;
     private const uint INVALID_FILE_ATTRIBUTES = 0xffffffff;
 
     [StructLayout(LayoutKind.Sequential)]
@@ -542,6 +622,23 @@ public static class PositronDeviceRapi
             FreeBytes = freeBytes;
             TotalBytes = totalBytes;
             TotalFreeBytes = totalFreeBytes;
+        }
+    }
+
+    public sealed class VolumeInfo
+    {
+        public string Name;
+        public string RootPath;
+        public uint Attributes;
+        public StorageProbe Storage;
+
+        public VolumeInfo(string name, string rootPath, uint attributes,
+                StorageProbe storage)
+        {
+            Name = name;
+            RootPath = rootPath;
+            Attributes = attributes;
+            Storage = storage;
         }
     }
 
@@ -962,6 +1059,33 @@ public static class PositronDeviceRapi
         return names.ToArray();
     }
 
+    public static VolumeInfo[] EnumerateExternalVolumes()
+    {
+        const uint requiredFlags = FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_TEMPORARY;
+        const uint excludedFlags = FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_HIDDEN |
+            FILE_ATTRIBUTE_SYSTEM | FILE_ATTRIBUTE_INROM | FILE_ATTRIBUTE_ROMMODULE;
+        List<VolumeInfo> volumes = new List<VolumeInfo>();
+        foreach (CeFindData child in FindChildren("\\")) {
+            if (string.IsNullOrEmpty(child.cFileName)) {
+                continue;
+            }
+            if ((child.dwFileAttributes & requiredFlags) != requiredFlags) {
+                continue;
+            }
+            if ((child.dwFileAttributes & excludedFlags) != 0) {
+                continue;
+            }
+            if (child.cFileName.Equals("Network", StringComparison.OrdinalIgnoreCase)) {
+                continue;
+            }
+            string rootPath = "\\" + child.cFileName;
+            StorageProbe probe = QueryVolumeStorage(rootPath);
+            volumes.Add(new VolumeInfo(child.cFileName, rootPath,
+                    child.dwFileAttributes, probe));
+        }
+        return volumes.ToArray();
+    }
+
     public static Dictionary<string, string> SnapshotCrashDumps()
     {
         Dictionary<string, string> files = new Dictionary<string, string>();
@@ -1167,6 +1291,7 @@ $remoteBaseSelection = if ($automaticRemoteBase) {
     "explicit"
 }
 $remoteBaseFallbackReason = ""
+$enumeratedExternalVolumesSummary = "none"
 $preferredStorageApi = "not_queried"
 $preferredStorageScope = "unknown"
 $preferredStorageFreeBytes = [uint64] 0
@@ -1250,54 +1375,22 @@ try {
         elseif ($_.Name -eq "test_host.ini") { 1 }
         else { 0 }
     }}, FullName)
-    $selectedRemoteBase = if ($automaticRemoteBase) {
-        $preferredRemoteBase
-    } else {
-        $RemoteBase.TrimEnd("\")
-    }
-    $remoteBaseSelection = if ($automaticRemoteBase) {
-        "external"
-    } else {
-        "explicit"
-    }
-    if ($automaticRemoteBase) {
-        Write-Stage "preferring external deployment root: $preferredRemoteBase"
-    }
-    $paths = Get-RemoteGatePaths $selectedRemoteBase $Candidate $runStamp `
-            $remoteExecutableName
-    $remoteOwnerRoot = $paths.OwnerRoot
-    $remoteRoot = $paths.Root
-    $remoteExe = $paths.Exe
-    $remoteLog = $paths.Log
-    $remoteCleanupExe = $remoteRoot + "\positron_process_cleanup.exe"
-    $remoteCleanupLog = $remoteRoot + "\process-cleanup.log"
-    $remoteModuleAuditLog = $remoteRoot + "\module-audit.log"
-    try {
-        Ensure-RemoteOwnerRoot $remoteOwnerRoot
-    } catch {
-        if (!$automaticRemoteBase -or $remoteBaseSelection -ne "external") {
-            throw
-        }
-        $remoteBaseFallbackReason = "external directory unavailable: " +
-                $_.Exception.Message
-        $preferredStorageCheck = "UNAVAILABLE_DIRECTORY"
-        Write-Stage ("external deployment root unavailable; falling back to " +
-                "$fallbackRemoteBase ($($_.Exception.Message))")
-        $remoteBaseSelection = "internal_fallback"
-        $selectedRemoteBase = $fallbackRemoteBase
-        $paths = Get-RemoteGatePaths $selectedRemoteBase $Candidate $runStamp `
+
+    $applyRemoteBase = {
+        param([string] $basePath)
+        $script:selectedRemoteBase = $basePath.TrimEnd("\")
+        $paths = Get-RemoteGatePaths $script:selectedRemoteBase $Candidate $runStamp `
                 $remoteExecutableName
-        $remoteOwnerRoot = $paths.OwnerRoot
-        $remoteRoot = $paths.Root
-        $remoteExe = $paths.Exe
-        $remoteLog = $paths.Log
-        $remoteCleanupExe = $remoteRoot + "\positron_process_cleanup.exe"
-        $remoteCleanupLog = $remoteRoot + "\process-cleanup.log"
-        $remoteModuleAuditLog = $remoteRoot + "\module-audit.log"
-        Ensure-RemoteOwnerRoot $remoteOwnerRoot
+        $script:remoteOwnerRoot = $paths.OwnerRoot
+        $script:remoteRoot = $paths.Root
+        $script:remoteExe = $paths.Exe
+        $script:remoteLog = $paths.Log
+        $script:remoteCleanupExe = $script:remoteRoot + "\positron_process_cleanup.exe"
+        $script:remoteCleanupLog = $script:remoteRoot + "\process-cleanup.log"
+        $script:remoteModuleAuditLog = $script:remoteRoot + "\module-audit.log"
+        $script:remoteDirectories = Get-RemoteDirectorySet $script:remoteRoot `
+                $orderedPayload $localStage
     }
-    $remoteDirectories = Get-RemoteDirectorySet $remoteRoot $orderedPayload `
-            $localStage
 
     $cleanupPriorDirectories = {
         Write-Stage "checking prior gate directories under $remoteOwnerRoot"
@@ -1334,33 +1427,6 @@ try {
                 $priorCleanupPreserved += "$oldPath (cleanup failed)"
             }
         }
-    }
-    try {
-        . $cleanupPriorDirectories
-    } catch {
-        if (!$automaticRemoteBase -or $remoteBaseSelection -ne "external") {
-            throw
-        }
-        $remoteBaseFallbackReason = "external directory enumeration unavailable: " +
-                $_.Exception.Message
-        $preferredStorageCheck = "UNAVAILABLE_DIRECTORY"
-        Write-Stage ("external deployment root could not be enumerated; falling " +
-                "back to $fallbackRemoteBase ($($_.Exception.Message))")
-        $remoteBaseSelection = "internal_fallback"
-        $selectedRemoteBase = $fallbackRemoteBase
-        $paths = Get-RemoteGatePaths $selectedRemoteBase $Candidate $runStamp `
-                $remoteExecutableName
-        $remoteOwnerRoot = $paths.OwnerRoot
-        $remoteRoot = $paths.Root
-        $remoteExe = $paths.Exe
-        $remoteLog = $paths.Log
-        $remoteCleanupExe = $remoteRoot + "\positron_process_cleanup.exe"
-        $remoteCleanupLog = $remoteRoot + "\process-cleanup.log"
-        $remoteModuleAuditLog = $remoteRoot + "\module-audit.log"
-        Ensure-RemoteOwnerRoot $remoteOwnerRoot
-        $remoteDirectories = Get-RemoteDirectorySet $remoteRoot `
-                $orderedPayload $localStage
-        . $cleanupPriorDirectories
     }
 
     $evaluateStorage = {
@@ -1421,8 +1487,7 @@ try {
                     "the gate will not deploy an unknown or external target using " +
                     "only an object-store number.") -f $remoteOwnerRoot
             }
-        } elseif (!$targetInfo.PathSpecific -and
-                $remoteOwnerRoot -match '(?i)^\\Storage Card(?:\\|$)') {
+        } elseif (!$targetInfo.PathSpecific -and !$knownObjectStorePath) {
             $targetStorageCheck = "UNAVAILABLE_PATH_SCOPE"
             $storageCheck = "UNAVAILABLE_PATH_SCOPE"
             $storageFailure = ("RAPI exposed only object-store free space while the deployment " +
@@ -1487,40 +1552,104 @@ try {
             $storageCheck = $targetStorageCheck
         }
     }
-    . $evaluateStorage
 
-    $preferredSelection = Get-RemoteBaseSelection $automaticRemoteBase `
-            ($null -eq $storageFailure) `
-            ($targetStorageCheck -eq "PASS") $targetStorageFreeBytes `
-            $storageRequiredBytes
-    if ($automaticRemoteBase -and $remoteBaseSelection -eq "external") {
-        $preferredStorageApi = $targetStorageApi
-        $preferredStorageScope = $targetStorageScope
-        $preferredStorageFreeBytes = $targetStorageFreeBytes
-        $preferredStorageTotalBytes = $targetStorageTotalBytes
-        $preferredStorageTotalFreeBytes = $targetStorageTotalFreeBytes
-        $preferredStorageCheck = $storageCheck
-        if ($preferredSelection -eq "internal_fallback") {
-            $remoteBaseFallbackReason = $storageFailure
-            Write-Stage ("external deployment root did not pass storage preflight; " +
-                    "falling back to $fallbackRemoteBase ($storageFailure)")
+    if ($automaticRemoteBase) {
+        $enumeratedVolumes = @([PositronDeviceRapi]::EnumerateExternalVolumes())
+        if ($enumeratedVolumes.Count -gt 0) {
+            $volDescriptions = @()
+            foreach ($vol in $enumeratedVolumes) {
+                $volDesc = "{0}(api={1},free={2},total={3})" -f $vol.RootPath,
+                        $vol.Storage.Api, [uint64]$vol.Storage.FreeBytes,
+                        [uint64]$vol.Storage.TotalBytes
+                $volDescriptions += $volDesc
+                Write-Stage ("enumerated external volume: {0} free={1} total={2} api={3}" -f
+                        $vol.RootPath, [uint64]$vol.Storage.FreeBytes,
+                        [uint64]$vol.Storage.TotalBytes, $vol.Storage.Api)
+            }
+            $enumeratedExternalVolumesSummary = $volDescriptions -join "|"
+        } else {
+            Write-Stage "no mounted external storage volumes detected under \"
+        }
+
+        $baseChoice = Select-RemoteDeploymentBase $true "" $enumeratedVolumes `
+                $storageRequiredBytes $fallbackRemoteBase
+        $preferredRemoteBase = $baseChoice.PreferredRemoteBase
+        $remoteBaseSelection = $baseChoice.Selection
+        $remoteBaseFallbackReason = if ($baseChoice.FallbackReason -eq "none") {
+            ""
+        } else {
+            $baseChoice.FallbackReason
+        }
+        if ($null -ne $baseChoice.SelectedVolume -and
+                $null -ne $baseChoice.SelectedVolume.Storage) {
+            $preferredStorageApi = $baseChoice.SelectedVolume.Storage.Api
+            $preferredStorageScope = $baseChoice.SelectedVolume.Storage.Scope
+            $preferredStorageFreeBytes = [uint64]$baseChoice.SelectedVolume.Storage.FreeBytes
+            $preferredStorageTotalBytes = [uint64]$baseChoice.SelectedVolume.Storage.TotalBytes
+            $preferredStorageTotalFreeBytes = [uint64]$baseChoice.SelectedVolume.Storage.TotalFreeBytes
+        }
+
+        $externalReady = $false
+        if ($baseChoice.Selection -eq "external") {
+            foreach ($candidateBase in $baseChoice.QualifyingExternalBases) {
+                Write-Stage "selecting external deployment root (largest qualifying free space): $candidateBase"
+                $remoteBaseSelection = "external"
+                & $applyRemoteBase $candidateBase
+                try {
+                    Ensure-RemoteOwnerRoot $remoteOwnerRoot
+                    . $cleanupPriorDirectories
+                    . $evaluateStorage
+                    $preferredStorageApi = $targetStorageApi
+                    $preferredStorageScope = $targetStorageScope
+                    $preferredStorageFreeBytes = $targetStorageFreeBytes
+                    $preferredStorageTotalBytes = $targetStorageTotalBytes
+                    $preferredStorageTotalFreeBytes = $targetStorageTotalFreeBytes
+                    $preferredStorageCheck = $storageCheck
+                    $preferredSelection = Get-RemoteBaseSelection $true `
+                            ($null -eq $storageFailure) `
+                            ($targetStorageCheck -eq "PASS") `
+                            $targetStorageFreeBytes $storageRequiredBytes
+                    if ($preferredSelection -eq "external") {
+                        $externalReady = $true
+                        break
+                    }
+                    $remoteBaseFallbackReason = $storageFailure
+                    Write-Stage ("external deployment root did not pass storage preflight; trying next candidate ($storageFailure)")
+                } catch {
+                    $remoteBaseFallbackReason = ("external volume {0} unavailable: {1}" -f
+                            $candidateBase, $_.Exception.Message)
+                    $preferredStorageCheck = "UNAVAILABLE_DIRECTORY"
+                    Write-Stage ("external deployment root {0} unavailable; trying next candidate ({1})" -f
+                            $candidateBase, $_.Exception.Message)
+                }
+            }
+        } else {
+            $preferredStorageCheck = if ($null -ne $baseChoice.SelectedVolume -and
+                    $baseChoice.SelectedVolume.Storage.Available -and
+                    $baseChoice.SelectedVolume.Storage.PathSpecific) {
+                "INSUFFICIENT_TARGET"
+            } elseif ($enumeratedVolumes.Count -gt 0) {
+                "UNAVAILABLE_PATH_SCOPE"
+            } else {
+                "NO_EXTERNAL_VOLUME"
+            }
+        }
+
+        if (!$externalReady) {
+            Write-Stage ("falling back to internal flash deployment root $fallbackRemoteBase ($remoteBaseFallbackReason)")
             $remoteBaseSelection = "internal_fallback"
-            $selectedRemoteBase = $fallbackRemoteBase
-            $paths = Get-RemoteGatePaths $selectedRemoteBase $Candidate $runStamp `
-                    $remoteExecutableName
-            $remoteOwnerRoot = $paths.OwnerRoot
-            $remoteRoot = $paths.Root
-            $remoteExe = $paths.Exe
-            $remoteLog = $paths.Log
-            $remoteCleanupExe = $remoteRoot + "\positron_process_cleanup.exe"
-            $remoteCleanupLog = $remoteRoot + "\process-cleanup.log"
-            $remoteModuleAuditLog = $remoteRoot + "\module-audit.log"
+            & $applyRemoteBase $fallbackRemoteBase
             Ensure-RemoteOwnerRoot $remoteOwnerRoot
-            $remoteDirectories = Get-RemoteDirectorySet $remoteRoot `
-                    $orderedPayload $localStage
             . $cleanupPriorDirectories
             . $evaluateStorage
         }
+    } else {
+        $remoteBaseSelection = "explicit"
+        $preferredRemoteBase = $RemoteBase.TrimEnd("\")
+        & $applyRemoteBase $RemoteBase
+        Ensure-RemoteOwnerRoot $remoteOwnerRoot
+        . $cleanupPriorDirectories
+        . $evaluateStorage
     }
 
     if ($null -ne $storageFailure -and
@@ -1573,6 +1702,7 @@ try {
         "remote_base=$remoteOwnerRoot",
         "remote_base_mode=$(if ($automaticRemoteBase) { 'automatic' } else { 'explicit' })",
         "remote_base_selection=$remoteBaseSelection",
+        "enumerated_external_volumes=$enumeratedExternalVolumesSummary",
         "preferred_remote_base=$preferredRemoteBase",
         "fallback_remote_base=$fallbackRemoteBase",
         "remote_base_fallback_reason=$remoteBaseFallbackReason",

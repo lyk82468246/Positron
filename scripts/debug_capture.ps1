@@ -12,12 +12,14 @@
 
   Keep pulling the log while the user exercises the running application:
     scripts\debug_capture.bat -PullOnly `
-        -RemoteRoot "\Storage Card\Temp\Positron-device-gate\debug-capture-..." `
+        -RemoteRoot "\SDMMC\Temp\Positron-device-gate\debug-capture-..." `
         -FollowSeconds 300
 
-  A full run prefers the external Storage Card Temp root and falls back to
-  the internal Temp root only when the automatically selected external root
-  rejects file creation. PullOnly always uses the explicitly supplied root.
+  A full run enumerates mounted external storage volumes, picks the one with
+  the largest absolute free space meeting deployment requirements, and falls
+  back to the internal Temp root only when no external volume qualifies or
+  accepts deployment (failing if internal storage is also insufficient).
+  PullOnly always uses the explicitly supplied root.
 
   The WMDC device must already be connected.  This helper never selects,
   cradles or resets a device.  Pass -ForceTerminatePositron when a stale
@@ -63,9 +65,8 @@ function Get-RelativePath([string] $root, [string] $path)
 
 function Get-RemoteOwnerRoot([string] $path)
 {
-    if ($path -match
-            "^\\Storage Card\\Temp\\Positron-device-gate\\") {
-        return "\Storage Card\Temp\Positron-device-gate"
+    if ($path -match "^(\\[^\\]+\\Temp\\Positron-device-gate)\\") {
+        return $Matches[1]
     }
     return "\Temp\Positron-device-gate"
 }
@@ -191,19 +192,14 @@ $runRoot = Get-RunRoot $LocalRunRoot $runStamp
 $localLog = Join-Path $runRoot "positron-debug.log"
 $remoteLog = "\Temp\positron-debug.log"
 $automaticRemoteRoot = [string]::IsNullOrEmpty($RemoteRoot)
-$fallbackRemoteRoot = ""
+$fallbackRemoteRoot = "\Temp\Positron-device-gate\debug-capture-" + $runStamp
 
 if ($automaticRemoteRoot) {
     if ($PullOnly) {
         throw "-RemoteRoot is required with -PullOnly."
     }
-    $RemoteRoot = "\Storage Card\Temp\Positron-device-gate\debug-capture-" +
-            $runStamp
-    $fallbackRemoteRoot = "\Temp\Positron-device-gate\debug-capture-" +
-            $runStamp
-}
-if ($RemoteRoot -notmatch
-        "^(?:\\Storage Card\\Temp\\Positron-device-gate|\\Temp\\Positron-device-gate)\\[A-Za-z0-9._-]+$") {
+} elseif ($RemoteRoot -match "(^|\\)\.\.?($|\\)" -or $RemoteRoot -notmatch
+        "^(?:\\[^\\]+)?\\Temp\\Positron-device-gate\\[A-Za-z0-9._-]+$") {
     throw "Refusing unexpected remote root: $RemoteRoot"
 }
 
@@ -248,38 +244,75 @@ try {
     $connected = $true
 
     if (!$PullOnly) {
-        try {
-            Ensure-RemoteDirectoryTree (Get-RemoteOwnerRoot $RemoteRoot)
-            $fileCount = Copy-StageToDevice $stagePath $RemoteRoot
-        } catch {
-            $copyMessage = $_.Exception.ToString()
-            $canFallback = $automaticRemoteRoot -and
-                    $RemoteRoot -match
-                    "^\\Storage Card\\Temp\\Positron-device-gate\\" -and
-                    $copyMessage -match
-                    "RAPI=0x80072746|RAPI=0x80072775|device=5"
-            if (!$canFallback) {
-                throw
+        $stageFiles = @(Get-ChildItem -LiteralPath $stagePath -Recurse -File)
+        $payloadBytes = [uint64] 0
+        foreach ($sf in $stageFiles) { $payloadBytes += [uint64]$sf.Length }
+        $requiredBytes = $payloadBytes + [uint64] 1048576
+
+        if ($automaticRemoteRoot) {
+            $volumes = @([PositronDeviceRapi]::EnumerateExternalVolumes())
+            foreach ($v in $volumes) {
+                Write-Capture ("enumerated external volume: {0} free={1} total={2} api={3}" -f
+                        $v.RootPath, [uint64]$v.Storage.FreeBytes,
+                        [uint64]$v.Storage.TotalBytes, $v.Storage.Api)
             }
-            Write-Capture ("external deployment root rejected file creation; " +
-                    "falling back to {0}: {1}" -f $fallbackRemoteRoot,
-                    $_.Exception.Message)
-            if ($connected) {
-                [PositronDeviceRapi]::Disconnect()
-                $connected = $false
-                Start-Sleep -Milliseconds 300
-                [PositronDeviceRapi]::Connect()
-                $connected = $true
+            $qualifying = @($volumes | Where-Object {
+                $null -ne $_.Storage -and $_.Storage.Available -and
+                $_.Storage.PathSpecific -and [uint64]$_.Storage.TotalBytes -gt 0 -and
+                [uint64]$_.Storage.FreeBytes -ge $requiredBytes
+            } | Sort-Object @{Expression = { [uint64]$_.Storage.FreeBytes }; Descending = $true},
+                            @{Expression = { [string]$_.RootPath }; Ascending = $true})
+            $deployed = $false
+            foreach ($vol in $qualifying) {
+                $candidateRoot = $vol.RootPath.TrimEnd("\") +
+                        "\Temp\Positron-device-gate\debug-capture-" + $runStamp
+                Write-Capture ("trying external volume {0} (free={1} >= required={2})" -f
+                        $candidateRoot, [uint64]$vol.Storage.FreeBytes, $requiredBytes)
+                try {
+                    Ensure-RemoteDirectoryTree (Get-RemoteOwnerRoot $candidateRoot)
+                    $fileCount = Copy-StageToDevice $stagePath $candidateRoot
+                    $RemoteRoot = $candidateRoot
+                    $deployed = $true
+                    break
+                } catch {
+                    Write-Capture ("external deployment root {0} failed; trying next candidate: {1}" -f
+                            $candidateRoot, $_.Exception.Message)
+                    if ($connected) {
+                        [PositronDeviceRapi]::Disconnect()
+                        $connected = $false
+                        Start-Sleep -Milliseconds 300
+                        [PositronDeviceRapi]::Connect()
+                        $connected = $true
+                    }
+                    try {
+                        [void] [PositronDeviceRapi]::DeleteDirectoryTreeBestEffort(
+                                $candidateRoot)
+                    } catch {
+                        Write-Capture ("could not remove partial external root; " +
+                                "preserving it for diagnosis: {0}" -f
+                                $_.Exception.Message)
+                    }
+                }
             }
-            try {
-                [void] [PositronDeviceRapi]::DeleteDirectoryTreeBestEffort(
-                        $RemoteRoot)
-            } catch {
-                Write-Capture ("could not remove partial external root; " +
-                        "preserving it for diagnosis: {0}" -f
-                        $_.Exception.Message)
+            if (!$deployed) {
+                Write-Capture ("no external storage volume satisfied deployment (required={0}); checking internal flash fallback {1}" -f
+                        $requiredBytes, $fallbackRemoteRoot)
+                $internalProbe = [PositronDeviceRapi]::QueryVolumeStorage("\Temp")
+                if (!$internalProbe.Available) {
+                    $internalProbe = [PositronDeviceRapi]::QueryObjectStoreStorage()
+                }
+                if (!$internalProbe.Available) {
+                    throw "No external storage volume qualified and internal flash free space could not be queried."
+                }
+                if ([uint64]$internalProbe.FreeBytes -lt $requiredBytes) {
+                    throw ("No external storage volume qualified and internal flash storage is insufficient: free={0} bytes, required={1} bytes (api={2})." -f
+                            [uint64]$internalProbe.FreeBytes, $requiredBytes, $internalProbe.Api)
+                }
+                $RemoteRoot = $fallbackRemoteRoot
+                Ensure-RemoteDirectoryTree (Get-RemoteOwnerRoot $RemoteRoot)
+                $fileCount = Copy-StageToDevice $stagePath $RemoteRoot
             }
-            $RemoteRoot = $fallbackRemoteRoot
+        } else {
             Ensure-RemoteDirectoryTree (Get-RemoteOwnerRoot $RemoteRoot)
             $fileCount = Copy-StageToDevice $stagePath $RemoteRoot
         }

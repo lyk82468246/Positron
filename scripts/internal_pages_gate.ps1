@@ -9,7 +9,7 @@ param(
 $ErrorActionPreference = "Stop"
 if ([Environment]::Is64BitProcess) { throw "Use internal_pages_gate.bat." }
 if (!$ForceTerminatePositron) { throw "Fixture restarts require -ForceTerminatePositron." }
-if ($RemoteRoot -notmatch "^(?:\\Storage Card\\Temp\\Positron-device-gate|\\Temp\\Positron-device-gate)\\[A-Za-z0-9._-]+$") {
+if ($RemoteRoot -match "(^|\\)\.\.?($|\\)" -or $RemoteRoot -notmatch "^(?:\\[^\\]+)?\\Temp\\Positron-device-gate\\[A-Za-z0-9._-]+$") {
     throw "Unexpected deployment root."
 }
 $repoRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot ".."))

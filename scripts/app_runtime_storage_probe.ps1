@@ -19,7 +19,7 @@ $audit=Get-Content (Join-Path $run 'module-audit-result.txt') -Raw -Encoding UTF
 $match=[regex]::Match($audit,'(?m)^remote_root=([^\r\n]+)\r?$')
 if ($audit -notmatch '(?m)^status=PASS\r?$' -or !$match.Success) { throw 'Missing original formal deployment.' }
 $remote=$match.Groups[1].Value
-if ($remote -notmatch '^\\Storage Card\\Temp\\Positron-device-gate\\app-runtime-sql-\d{8}-\d{6}$') { throw 'Unexpected remote root.' }
+if ($remote -match '(^|\\)\.\.?($|\\)' -or $remote -notmatch '^(?:\\[^\\]+)?\\Temp\\Positron-device-gate\\app-runtime-sql-\d{8}-\d{6}$') { throw 'Unexpected remote root.' }
 $evidence=Join-Path $run $EvidenceName
 if (Test-Path $evidence) { throw 'Never overwrite evidence.' }
 [void][IO.Directory]::CreateDirectory($evidence)

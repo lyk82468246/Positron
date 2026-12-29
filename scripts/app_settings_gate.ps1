@@ -21,8 +21,8 @@ if ($audit -notmatch '(?m)^status=PASS\r?$' -or
     throw 'Require successful formal module-audit deployment.'
 }
 $remote = $rootMatch.Groups[1].Value
-if ($remote -notmatch '^\\Storage Card\\Temp\\Positron-device-gate\\app-settings-[a-z0-9-]+-\d{8}-\d{6}$') {
-    throw 'Expected an explicit dedicated SD binary deployment.'
+if ($remote -match '(^|\\)\.\.?($|\\)' -or $remote -notmatch '^(?:\\[^\\]+)?\\Temp\\Positron-device-gate\\app-settings-[a-z0-9-]+-\d{8}-\d{6}$') {
+    throw 'Expected an explicit dedicated gate binary deployment.'
 }
 $stage = Join-Path $run 'stage'
 $evidence = Join-Path $run 'app-settings'

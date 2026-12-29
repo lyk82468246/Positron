@@ -21,8 +21,8 @@ if ($audit -notmatch '(?m)^status=PASS\r?$' -or
     throw 'Require matching successful formal module audit.'
 }
 $remote = $rootMatch.Groups[1].Value
-if ($remote -notmatch '^\\Storage Card\\Temp\\Positron-device-gate\\app-settings-live-[a-z0-9-]+-\d{8}-\d{6}$') {
-    throw 'Require a dedicated SD test deployment, not a user installation.'
+if ($remote -match '(^|\\)\.\.?($|\\)' -or $remote -notmatch '^(?:\\[^\\]+)?\\Temp\\Positron-device-gate\\app-settings-live-[a-z0-9-]+-\d{8}-\d{6}$') {
+    throw 'Require a dedicated gate test deployment, not a user installation.'
 }
 $evidence = Join-Path $run 'app-settings-live'
 if (Test-Path -LiteralPath $evidence) { throw 'Do not overwrite prior evidence.' }

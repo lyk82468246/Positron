@@ -9,7 +9,7 @@ $manifest=Get-Content (Join-Path $run 'module-audit-result.txt') -Raw -Encoding 
 $match=[regex]::Match($manifest,'(?m)^remote_root=([^\r\n]+)\r?$')
 if ($manifest -notmatch '(?m)^status=PASS\r?$' -or !$match.Success) { throw 'Require formal module audit.' }
 $remote=$match.Groups[1].Value
-if ($remote -notmatch '^\\Storage Card\\Temp\\Positron-device-gate\\app-downloads-[a-z0-9-]+-\d{8}-\d{6}$') { throw 'Unexpected remote root.' }
+if ($remote -match '(^|\\)\.\.?($|\\)' -or $remote -notmatch '^(?:\\[^\\]+)?\\Temp\\Positron-device-gate\\app-downloads-[a-z0-9-]+-\d{8}-\d{6}$') { throw 'Unexpected remote root.' }
 $evidence=Join-Path $run 'app-downloads'
 if (Test-Path $evidence) { throw 'Never overwrite evidence.' }
 [void][IO.Directory]::CreateDirectory($evidence)

@@ -27,8 +27,8 @@ function Get-Sha256([string] $path)
     }
 }
 if ([Environment]::Is64BitProcess) { throw 'Use app_history_gate.bat.' }
-if ($RemoteRoot -notmatch '^\\Storage Card\\Temp\\Positron-device-gate\\[A-Za-z0-9._-]+$') {
-    throw 'Expected an explicit SD deployment under Positron-device-gate.'
+if ($RemoteRoot -match '(^|\\)\.\.?($|\\)' -or $RemoteRoot -notmatch '^(?:\\[^\\]+)?\\Temp\\Positron-device-gate\\[A-Za-z0-9._-]+$') {
+    throw 'Expected an explicit deployment under Positron-device-gate.'
 }
 $repoRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $runRoot = [IO.Path]::GetFullPath((Join-Path $repoRoot $LocalRunRoot))

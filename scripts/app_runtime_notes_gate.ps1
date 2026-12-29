@@ -13,8 +13,8 @@ $audit=Get-Content (Join-Path $run 'module-audit-result.txt') -Raw -Encoding UTF
 $match=[regex]::Match($audit,'(?m)^remote_root=([^\r\n]+)\r?$')
 if ($audit -notmatch '(?m)^status=PASS\r?$' -or !$match.Success) { throw 'Missing formal module audit.' }
 $remote=$match.Groups[1].Value
-if ($remote -notmatch '^\\Storage Card\\Temp\\Positron-device-gate\\app-runtime-sql-\d{8}-\d{6}$') {
-    throw 'Require an isolated SD package.'
+if ($remote -match '(^|\\)\.\.?($|\\)' -or $remote -notmatch '^(?:\\[^\\]+)?\\Temp\\Positron-device-gate\\app-runtime-sql-\d{8}-\d{6}$') {
+    throw 'Require an isolated gate package.'
 }
 $evidence=Join-Path $run 'app-runtime-notes'
 if (Test-Path $evidence) { throw 'Never overwrite evidence or retry a partly seeded package.' }

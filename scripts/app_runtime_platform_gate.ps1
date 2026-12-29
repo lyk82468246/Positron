@@ -15,8 +15,8 @@ $audit=Get-Content (Join-Path $run 'module-audit-result.txt') -Raw -Encoding UTF
 $match=[regex]::Match($audit,'(?m)^remote_root=([^\r\n]+)\r?$')
 if ($audit -notmatch '(?m)^status=PASS\r?$' -or !$match.Success) { throw 'Missing formal audit.' }
 $remote=$match.Groups[1].Value
-if ($remote -notmatch '^\\Storage Card\\Temp\\Positron-device-gate\\app-runtime-platform-\d{8}-\d{6}$') {
-    throw 'Require a new isolated SD deployment.'
+if ($remote -match '(^|\\)\.\.?($|\\)' -or $remote -notmatch '^(?:\\[^\\]+)?\\Temp\\Positron-device-gate\\app-runtime-platform-\d{8}-\d{6}$') {
+    throw 'Require a new isolated gate deployment.'
 }
 $evidence=Join-Path $run $EvidenceName
 if (Test-Path $evidence) { throw 'Never overwrite evidence or fixture data.' }
