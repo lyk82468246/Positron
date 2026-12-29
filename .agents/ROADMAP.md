@@ -214,7 +214,7 @@ Browser 的默认页面 JS 预算维持 `1.5 MiB`，应用级/上限已借 `0x42
 
 #### Performance. 全栈性能改进纵切
 
-**状态：Waves 1–3、Phase 4–6、CSS 缓存（`TEST 1393`）、四大 `0x42000000+` 池、JS 6 MiB/加固、`WM_HIBERNATE`、现代布局/视觉批（`TEST 1396 doc16`）及 ARM 热点八批优化（Core CSS 变量哈希/惰性预处理/选择期属性名缓存/事务级内联 `style` 缓存、`PCore_QuerySimpleSelector` 与 `PCore_NodeChildElementIdsById` 单遍子元素枚举、LibDOM 8192 槽变更安全惰性文档 ID 哈希索引、Script `PScript_RegisterTypedNative` + Browser 高频 DOM/表单/纯文本直传与查询/子集快路径、HTTP gzip `crc32_update` 加速、TLS 每记录单次加速表分发 + Image 无除法缩放混合）均已过 Win32 52/52 与 ARMV4I 15+3 PE 门（真机 H-21 收益待连机实测）。** 下一步连机实测 H-21 端到端收益，并继续评估单边圆角/`box-shadow`/`position:sticky` 与真机触摸旋转，见 [性能路线图](../docs/PERFORMANCE_PLAN.md)。
+**状态：Waves 1–3、Phase 4–6、CSS 缓存（`TEST 1393`）、四大 `0x42000000+` 池、JS 6 MiB/加固、`WM_HIBERNATE`、现代布局/视觉批（`TEST 1396 doc16`）及 ARM 热点八批优化（Batch A–H）均已过 Win32 52/52、ARMV4I 15+3 PE 门及 PA690（WM 6.5.3 ARMv7）真机 Release 实测（`TEST 1388/1392/1393/1396–1401/999` PASS、四档 `--accel` 8/8 全绿、0 dump；H-21 低频无 VFP 端到端耗时待连机实测）。** 下一步按需补齐 `TEST 1394/1395` WM 6.5.3 基线预热、连机实测 H-21 收益，并继续评估单边圆角/`box-shadow`/`position:sticky` 与真机触摸旋转，见 [性能路线图](../docs/PERFORMANCE_PLAN.md)。
 
 #### Engineering. WM/CE 工程基建与 VS2008 Win32 双目标敏捷迭代
 
