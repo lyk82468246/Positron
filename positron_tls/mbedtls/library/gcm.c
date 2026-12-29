@@ -67,6 +67,9 @@
 
 #include <string.h>
 #include "positron_accel_loader.h"
+#if defined(MBEDTLS_AES_C) && !defined(MBEDTLS_AES_ALT)
+#include "positron_aes_dispatch.h"
+#endif
 
 #if defined(MBEDTLS_AESNI_C)
 #include "mbedtls/aesni.h"
@@ -256,22 +259,19 @@ static const uint64_t last4[16] =
  * Sets output to x times H using the precomputed tables.
  * x and output are seen as elements of GF(2^128) as in [MGV].
  */
-static void gcm_mult( mbedtls_gcm_context *ctx, const unsigned char x[16],
-                      unsigned char output[16] )
+static void gcm_mult_vt( mbedtls_gcm_context *ctx, const unsigned char x[16],
+                      unsigned char output[16], positron_gcm_mult_fn fn )
 {
     int i = 0;
     unsigned char lo, hi, rem;
     uint64_t zh, zl;
 
+    if( fn != NULL )
     {
-        const PositronAccelVTable *vt = PositronAccel_GetVTable();
-        if( vt != NULL && vt->gcm_mult != NULL )
-        {
-            vt->gcm_mult( (const unsigned int *) (const void *) ctx->HH,
+            fn( (const unsigned int *) (const void *) ctx->HH,
                           (const unsigned int *) (const void *) ctx->HL,
                           x, output );
             return;
-        }
     }
 
 #if defined(MBEDTLS_AESNI_C) && defined(MBEDTLS_HAVE_X86_64)
@@ -323,6 +323,39 @@ static void gcm_mult( mbedtls_gcm_context *ctx, const unsigned char x[16],
     PUT_UINT32_BE( zl, output, 12 );
 }
 
+/* Single-block callers still resolve the synchronized dispatch. */
+static void gcm_mult( mbedtls_gcm_context *ctx, const unsigned char x[16],
+        unsigned char output[16] )
+{
+    const PositronAccelVTable *vt = PositronAccel_GetVTable();
+    gcm_mult_vt( ctx, x, output, vt != NULL ? vt->gcm_mult : NULL );
+}
+
+/* Only the built-in AES ECB context takes the private dispatch bridge.
+ * Other ciphers retain every generic cipher error and fallback path. */
+static int gcm_cipher_update_vt( mbedtls_gcm_context *ctx,
+        const unsigned char input[16], unsigned char output[16],
+        size_t *olen, positron_aes_ecb_encrypt_fn fn )
+{
+#if defined(MBEDTLS_AES_C) && !defined(MBEDTLS_AES_ALT)
+    const mbedtls_cipher_info_t *info = ctx->cipher_ctx.cipher_info;
+    if( info != NULL && info->mode == MBEDTLS_MODE_ECB &&
+            info->block_size == 16 &&
+            ( info->type == MBEDTLS_CIPHER_AES_128_ECB ||
+              info->type == MBEDTLS_CIPHER_AES_192_ECB ||
+              info->type == MBEDTLS_CIPHER_AES_256_ECB ) )
+    {
+        *olen = 16;
+        return( positron_aes_crypt_ecb_vt(
+                (mbedtls_aes_context *) ctx->cipher_ctx.cipher_ctx,
+                ctx->cipher_ctx.operation, input, output, fn ) );
+    }
+#else
+    (void) fn;
+#endif
+    return( mbedtls_cipher_update( &ctx->cipher_ctx, input, 16, output, olen ) );
+}
+
 int mbedtls_gcm_starts( mbedtls_gcm_context *ctx,
                 int mode,
                 const unsigned char *iv,
@@ -336,6 +369,9 @@ int mbedtls_gcm_starts( mbedtls_gcm_context *ctx,
     const unsigned char *p;
     size_t use_len, olen = 0;
     uint64_t iv_bits;
+    const PositronAccelVTable *vt = PositronAccel_GetVTable();
+    positron_gcm_mult_fn mult_fn = vt != NULL ? vt->gcm_mult : NULL;
+    positron_aes_ecb_encrypt_fn aes_fn = vt != NULL ? vt->aes_ecb_encrypt : NULL;
 
     GCM_VALIDATE_RET( ctx != NULL );
     GCM_VALIDATE_RET( iv != NULL );
@@ -376,7 +412,7 @@ int mbedtls_gcm_starts( mbedtls_gcm_context *ctx,
             for( i = 0; i < use_len; i++ )
                 ctx->y[i] ^= p[i];
 
-            gcm_mult( ctx, ctx->y, ctx->y );
+            gcm_mult_vt( ctx, ctx->y, ctx->y, mult_fn );
 
             iv_len -= use_len;
             p += use_len;
@@ -385,11 +421,11 @@ int mbedtls_gcm_starts( mbedtls_gcm_context *ctx,
         for( i = 0; i < 16; i++ )
             ctx->y[i] ^= work_buf[i];
 
-        gcm_mult( ctx, ctx->y, ctx->y );
+        gcm_mult_vt( ctx, ctx->y, ctx->y, mult_fn );
     }
 
-    if( ( ret = mbedtls_cipher_update( &ctx->cipher_ctx, ctx->y, 16, ctx->base_ectr,
-                             &olen ) ) != 0 )
+    if( ( ret = gcm_cipher_update_vt( ctx, ctx->y, ctx->base_ectr,
+                             &olen, aes_fn ) ) != 0 )
     {
         return( ret );
     }
@@ -403,7 +439,7 @@ int mbedtls_gcm_starts( mbedtls_gcm_context *ctx,
         for( i = 0; i < use_len; i++ )
             ctx->buf[i] ^= p[i];
 
-        gcm_mult( ctx, ctx->buf, ctx->buf );
+        gcm_mult_vt( ctx, ctx->buf, ctx->buf, mult_fn );
 
         add_len -= use_len;
         p += use_len;
@@ -423,6 +459,9 @@ int mbedtls_gcm_update( mbedtls_gcm_context *ctx,
     const unsigned char *p;
     unsigned char *out_p = output;
     size_t use_len, olen = 0;
+    const PositronAccelVTable *vt = PositronAccel_GetVTable();
+    positron_gcm_mult_fn mult_fn = vt != NULL ? vt->gcm_mult : NULL;
+    positron_aes_ecb_encrypt_fn aes_fn = vt != NULL ? vt->aes_ecb_encrypt : NULL;
 
     GCM_VALIDATE_RET( ctx != NULL );
     GCM_VALIDATE_RET( length == 0 || input != NULL );
@@ -450,8 +489,8 @@ int mbedtls_gcm_update( mbedtls_gcm_context *ctx,
             if( ++ctx->y[i - 1] != 0 )
                 break;
 
-        if( ( ret = mbedtls_cipher_update( &ctx->cipher_ctx, ctx->y, 16, ectr,
-                                   &olen ) ) != 0 )
+        if( ( ret = gcm_cipher_update_vt( ctx, ctx->y, ectr,
+                                   &olen, aes_fn ) ) != 0 )
         {
             return( ret );
         }
@@ -465,7 +504,7 @@ int mbedtls_gcm_update( mbedtls_gcm_context *ctx,
                 ctx->buf[i] ^= out_p[i];
         }
 
-        gcm_mult( ctx, ctx->buf, ctx->buf );
+        gcm_mult_vt( ctx, ctx->buf, ctx->buf, mult_fn );
 
         length -= use_len;
         p += use_len;
@@ -483,6 +522,8 @@ int mbedtls_gcm_finish( mbedtls_gcm_context *ctx,
     size_t i;
     uint64_t orig_len;
     uint64_t orig_add_len;
+    const PositronAccelVTable *vt = PositronAccel_GetVTable();
+    positron_gcm_mult_fn mult_fn = vt != NULL ? vt->gcm_mult : NULL;
 
     GCM_VALIDATE_RET( ctx != NULL );
     GCM_VALIDATE_RET( tag != NULL );
@@ -507,7 +548,7 @@ int mbedtls_gcm_finish( mbedtls_gcm_context *ctx,
         for( i = 0; i < 16; i++ )
             ctx->buf[i] ^= work_buf[i];
 
-        gcm_mult( ctx, ctx->buf, ctx->buf );
+        gcm_mult_vt( ctx, ctx->buf, ctx->buf, mult_fn );
 
         for( i = 0; i < tag_len; i++ )
             tag[i] ^= ctx->buf[i];

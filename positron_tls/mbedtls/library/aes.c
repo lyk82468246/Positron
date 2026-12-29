@@ -60,6 +60,7 @@
 
 #include <string.h>
 #include "positron_accel_loader.h"
+#include "positron_aes_dispatch.h"
 
 #include "mbedtls/aes.h"
 #include "mbedtls/platform.h"
@@ -892,9 +893,10 @@ int mbedtls_aes_xts_setkey_dec( mbedtls_aes_xts_context *ctx,
  * AES-ECB block encryption
  */
 #if !defined(MBEDTLS_AES_ENCRYPT_ALT)
-int mbedtls_internal_aes_encrypt( mbedtls_aes_context *ctx,
-                                  const unsigned char input[16],
-                                  unsigned char output[16] )
+static int aes_encrypt_vt( mbedtls_aes_context *ctx,
+                                   const unsigned char input[16],
+                                   unsigned char output[16],
+                                   positron_aes_ecb_encrypt_fn fn )
 {
     int i;
     uint32_t *RK = ctx->rk;
@@ -904,14 +906,11 @@ int mbedtls_internal_aes_encrypt( mbedtls_aes_context *ctx,
         uint32_t Y[4];
     } t;
 
+    if( fn != NULL )
     {
-        const PositronAccelVTable *vt = PositronAccel_GetVTable();
-        if( vt != NULL && vt->aes_ecb_encrypt != NULL )
-        {
-            vt->aes_ecb_encrypt( (const unsigned int *) ctx->rk, ctx->nr,
+            fn( (const unsigned int *) ctx->rk, ctx->nr,
                                  input, output );
             return( 0 );
-        }
     }
 
     GET_UINT32_LE( t.X[0], input,  0 ); t.X[0] ^= *RK++;
@@ -959,6 +958,13 @@ int mbedtls_internal_aes_encrypt( mbedtls_aes_context *ctx,
     mbedtls_platform_zeroize( &t, sizeof( t ) );
 
     return( 0 );
+}
+int mbedtls_internal_aes_encrypt( mbedtls_aes_context *ctx,
+        const unsigned char input[16], unsigned char output[16] )
+{
+    const PositronAccelVTable *vt = PositronAccel_GetVTable();
+    return( aes_encrypt_vt( ctx, input, output,
+            vt != NULL ? vt->aes_ecb_encrypt : NULL ) );
 }
 #endif /* !MBEDTLS_AES_ENCRYPT_ALT */
 
@@ -1047,10 +1053,11 @@ void mbedtls_aes_decrypt( mbedtls_aes_context *ctx,
 /*
  * AES-ECB block encryption/decryption
  */
-int mbedtls_aes_crypt_ecb( mbedtls_aes_context *ctx,
+int positron_aes_crypt_ecb_vt( mbedtls_aes_context *ctx,
                            int mode,
                            const unsigned char input[16],
-                           unsigned char output[16] )
+                           unsigned char output[16],
+                           positron_aes_ecb_encrypt_fn fn )
 {
     AES_VALIDATE_RET( ctx != NULL );
     AES_VALIDATE_RET( input != NULL );
@@ -1069,16 +1076,26 @@ int mbedtls_aes_crypt_ecb( mbedtls_aes_context *ctx,
         if( mbedtls_padlock_xcryptecb( ctx, mode, input, output ) == 0 )
             return( 0 );
 
-        // If padlock data misaligned, we just fall back to
-        // unaccelerated mode
-        //
+        /* Misaligned PadLock data falls back to unaccelerated mode. */
     }
 #endif
 
     if( mode == MBEDTLS_AES_ENCRYPT )
+#if !defined(MBEDTLS_AES_ENCRYPT_ALT)
+        return( aes_encrypt_vt( ctx, input, output, fn ) );
+#else
         return( mbedtls_internal_aes_encrypt( ctx, input, output ) );
+#endif
     else
         return( mbedtls_internal_aes_decrypt( ctx, input, output ) );
+}
+
+int mbedtls_aes_crypt_ecb( mbedtls_aes_context *ctx, int mode,
+        const unsigned char input[16], unsigned char output[16] )
+{
+    const PositronAccelVTable *vt = PositronAccel_GetVTable();
+    return( positron_aes_crypt_ecb_vt( ctx, mode, input, output,
+            vt != NULL ? vt->aes_ecb_encrypt : NULL ) );
 }
 
 #if defined(MBEDTLS_CIPHER_MODE_CBC)
@@ -1095,6 +1112,8 @@ int mbedtls_aes_crypt_cbc( mbedtls_aes_context *ctx,
     int i;
     int ret;
     unsigned char temp[16];
+    const PositronAccelVTable *vt = PositronAccel_GetVTable();
+    positron_aes_ecb_encrypt_fn fn = vt != NULL ? vt->aes_ecb_encrypt : NULL;
 
     AES_VALIDATE_RET( ctx != NULL );
     AES_VALIDATE_RET( mode == MBEDTLS_AES_ENCRYPT ||
@@ -1112,9 +1131,7 @@ int mbedtls_aes_crypt_cbc( mbedtls_aes_context *ctx,
         if( mbedtls_padlock_xcryptcbc( ctx, mode, length, iv, input, output ) == 0 )
             return( 0 );
 
-        // If padlock data misaligned, we just fall back to
-        // unaccelerated mode
-        //
+        /* Misaligned PadLock data falls back to unaccelerated mode. */
     }
 #endif
 
@@ -1123,7 +1140,7 @@ int mbedtls_aes_crypt_cbc( mbedtls_aes_context *ctx,
         while( length > 0 )
         {
             memcpy( temp, input, 16 );
-            ret = mbedtls_aes_crypt_ecb( ctx, mode, input, output );
+            ret = positron_aes_crypt_ecb_vt( ctx, mode, input, output, fn );
             if( ret != 0 )
                 goto exit;
 
@@ -1144,7 +1161,7 @@ int mbedtls_aes_crypt_cbc( mbedtls_aes_context *ctx,
             for( i = 0; i < 16; i++ )
                 output[i] = (unsigned char)( input[i] ^ iv[i] );
 
-            ret = mbedtls_aes_crypt_ecb( ctx, mode, output, output );
+            ret = positron_aes_crypt_ecb_vt( ctx, mode, output, output, fn );
             if( ret != 0 )
                 goto exit;
             memcpy( iv, output, 16 );
@@ -1502,6 +1519,8 @@ int mbedtls_aes_crypt_ctr( mbedtls_aes_context *ctx,
     int c, i;
     int ret;
     size_t n;
+    const PositronAccelVTable *vt = PositronAccel_GetVTable();
+    positron_aes_ecb_encrypt_fn fn = vt != NULL ? vt->aes_ecb_encrypt : NULL;
 
     AES_VALIDATE_RET( ctx != NULL );
     AES_VALIDATE_RET( nc_off != NULL );
@@ -1518,7 +1537,8 @@ int mbedtls_aes_crypt_ctr( mbedtls_aes_context *ctx,
     while( length-- )
     {
         if( n == 0 ) {
-            ret = mbedtls_aes_crypt_ecb( ctx, MBEDTLS_AES_ENCRYPT, nonce_counter, stream_block );
+            ret = positron_aes_crypt_ecb_vt( ctx, MBEDTLS_AES_ENCRYPT,
+                    nonce_counter, stream_block, fn );
             if( ret != 0 )
                 goto exit;
 

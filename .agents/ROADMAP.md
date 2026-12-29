@@ -214,7 +214,7 @@ Browser 的默认页面 JS 预算维持 `1.5 MiB`，应用级/上限已借 `0x42
 
 #### Performance. 全栈性能改进纵切
 
-**状态：Waves 1–3、Phase 4–6、CSS 缓存（`TEST 1393`）、四大 `0x42000000+` 池、JS 6 MiB/加固、`WM_HIBERNATE`、现代布局/视觉批（Grid、WebP/懒图、`object-fit`/`background-size`/SVG `fill`、旧版 Flexbox、`display:contents`、`aspect-ratio`、`border-radius` 精确载体、绝对定位图像、静态 `translate*`、滚动条隐藏、CSS 命中层叠与输入/DPI 稳态，`TEST 1396 doc16`）已落地并过四配置与 Win32 25/25 + SVG 7/7 回归。** 下一步继续以 Win32 `--headless` 实站对照排查高频渲染缺口，评估单边圆角/`box-shadow`/`position:sticky` 与真机触摸旋转，见 [性能路线图](../docs/PERFORMANCE_PLAN.md)。
+**状态：Waves 1–3、Phase 4–6、CSS 缓存（`TEST 1393`）、四大 `0x42000000+` 池、JS 6 MiB/加固、`WM_HIBERNATE`、现代布局/视觉批（`TEST 1396 doc16`）及 ARM 热点三批优化（Core CSS 变量哈希/惰性预处理/选择期属性名缓存、Script `PScript_RegisterTypedNative` + Browser DOM 短缓冲直传、TLS 每记录单次加速表分发 + Image 无除法缩放混合）均已过 Win32 52/52 与 ARMV4I 15+3 PE 门（真机 H-21 收益待连机实测）。** 下一步连机实测 H-21 端到端收益，并继续评估单边圆角/`box-shadow`/`position:sticky` 与真机触摸旋转，见 [性能路线图](../docs/PERFORMANCE_PLAN.md)。
 
 #### Engineering. WM/CE 工程基建与 VS2008 Win32 双目标敏捷迭代
 

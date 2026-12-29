@@ -7,6 +7,7 @@
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
+#include <limits.h>
 
 #include <svgtiny.h>
 
@@ -52,11 +53,13 @@ static pimage_alphablend_fn pimage_resolve_alphablend(void)
     }
     return fn;
 }
+#endif
 
 /* Pure-C banded premultiplied AC_SRC_OVER fallback for WinCE 5.0 ROMs built
  * without SYSGEN_GDI_ALPHABLEND (coredll ordinal 1883). */
 static int pimage_software_alphablend_dib(HDC hdc, int dx, int dy,
-        int dw, int dh, HBITMAP src_dib, int sx, int sy, int sw, int sh)
+        int dw, int dh, HBITMAP src_dib, int sx, int sy, int sw, int sh,
+        unsigned int const_alpha)
 {
     DIBSECTION ds;
     const unsigned char *src_bits;
@@ -72,6 +75,12 @@ static int pimage_software_alphablend_dib(HDC hdc, int dx, int dy,
     HDC tmp_dc;
     HBITMAP old_bmp;
     int row0;
+    RECT clip;
+    int rx0, ry0, draw_w, draw_h;
+    int step, step_rem, sample0, rem0;
+    unsigned char *sample_row;
+    const PositronAccelVTable *vt;
+    __int64 end_x, end_y, start;
 
     if (dw <= 0 || dh <= 0 || sw <= 0 || sh <= 0 || src_dib == NULL) {
         return 0;
@@ -83,20 +92,43 @@ static int pimage_software_alphablend_dib(HDC hdc, int dx, int dy,
     }
     src_bits = (const unsigned char *) ds.dsBm.bmBits;
     src_total_w = ds.dsBm.bmWidth;
+    if (ds.dsBmih.biHeight == LONG_MIN) return 0;
     src_total_h = ds.dsBmih.biHeight < 0 ? -ds.dsBmih.biHeight : ds.dsBmih.biHeight;
     src_bottom_up = ds.dsBmih.biHeight > 0 ? 1 : 0;
     src_stride = ds.dsBm.bmWidthBytes;
-    if (src_total_w <= 0 || src_total_h <= 0 || src_stride < src_total_w * 4) {
+    if (src_total_w <= 0 || src_total_w > INT_MAX / 4 ||
+            src_total_h <= 0 || src_stride < src_total_w * 4 ||
+            (size_t) src_total_h > (size_t) -1 / (size_t) src_stride) {
         return 0;
     }
-    dst_stride = dw * 4;
+    end_x = (__int64) dx + dw;
+    end_y = (__int64) dy + dh;
+    if (end_x > INT_MAX || end_y > INT_MAX) return 0;
+    if (GetClipBox(hdc, &clip) == ERROR) return 0;
+    if ((__int64) clip.left >= end_x || (__int64) clip.top >= end_y ||
+            clip.right <= dx || clip.bottom <= dy || const_alpha == 0U) return 1;
+    rx0 = clip.left > dx ? (int) ((__int64) clip.left - dx) : 0;
+    ry0 = clip.top > dy ? (int) ((__int64) clip.top - dy) : 0;
+    draw_w = (int) (end_x < clip.right ? end_x : clip.right) - (dx + rx0);
+    draw_h = (int) (end_y < clip.bottom ? end_y : clip.bottom) - (dy + ry0);
+    if (draw_w <= 0 || draw_h <= 0) return 1;
+    if (draw_w > INT_MAX / 4) return 0;
+    dst_stride = draw_w * 4;
     band_rows = (int) ((256U * 1024U) / (size_t) dst_stride);
     if (band_rows < 1) band_rows = 1;
-    if (band_rows > dh) band_rows = dh;
+    if (band_rows > draw_h) band_rows = draw_h;
+    if ((size_t) band_rows > (size_t) -1 / (size_t) dst_stride) return 0;
+    /* floor(rx * sw / dw): quotient plus a bounded remainder carry.
+     * Splitting sw first avoids both per-pixel division and sw/dw iterations. */
+    step = sw / dw;
+    step_rem = sw % dw;
+    start = (__int64) rx0 * sw;
+    sample0 = (int) (start / dw);
+    rem0 = (int) (start % dw);
 
     memset(&bmi, 0, sizeof(bmi));
     bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
-    bmi.bmiHeader.biWidth = dw;
+    bmi.bmiHeader.biWidth = draw_w;
     bmi.bmiHeader.biHeight = -band_rows; /* top-down */
     bmi.bmiHeader.biPlanes = 1;
     bmi.bmiHeader.biBitCount = 32;
@@ -114,41 +146,69 @@ static int pimage_software_alphablend_dib(HDC hdc, int dx, int dy,
         return 0;
     }
     old_bmp = (HBITMAP) SelectObject(tmp_dc, tmp_bmp);
+    if (old_bmp == NULL || old_bmp == (HBITMAP) -1) {
+        DeleteDC(tmp_dc);
+        DeleteObject(tmp_bmp);
+        return 0;
+    }
+    sample_row = sw != dw && dst_stride <= 16384 ?
+            (unsigned char *) malloc((size_t) dst_stride) : NULL;
+    vt = PositronAccel_GetVTable();
 
-    for (row0 = 0; row0 < dh; row0 += band_rows) {
-        int cur_rows = dh - row0;
+    for (row0 = 0; row0 < draw_h; ) {
+        int cur_rows = draw_h - row0;
         int ry;
         if (cur_rows > band_rows) cur_rows = band_rows;
-        BitBlt(tmp_dc, 0, 0, dw, cur_rows, hdc, dx, dy + row0, SRCCOPY);
+        if (!BitBlt(tmp_dc, 0, 0, draw_w, cur_rows, hdc,
+                dx + rx0, dy + ry0 + row0, SRCCOPY)) break;
         for (ry = 0; ry < cur_rows; ry++) {
-            int src_y = sy + (int) (((__int64) (row0 + ry) * (__int64) sh) /
-                    (__int64) dh);
+            __int64 source_y = (__int64) sy +
+                    ((__int64) (ry0 + row0 + ry) * sh) / dh;
+            int src_y;
             int buf_y;
             const unsigned char *srow;
             unsigned char *drow;
-            const PositronAccelVTable *vt;
             int rx;
-            if (src_y < 0) src_y = 0;
-            if (src_y >= src_total_h) src_y = src_total_h - 1;
+            int sample = sample0;
+            unsigned int rem = (unsigned int) rem0;
+            src_y = source_y < 0 ? 0 : source_y >= src_total_h ?
+                    src_total_h - 1 : (int) source_y;
             buf_y = src_bottom_up ? (src_total_h - 1 - src_y) : src_y;
             srow = src_bits + (size_t) buf_y * (size_t) src_stride;
             drow = tmp_bits + (size_t) ry * (size_t) dst_stride;
-            vt = PositronAccel_GetVTable();
             if (vt != NULL && vt->blend_premul_bgra_over != NULL &&
-                    sw == dw && sx >= 0 && sx + dw <= src_total_w) {
-                vt->blend_premul_bgra_over(drow, srow + (size_t) sx * 4U, dw);
+                    const_alpha == 255U && sw == dw &&
+                    (__int64) sx + rx0 >= 0 &&
+                    (__int64) sx + rx0 + draw_w <= src_total_w) {
+                vt->blend_premul_bgra_over(drow,
+                        srow + (size_t) (sx + rx0) * 4U, draw_w);
                 continue;
             }
-            for (rx = 0; rx < dw; rx++) {
-                int src_x = sx + (int) (((__int64) rx * (__int64) sw) /
-                        (__int64) dw);
+            for (rx = 0; rx < draw_w; rx++) {
+                __int64 source_x = (__int64) sx + sample;
+                int src_x;
                 const unsigned char *sp;
                 unsigned char *dp;
                 unsigned int sa;
-                if (src_x < 0) src_x = 0;
-                if (src_x >= src_total_w) src_x = src_total_w - 1;
+                src_x = source_x < 0 ? 0 : source_x >= src_total_w ?
+                        src_total_w - 1 : (int) source_x;
                 sp = srow + (size_t) src_x * 4U;
+                /* No last-pixel advance: sample always remains below sw. */
+                if (rx + 1 < draw_w) {
+                    sample += step;
+                    rem += (unsigned int) step_rem;
+                    if (rem >= (unsigned int) dw) {
+                        rem -= (unsigned int) dw;
+                        sample++;
+                    }
+                }
+                if (sample_row != NULL) {
+                    memcpy(sample_row + (size_t) rx * 4U, sp, 4U);
+                }
+                if (sample_row != NULL && const_alpha == 255U &&
+                        vt != NULL && vt->blend_premul_bgra_over != NULL) continue;
                 sa = sp[3];
+                sa = (sa * const_alpha + 127U) / 255U;
                 if (sa == 0U) continue;
                 dp = drow + (size_t) rx * 4U;
                 if (sa == 255U) {
@@ -158,11 +218,11 @@ static int pimage_software_alphablend_dib(HDC hdc, int dx, int dy,
                     dp[3] = 255U;
                 } else {
                     unsigned int inv = 255U - sa;
-                    unsigned int b = (unsigned int) sp[0] +
+                    unsigned int b = ((unsigned int) sp[0] * const_alpha + 127U) / 255U +
                             (((unsigned int) dp[0] * inv + 127U) / 255U);
-                    unsigned int g = (unsigned int) sp[1] +
+                    unsigned int g = ((unsigned int) sp[1] * const_alpha + 127U) / 255U +
                             (((unsigned int) dp[1] * inv + 127U) / 255U);
-                    unsigned int r = (unsigned int) sp[2] +
+                    unsigned int r = ((unsigned int) sp[2] * const_alpha + 127U) / 255U +
                             (((unsigned int) dp[2] * inv + 127U) / 255U);
                     dp[0] = (unsigned char) (b > 255U ? 255U : b);
                     dp[1] = (unsigned char) (g > 255U ? 255U : g);
@@ -170,16 +230,22 @@ static int pimage_software_alphablend_dib(HDC hdc, int dx, int dy,
                     dp[3] = 255U;
                 }
             }
+            if (sample_row != NULL && const_alpha == 255U &&
+                    vt != NULL && vt->blend_premul_bgra_over != NULL) {
+                vt->blend_premul_bgra_over(drow, sample_row, draw_w);
+            }
         }
-        BitBlt(hdc, dx, dy + row0, dw, cur_rows, tmp_dc, 0, 0, SRCCOPY);
+        if (!BitBlt(hdc, dx + rx0, dy + ry0 + row0, draw_w, cur_rows,
+                tmp_dc, 0, 0, SRCCOPY)) break;
+        row0 += cur_rows;
     }
 
+    free(sample_row);
     SelectObject(tmp_dc, old_bmp);
     DeleteDC(tmp_dc);
     DeleteObject(tmp_bmp);
-    return 1;
+    return row0 == draw_h;
 }
-#endif /* _WIN32_WCE */
 
 static int pimage_alphablend_dib(HDC hdc, int dx, int dy, int dw, int dh,
         HDC src_dc, HBITMAP src_dib, int sx, int sy, int sw, int sh,
@@ -191,9 +257,15 @@ static int pimage_alphablend_dib(HDC hdc, int dx, int dy, int dw, int dh,
         return fn(hdc, dx, dy, dw, dh, src_dc, sx, sy, sw, sh, blend) ? 1 : 0;
     }
     return pimage_software_alphablend_dib(hdc, dx, dy, dw, dh, src_dib,
-            sx, sy, sw, sh);
+            sx, sy, sw, sh, blend.SourceConstantAlpha);
 #else
-    (void) src_dib;
+    /* Win32 diagnostic switch exercises the CE fallback without new ABI. */
+    char software[2];
+    if (GetEnvironmentVariableA("POSITRON_IMAGE_SOFTWARE_BLEND", software,
+            sizeof(software)) == 1 && software[0] == '1') {
+        return pimage_software_alphablend_dib(hdc, dx, dy, dw, dh, src_dib,
+                sx, sy, sw, sh, blend.SourceConstantAlpha);
+    }
     return AlphaBlend(hdc, dx, dy, dw, dh, src_dc, sx, sy, sw, sh, blend) ? 1 : 0;
 #endif
 }

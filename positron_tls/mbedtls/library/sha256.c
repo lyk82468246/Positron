@@ -224,8 +224,8 @@ static const uint32_t K[] =
         (d) += local.temp1; (h) = local.temp1 + local.temp2;        \
     } while( 0 )
 
-int mbedtls_internal_sha256_process( mbedtls_sha256_context *ctx,
-                                const unsigned char data[64] )
+static int sha256_process_vt( mbedtls_sha256_context *ctx,
+        const unsigned char data[64], positron_sha256_process_fn fn )
 {
     struct
     {
@@ -238,13 +238,10 @@ int mbedtls_internal_sha256_process( mbedtls_sha256_context *ctx,
     SHA256_VALIDATE_RET( ctx != NULL );
     SHA256_VALIDATE_RET( (const unsigned char *)data != NULL );
 
+    if( fn != NULL )
     {
-        const PositronAccelVTable *vt = PositronAccel_GetVTable();
-        if( vt != NULL && vt->sha256_process != NULL )
-        {
-            vt->sha256_process( (unsigned int *) ctx->state, data );
+            fn( (unsigned int *) ctx->state, data );
             return( 0 );
-        }
     }
 
     for( i = 0; i < 8; i++ )
@@ -321,6 +318,14 @@ int mbedtls_internal_sha256_process( mbedtls_sha256_context *ctx,
     return( 0 );
 }
 
+int mbedtls_internal_sha256_process( mbedtls_sha256_context *ctx,
+        const unsigned char data[64] )
+{
+    const PositronAccelVTable *vt = PositronAccel_GetVTable();
+    return( sha256_process_vt( ctx, data,
+            vt != NULL ? vt->sha256_process : NULL ) );
+}
+
 #if !defined(MBEDTLS_DEPRECATED_REMOVED)
 void mbedtls_sha256_process( mbedtls_sha256_context *ctx,
                              const unsigned char data[64] )
@@ -329,6 +334,15 @@ void mbedtls_sha256_process( mbedtls_sha256_context *ctx,
 }
 #endif
 #endif /* !MBEDTLS_SHA256_PROCESS_ALT */
+
+#if defined(MBEDTLS_SHA256_PROCESS_ALT)
+static int sha256_process_vt( mbedtls_sha256_context *ctx,
+        const unsigned char data[64], positron_sha256_process_fn fn )
+{
+    (void) fn;
+    return( mbedtls_internal_sha256_process( ctx, data ) );
+}
+#endif
 
 /*
  * SHA-256 process buffer
@@ -340,6 +354,8 @@ int mbedtls_sha256_update_ret( mbedtls_sha256_context *ctx,
     int ret;
     size_t fill;
     uint32_t left;
+    const PositronAccelVTable *vt = PositronAccel_GetVTable();
+    positron_sha256_process_fn fn = vt != NULL ? vt->sha256_process : NULL;
 
     SHA256_VALIDATE_RET( ctx != NULL );
     SHA256_VALIDATE_RET( ilen == 0 || input != NULL );
@@ -360,7 +376,7 @@ int mbedtls_sha256_update_ret( mbedtls_sha256_context *ctx,
     {
         memcpy( (void *) (ctx->buffer + left), input, fill );
 
-        if( ( ret = mbedtls_internal_sha256_process( ctx, ctx->buffer ) ) != 0 )
+        if( ( ret = sha256_process_vt( ctx, ctx->buffer, fn ) ) != 0 )
             return( ret );
 
         input += fill;
@@ -370,7 +386,7 @@ int mbedtls_sha256_update_ret( mbedtls_sha256_context *ctx,
 
     while( ilen >= 64 )
     {
-        if( ( ret = mbedtls_internal_sha256_process( ctx, input ) ) != 0 )
+        if( ( ret = sha256_process_vt( ctx, input, fn ) ) != 0 )
             return( ret );
 
         input += 64;

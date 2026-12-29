@@ -16,6 +16,10 @@
 #include <string.h>
 
 #include "positron_accel_loader.h"
+#include "positron_image.h"
+
+extern BOOL test1392_http_cache_contract(void);
+extern const char *test1392_http_cache_last_error(void);
 
 static char g_accel_err[384];
 static char g_accel_summary[512];
@@ -918,6 +922,145 @@ static void run_ab_benchmark(const PositronAccelVTable *vt,
     (void) sink;
 }
 
+/* Public Image consumer: exercise the CE software path on Win32, including
+ * nonzero clipped sampling offsets, bounded/oversized rows and mode changes.
+ * A uniform translucent fixture gives an independent exact rounding oracle. */
+#ifndef _WIN32_WCE
+static int verify_software_scaled_image(void)
+{
+    static const char svg[] = "<svg xmlns='http://www.w3.org/2000/svg' width='2' height='1'>"
+            "<rect x='-10' y='-10' width='22' height='21' fill='#804020' opacity='0.5'/></svg>";
+    static const int widths[] = { 3, 17, 4096, 4098 };
+    static const char striped[] = "<svg xmlns='http://www.w3.org/2000/svg' width='2' height='1'>"
+            "<rect width='1' height='1' fill='#804020' opacity='0.5'/>"
+            "<rect x='1' width='1' height='1' fill='#2080c0' opacity='0.75'/></svg>";
+    BITMAPINFO bmi;
+    HDC dc;
+    HBITMAP bitmap, old;
+    unsigned char *bits;
+    PIMAGE_SVG image;
+    char previous[32];
+    DWORD previous_len;
+    int i, x, y, pass, ok;
+    unsigned int alpha, inv;
+    unsigned char expected[3];
+    unsigned char reference[26 * 13 * 4];
+
+    memset(&bmi, 0, sizeof(bmi));
+    bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bmi.bmiHeader.biWidth = 4100;
+    bmi.bmiHeader.biHeight = -16;
+    bmi.bmiHeader.biPlanes = 1;
+    bmi.bmiHeader.biBitCount = 32;
+    bits = NULL;
+    dc = CreateCompatibleDC(NULL);
+    bitmap = CreateDIBSection(dc, &bmi, DIB_RGB_COLORS, (void **) &bits, NULL, 0);
+    if (dc == NULL || bitmap == NULL || bits == NULL) {
+        if (bitmap != NULL) DeleteObject(bitmap);
+        if (dc != NULL) DeleteDC(dc);
+        return 0;
+    }
+    old = (HBITMAP) SelectObject(dc, bitmap);
+    image = NULL;
+    ok = PImage_CreateSvgFromMemory(svg, sizeof(svg) - 1, 2, 1, &image) == 0;
+    previous_len = GetEnvironmentVariableA("POSITRON_IMAGE_SOFTWARE_BLEND", previous, sizeof(previous));
+    if (previous_len >= sizeof(previous)) ok = 0;
+    if (ok) SetEnvironmentVariableA("POSITRON_IMAGE_SOFTWARE_BLEND", "1");
+    /* NanoSVG truncates paint alpha and premultiplied channels; the adapter
+     * unpremultiplies then rounds its BGRA conversion before source-over. */
+    alpha = 127U;
+    inv = 255U - alpha;
+    expected[0] = (unsigned char) ((32U * alpha) / 255U + (48U * inv + 127U) / 255U);
+    expected[1] = (unsigned char) ((64U * alpha) / 255U + (48U * inv + 127U) / 255U);
+    expected[2] = (unsigned char) ((128U * alpha) / 255U + (48U * inv + 127U) / 255U);
+    for (pass = 0; ok && pass < 3; ++pass) {
+        PositronAccel_SelectMode(pass == 1 ? POSITRON_ACCEL_MODE_AUTO : POSITRON_ACCEL_MODE_NONE);
+        for (i = 0; ok && i < 4; ++i) {
+            int draw_h = i < 2 ? 13 : 1024;
+            int left = i < 2 ? 1 : 0;
+            memset(bits, 48, 4100U * 16U * 4U);
+            IntersectClipRect(dc, left, 2, widths[i], 9);
+            ok = PImage_DrawSvg(image, dc, -1, -1, widths[i], draw_h) == 0;
+            if (!ok) {
+                char msg[160];
+                _snprintf(msg, sizeof(msg), "software draw failed pass=%d width=%d", pass, widths[i]);
+                accel_set_err(msg);
+            }
+            GdiFlush();
+            for (y = 0; ok && y < 16; ++y) {
+                for (x = 0; ok && x < 4100; ++x) {
+                    const unsigned char *pixel = bits + ((size_t) y * 4100U + x) * 4U;
+                    int inside = x >= left && x < widths[i] - 1 && y >= 2 && y < 9;
+                    if (pixel[0] != (inside ? expected[0] : 48U) ||
+                            pixel[1] != (inside ? expected[1] : 48U) ||
+                            pixel[2] != (inside ? expected[2] : 48U)) {
+                        char msg[200];
+                        _snprintf(msg, sizeof(msg), "software pixel pass=%d width=%d xy=%d,%d inside=%d actual=%u,%u,%u expected=%u,%u,%u",
+                                pass, widths[i], x, y, inside, pixel[0], pixel[1], pixel[2],
+                                inside ? expected[0] : 48U, inside ? expected[1] : 48U, inside ? expected[2] : 48U);
+                        accel_set_err(msg);
+                        ok = 0;
+                    }
+                }
+            }
+            SelectClipRgn(dc, NULL);
+        }
+    }
+    PImage_FreeSvg(image);
+    image = NULL;
+    if (ok) ok = PImage_CreateSvgFromMemory(striped, sizeof(striped) - 1, 2, 1, &image) == 0;
+    if (ok) {
+        memset(bits, 48, 4100U * 16U * 4U);
+        ok = PImage_DrawSvg(image, dc, 0, 0, 26, 13) == 0;
+        GdiFlush();
+        for (y = 0; y < 13; ++y) memcpy(reference + y * 26 * 4, bits + y * 4100 * 4, 26 * 4);
+        for (i = 0; ok && i < 2; ++i) {
+            memset(bits, 48, 4100U * 16U * 4U);
+            IntersectClipRect(dc, 1, 2, widths[i], 9);
+            ok = PImage_DrawSvg(image, dc, -1, -1, widths[i], 13) == 0;
+            GdiFlush();
+            for (y = 2; ok && y < 9; ++y) {
+                for (x = 1; ok && x < widths[i] - 1; ++x) {
+                    int sample_x = (int) (((__int64) (x + 1) * 26) / widths[i]);
+                    const unsigned char *want = reference + ((y + 1) * 26 + sample_x) * 4;
+                    const unsigned char *got = bits + (y * 4100 + x) * 4;
+                    if (memcmp(got, want, 3) != 0) {
+                        accel_set_err("software scaled striped sampling differs from division oracle");
+                        ok = 0;
+                    }
+                }
+            }
+            SelectClipRgn(dc, NULL);
+        }
+    }
+    PositronAccel_SelectMode(POSITRON_ACCEL_MODE_AUTO);
+    if (previous_len < sizeof(previous)) {
+        SetEnvironmentVariableA("POSITRON_IMAGE_SOFTWARE_BLEND", previous_len ? previous : NULL);
+    }
+    PImage_FreeSvg(image);
+    SelectObject(dc, old);
+    DeleteObject(bitmap);
+    DeleteDC(dc);
+    if (!ok && !g_accel_err[0]) accel_set_err("scaled software Image clipping/alpha/mode parity failed");
+    return ok;
+}
+
+/* Reuse the public HTTP/TLS loopback fixture: repeated real TLS records,
+ * certificate SHA-256 and cached-body parity across backend selections. */
+static int verify_tls_record_calls(void)
+{
+    int pass;
+    int ok = 1;
+    for (pass = 0; ok && pass < 3; ++pass) {
+        PositronAccel_SelectMode(pass == 1 ? POSITRON_ACCEL_MODE_AUTO : POSITRON_ACCEL_MODE_NONE);
+        ok = test1392_http_cache_contract();
+    }
+    PositronAccel_SelectMode(POSITRON_ACCEL_MODE_AUTO);
+    if (!ok) accel_set_err(test1392_http_cache_last_error());
+    return ok;
+}
+#endif
+
 /* ---------------- Public TEST 1397 entry point ---------------- */
 
 BOOL test1397_accel_plugins(void)
@@ -932,6 +1075,10 @@ BOOL test1397_accel_plugins(void)
 
     g_accel_err[0] = '\0';
     g_accel_summary[0] = '\0';
+#ifndef _WIN32_WCE
+    if (!verify_software_scaled_image()) return FALSE;
+    if (!verify_tls_record_calls()) return FALSE;
+#endif
 
     /* 1. Mode parser checks */
     if (!PositronAccel_ParseMode("auto", &parsed) ||
