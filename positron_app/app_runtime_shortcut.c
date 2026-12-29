@@ -1,4 +1,7 @@
 #include <windows.h>
+#ifdef _WIN32_WCE
+#include <shlobj.h>
+#endif
 #include <stdio.h>
 #include <string.h>
 #include <wchar.h>
@@ -8,13 +11,18 @@
 static int shortcut_path(const WCHAR *name,const char *id,const WCHAR *directory,WCHAR path[MAX_PATH])
 {
     WCHAR safe[100],wide_id[64];
+#ifdef _WIN32_WCE
+    WCHAR programs[MAX_PATH];
+#endif
     char normalized[64];
     unsigned int n;
     if(!id || PRuntime_NormalizeId(id,(unsigned int)strlen(id),normalized,sizeof(normalized))!=PRUNTIME_OK ||
             strcmp(normalized,id) || !MultiByteToWideChar(CP_UTF8,0,id,-1,wide_id,64)) return 1;
     if(!directory) {
 #ifdef _WIN32_WCE
-        directory=L"\\Windows\\Start Menu\\Programs";
+        programs[0]=0;
+        if(SHGetSpecialFolderPath(NULL,programs,CSIDL_PROGRAMS,TRUE) && programs[0]) directory=programs;
+        else directory=L"\\Windows\\Start Menu\\Programs";
 #else
         return 2;
 #endif

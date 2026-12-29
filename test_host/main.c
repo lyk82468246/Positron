@@ -105,6 +105,7 @@ static int th_get_open_file_name_ex(OPENFILENAMEEX *picker)
 #include "positron_http.h"
 #include "positron_image.h"
 #include "positron_script.h"
+#define PCORE_TEST_BROWSER_NATIVE_COUNT 30UL
 #include "positron_browser.h"
 
 #include <hubbub/parser.h>
@@ -73236,7 +73237,7 @@ static BOOL test137_browser_script_navigation(void)
             strcmp(result, expected) != 0 || bridge == NULL ||
             bridge->navigation_kind != PCORE_SCRIPT_NAVIGATION_BACK ||
             bridge->navigation_url != NULL ||
-            PScript_GetNativeFunctionCount(runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS) {
+            PScript_GetNativeFunctionCount(runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT) {
         ok = 0;
     }
     target = pcore_browse_history_back_target(&target_index);
@@ -73323,7 +73324,7 @@ static BOOL test138_browser_script_location_assign(void)
             bridge->navigation_url == NULL ||
             strcmp(bridge->navigation_url, TARGET) != 0 ||
             g_browse_history.count != 2 || g_browse_history.index != 1 ||
-            PScript_GetNativeFunctionCount(runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS) {
+            PScript_GetNativeFunctionCount(runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT) {
         ok = 0;
     }
     if (bridge != NULL) { pcore_browser_script_bridge_destroy(bridge); }
@@ -73405,7 +73406,7 @@ static BOOL test139_browser_script_location_reload(void)
             strcmp(bridge->navigation_url, URL_B) != 0 ||
             g_browse_history.count != 3 || g_browse_history.index != 1 ||
             strcmp(g_browse_history.entries[2], URL_C) != 0 ||
-            PScript_GetNativeFunctionCount(runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS) {
+            PScript_GetNativeFunctionCount(runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT) {
         ok = 0;
     }
     if (ok) {
@@ -73502,7 +73503,7 @@ static BOOL test140_browser_script_location_replace(void)
             strcmp(g_browse_history.entries[0], URL_A) != 0 ||
             strcmp(g_browse_history.entries[1], URL_B) != 0 ||
             strcmp(g_browse_history.entries[2], URL_C) != 0 ||
-            PScript_GetNativeFunctionCount(runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS) {
+            PScript_GetNativeFunctionCount(runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT) {
         ok = 0;
     }
     if (ok) {
@@ -73599,7 +73600,7 @@ static BOOL test141_browser_script_history_forward(void)
             bridge->navigation_kind != PCORE_SCRIPT_NAVIGATION_FORWARD ||
             bridge->navigation_url != NULL ||
             g_browse_history.count != 3 || g_browse_history.index != 1 ||
-            PScript_GetNativeFunctionCount(runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS) {
+            PScript_GetNativeFunctionCount(runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT) {
         ok = 0;
     }
     target = pcore_browse_history_forward_target(&target_index);
@@ -73722,7 +73723,7 @@ static BOOL test142_browser_script_history_go(void)
             bridge->navigation_delta != 1 ||
             bridge->navigation_url != NULL ||
             g_browse_history.count != 4 || g_browse_history.index != 1 ||
-            PScript_GetNativeFunctionCount(runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS) {
+            PScript_GetNativeFunctionCount(runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT) {
         ok = 0;
     }
     target = pcore_browse_history_go_target(bridge != NULL ?
@@ -73838,7 +73839,7 @@ static BOOL test143_browser_script_history_length(void)
             first_length != 1 || append_length != 4 ||
             branch_length != 3 || replace_length != 3 ||
             target_length != 3 || post_length != 3 ||
-            PScript_GetNativeFunctionCount(runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS) {
+            PScript_GetNativeFunctionCount(runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT) {
         ok = 0;
     }
     if (bridge != NULL) { pcore_browser_script_bridge_destroy(bridge); }
@@ -73916,7 +73917,7 @@ static BOOL test144_browser_script_history_state(void)
             bridge->navigation_delta != 0 ||
             bridge->navigation_url != NULL ||
             g_browse_history.count != 1 || g_browse_history.index != 0 ||
-            PScript_GetNativeFunctionCount(runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS) {
+            PScript_GetNativeFunctionCount(runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT) {
         ok = 0;
     }
     if (bridge != NULL) { pcore_browser_script_bridge_destroy(bridge); }
@@ -74021,7 +74022,7 @@ static BOOL test145_browser_script_history_replace_state(void)
             "{\"page\":2,\"tags\":[\"a\"]}") != 0 ||
             bridge->navigation_kind != PCORE_SCRIPT_NAVIGATION_NONE ||
             strcmp(pcore_browse_history_current_state(), "null") != 0 ||
-            PScript_GetNativeFunctionCount(runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS) {
+            PScript_GetNativeFunctionCount(runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT) {
         ok = 0;
     }
     if (ok && pcore_browse_history_commit_navigation_with_state(URL_B,
@@ -74066,7 +74067,7 @@ static BOOL test145_browser_script_history_replace_state(void)
             strcmp(restore_result, "1|2") != 0 || restore_bytes != 3 ||
             restore_bridge == NULL || restore_bridge->history_state_changed ||
             restore_bridge->navigation_kind != PCORE_SCRIPT_NAVIGATION_NONE ||
-            PScript_GetNativeFunctionCount(restore_runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS)) {
+            PScript_GetNativeFunctionCount(restore_runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT)) {
         ok = 0;
     }
     if (ok && (pcore_browse_history_commit_target(0) != 0 ||
@@ -74202,7 +74203,7 @@ static BOOL test146_browser_script_history_push_state(void)
             g_browse_history.count != 2 || g_browse_history.index != 0 ||
             strcmp(pcore_browse_history_state_at(0), "{\"page\":1}") != 0 ||
             strcmp(pcore_browse_history_state_at(1), "{\"page\":2}") != 0 ||
-            PScript_GetNativeFunctionCount(runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS) {
+            PScript_GetNativeFunctionCount(runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT) {
         ok = 0;
     }
     if (ok && pcore_browse_history_commit_navigation_with_bridge(URL_A,
@@ -74255,7 +74256,7 @@ static BOOL test146_browser_script_history_push_state(void)
             restore_result, sizeof(restore_result), &restore_bytes) != 0 ||
             strcmp(restore_result, "21|4") != 0 || restore_bytes != 4 ||
             restore_bridge == NULL || restore_bridge->history_push_count != 0 ||
-            PScript_GetNativeFunctionCount(restore_runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS ||
+            PScript_GetNativeFunctionCount(restore_runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT ||
             pcore_browse_history_commit_target(1) != 0)) {
         ok = 0;
     }
@@ -74392,7 +74393,7 @@ static BOOL test147_browser_script_history_same_document_traversal(void)
             sizeof(result), &result_bytes) != 0 ||
             strcmp(result, "3|2") != 0 || result_bytes != 3 ||
             bridge == NULL || bridge->history_push_count != 2 ||
-            PScript_GetNativeFunctionCount(runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS ||
+            PScript_GetNativeFunctionCount(runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT ||
             pcore_browse_history_commit_navigation_with_bridge(URL_A,
             1, -1, bridge) != 0 || g_browse_history.count != 3 ||
             g_browse_history.index != 2) {
@@ -74566,7 +74567,7 @@ static BOOL test148_browser_script_history_popstate(void)
             strcmp(result, "0|2") != 0 || result_bytes != 3 ||
             bridge == NULL ||
             bridge->navigation_kind != PCORE_SCRIPT_NAVIGATION_BACK ||
-            PScript_GetNativeFunctionCount(runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS ||
+            PScript_GetNativeFunctionCount(runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT ||
             pcore_browse_history_commit_navigation_with_bridge(URL,
             1, -1, bridge) != 0 || g_browse_history.count != 3 ||
             g_browse_history.index != 2) {
@@ -74746,7 +74747,7 @@ static BOOL test149_browser_script_history_fragment_url(void)
             strcmp(bridge->history_push_urls[0], URL_ONE) != 0 ||
             bridge->history_push_urls[1] == NULL ||
             strcmp(bridge->history_push_urls[1], URL_TWO) != 0 ||
-            PScript_GetNativeFunctionCount(runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS ||
+            PScript_GetNativeFunctionCount(runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT ||
             pcore_browse_history_commit_navigation_with_bridge(URL,
             1, -1, bridge) != 0 || g_browse_history.count != 3 ||
             g_browse_history.index != 2 ||
@@ -74924,7 +74925,7 @@ static BOOL test150_browser_script_history_hashchange(void)
             result_bytes != (int) sizeof(INITIAL_RESULT) - 1 ||
             bridge == NULL ||
             bridge->navigation_kind != PCORE_SCRIPT_NAVIGATION_BACK ||
-            PScript_GetNativeFunctionCount(runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS ||
+            PScript_GetNativeFunctionCount(runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT ||
             pcore_browse_history_commit_navigation_with_bridge(URL,
             1, -1, bridge) != 0 || g_browse_history.count != 3 ||
             g_browse_history.index != 2 ||
@@ -75115,7 +75116,7 @@ static BOOL test151_browser_script_location_components(void)
             strcmp(result, expected) != 0 ||
             result_bytes != (int) strlen(expected) || bridge == NULL ||
             bridge->navigation_kind != PCORE_SCRIPT_NAVIGATION_BACK ||
-            PScript_GetNativeFunctionCount(runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS ||
+            PScript_GetNativeFunctionCount(runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT ||
             pcore_browse_history_commit_navigation_with_bridge(URL_OLD,
             1, -1, bridge) != 0 || g_browse_history.count != 2 ||
             g_browse_history.index != 1 ||
@@ -75272,7 +75273,7 @@ static BOOL test152_browser_script_location_hash_navigation(void)
             bridge->navigation_kind != PCORE_SCRIPT_NAVIGATION_FRAGMENT ||
             bridge->navigation_url == NULL ||
             strcmp(bridge->navigation_url, URL_NEXT) != 0 ||
-            PScript_GetNativeFunctionCount(runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS ||
+            PScript_GetNativeFunctionCount(runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT ||
             pcore_browse_history_commit_navigation_with_bridge(URL_OLD,
             1, -1, bridge) != 0 || g_browse_history.count != 1 ||
             g_browse_history.index != 0) {
@@ -75477,7 +75478,7 @@ static BOOL test153_browser_script_location_fragment_methods(void)
             bridge->navigation_kind != PCORE_SCRIPT_NAVIGATION_FRAGMENT ||
             bridge->navigation_url == NULL ||
             strcmp(bridge->navigation_url, URL_HREF) != 0 ||
-            PScript_GetNativeFunctionCount(runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS ||
+            PScript_GetNativeFunctionCount(runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT ||
             pcore_browse_history_commit_navigation_with_bridge(URL_OLD,
             1, -1, bridge) != 0 || g_browse_history.count != 1 ||
             g_browse_history.index != 0) {
@@ -75620,7 +75621,7 @@ static BOOL test153_browser_script_location_fragment_methods(void)
                 g_browse_history.index != 1 ||
                 strcmp(pcore_browse_history_current(), URL_HREF) != 0 ||
                 strcmp(pcore_browse_history_current_state(), "null") != 0 ||
-                PScript_GetNativeFunctionCount(session_runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS) {
+                PScript_GetNativeFunctionCount(session_runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT) {
             ok = 0;
         }
     }
@@ -75727,7 +75728,7 @@ static BOOL test154_browser_script_location_absolute_fragment(void)
             bridge->navigation_kind != PCORE_SCRIPT_NAVIGATION_FRAGMENT ||
             bridge->navigation_url == NULL ||
             strcmp(bridge->navigation_url, URL_HREF) != 0 ||
-            PScript_GetNativeFunctionCount(runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS ||
+            PScript_GetNativeFunctionCount(runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT ||
             pcore_browse_history_commit_navigation_with_bridge(URL_OLD,
             1, -1, bridge) != 0 || g_browse_history.count != 1 ||
             g_browse_history.index != 0) {
@@ -75883,7 +75884,7 @@ static BOOL test154_browser_script_location_absolute_fragment(void)
                 g_browser_script_session.bridge->navigation_url == NULL ||
                 strcmp(g_browser_script_session.bridge->navigation_url,
                 URL_PATH) != 0 ||
-                PScript_GetNativeFunctionCount(session_runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS) {
+                PScript_GetNativeFunctionCount(session_runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT) {
             ok = 0;
         }
     }
@@ -75989,7 +75990,7 @@ static BOOL test155_browser_script_location_root_fragment(void)
             bridge->navigation_kind != PCORE_SCRIPT_NAVIGATION_FRAGMENT ||
             bridge->navigation_url == NULL ||
             strcmp(bridge->navigation_url, URL_HREF) != 0 ||
-            PScript_GetNativeFunctionCount(runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS ||
+            PScript_GetNativeFunctionCount(runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT ||
             pcore_browse_history_commit_navigation_with_bridge(URL_OLD,
             1, -1, bridge) != 0 || g_browse_history.count != 1 ||
             g_browse_history.index != 0) {
@@ -76144,7 +76145,7 @@ static BOOL test155_browser_script_location_root_fragment(void)
                 g_browser_script_session.bridge->navigation_url == NULL ||
                 strcmp(g_browser_script_session.bridge->navigation_url,
                 ROOT_PATH) != 0 ||
-                PScript_GetNativeFunctionCount(session_runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS) {
+                PScript_GetNativeFunctionCount(session_runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT) {
             ok = 0;
         }
     }
@@ -76250,7 +76251,7 @@ static BOOL test156_browser_script_location_query_fragment(void)
             bridge->navigation_kind != PCORE_SCRIPT_NAVIGATION_FRAGMENT ||
             bridge->navigation_url == NULL ||
             strcmp(bridge->navigation_url, URL_HREF) != 0 ||
-            PScript_GetNativeFunctionCount(runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS ||
+            PScript_GetNativeFunctionCount(runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT ||
             pcore_browse_history_commit_navigation_with_bridge(URL_OLD,
             1, -1, bridge) != 0 || g_browse_history.count != 1 ||
             g_browse_history.index != 0) {
@@ -76405,7 +76406,7 @@ static BOOL test156_browser_script_location_query_fragment(void)
                 g_browser_script_session.bridge->navigation_url == NULL ||
                 strcmp(g_browser_script_session.bridge->navigation_url,
                 PATH_OTHER) != 0 ||
-                PScript_GetNativeFunctionCount(session_runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS) {
+                PScript_GetNativeFunctionCount(session_runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT) {
             ok = 0;
         }
     }
@@ -76512,7 +76513,7 @@ static BOOL test157_browser_script_location_path_fragment(void)
             bridge->navigation_kind != PCORE_SCRIPT_NAVIGATION_FRAGMENT ||
             bridge->navigation_url == NULL ||
             strcmp(bridge->navigation_url, URL_HREF) != 0 ||
-            PScript_GetNativeFunctionCount(runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS ||
+            PScript_GetNativeFunctionCount(runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT ||
             pcore_browse_history_commit_navigation_with_bridge(URL_OLD,
             1, -1, bridge) != 0 || g_browse_history.count != 1 ||
             g_browse_history.index != 0) {
@@ -76684,7 +76685,7 @@ static BOOL test157_browser_script_location_path_fragment(void)
                 g_browser_script_session.bridge->navigation_url == NULL ||
                 strcmp(g_browser_script_session.bridge->navigation_url,
                 PATH_DOT_OTHER) != 0 ||
-                PScript_GetNativeFunctionCount(session_runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS) {
+                PScript_GetNativeFunctionCount(session_runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT) {
             ok = 0;
         }
     }
@@ -76791,7 +76792,7 @@ static BOOL test158_browser_script_location_dot_fragment(void)
             bridge->navigation_kind != PCORE_SCRIPT_NAVIGATION_FRAGMENT ||
             bridge->navigation_url == NULL ||
             strcmp(bridge->navigation_url, URL_HREF) != 0 ||
-            PScript_GetNativeFunctionCount(runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS ||
+            PScript_GetNativeFunctionCount(runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT ||
             pcore_browse_history_commit_navigation_with_bridge(URL_OLD,
             1, -1, bridge) != 0 || g_browse_history.count != 1 ||
             g_browse_history.index != 0) {
@@ -76963,7 +76964,7 @@ static BOOL test158_browser_script_location_dot_fragment(void)
                 g_browser_script_session.bridge->navigation_url == NULL ||
                 strcmp(g_browser_script_session.bridge->navigation_url,
                 PARENT_OTHER) != 0 ||
-                PScript_GetNativeFunctionCount(session_runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS) {
+                PScript_GetNativeFunctionCount(session_runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT) {
             ok = 0;
         }
     }
@@ -77070,7 +77071,7 @@ static BOOL test159_browser_script_location_parent_fragment(void)
             bridge->navigation_kind != PCORE_SCRIPT_NAVIGATION_FRAGMENT ||
             bridge->navigation_url == NULL ||
             strcmp(bridge->navigation_url, URL_HREF) != 0 ||
-            PScript_GetNativeFunctionCount(runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS ||
+            PScript_GetNativeFunctionCount(runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT ||
             pcore_browse_history_commit_navigation_with_bridge(URL_OLD,
             1, -1, bridge) != 0 || g_browse_history.count != 1 ||
             g_browse_history.index != 0) {
@@ -77243,7 +77244,7 @@ static BOOL test159_browser_script_location_parent_fragment(void)
                 g_browser_script_session.bridge->navigation_url == NULL ||
                 strcmp(g_browser_script_session.bridge->navigation_url,
                 REPEATED_OTHER) != 0 ||
-                PScript_GetNativeFunctionCount(session_runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS) {
+                PScript_GetNativeFunctionCount(session_runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT) {
             ok = 0;
         }
     }
@@ -77350,7 +77351,7 @@ static BOOL test160_browser_script_location_repeated_parent_fragment(void)
             bridge->navigation_kind != PCORE_SCRIPT_NAVIGATION_FRAGMENT ||
             bridge->navigation_url == NULL ||
             strcmp(bridge->navigation_url, URL_HREF) != 0 ||
-            PScript_GetNativeFunctionCount(runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS ||
+            PScript_GetNativeFunctionCount(runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT ||
             pcore_browse_history_commit_navigation_with_bridge(URL_OLD,
             1, -1, bridge) != 0 || g_browse_history.count != 1 ||
             g_browse_history.index != 0) {
@@ -77523,7 +77524,7 @@ static BOOL test160_browser_script_location_repeated_parent_fragment(void)
                 g_browser_script_session.bridge->navigation_url == NULL ||
                 strcmp(g_browser_script_session.bridge->navigation_url,
                 MIXED_OTHER) != 0 ||
-                PScript_GetNativeFunctionCount(session_runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS) {
+                PScript_GetNativeFunctionCount(session_runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT) {
             ok = 0;
         }
     }
@@ -77631,7 +77632,7 @@ static BOOL test161_browser_script_location_parent_dot_fragment(void)
             bridge->navigation_kind != PCORE_SCRIPT_NAVIGATION_FRAGMENT ||
             bridge->navigation_url == NULL ||
             strcmp(bridge->navigation_url, URL_HREF) != 0 ||
-            PScript_GetNativeFunctionCount(runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS ||
+            PScript_GetNativeFunctionCount(runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT ||
             pcore_browse_history_commit_navigation_with_bridge(URL_OLD,
             1, -1, bridge) != 0 || g_browse_history.count != 1 ||
             g_browse_history.index != 0) {
@@ -77804,7 +77805,7 @@ static BOOL test161_browser_script_location_parent_dot_fragment(void)
                 g_browser_script_session.bridge->navigation_url == NULL ||
                 strcmp(g_browser_script_session.bridge->navigation_url,
                 REPEATED_DOT_OTHER) != 0 ||
-                PScript_GetNativeFunctionCount(session_runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS) {
+                PScript_GetNativeFunctionCount(session_runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT) {
             ok = 0;
         }
     }
@@ -77911,7 +77912,7 @@ static BOOL test162_browser_script_location_parent_dots_fragment(void)
             bridge->navigation_kind != PCORE_SCRIPT_NAVIGATION_FRAGMENT ||
             bridge->navigation_url == NULL ||
             strcmp(bridge->navigation_url, URL_HREF) != 0 ||
-            PScript_GetNativeFunctionCount(runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS ||
+            PScript_GetNativeFunctionCount(runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT ||
             pcore_browse_history_commit_navigation_with_bridge(URL_OLD,
             1, -1, bridge) != 0 || g_browse_history.count != 1 ||
             g_browse_history.index != 0) {
@@ -78084,7 +78085,7 @@ static BOOL test162_browser_script_location_parent_dots_fragment(void)
                 g_browser_script_session.bridge->navigation_url == NULL ||
                 strcmp(g_browser_script_session.bridge->navigation_url,
                 INNER_PARENT) != 0 ||
-                PScript_GetNativeFunctionCount(session_runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS) {
+                PScript_GetNativeFunctionCount(session_runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT) {
             ok = 0;
         }
     }
@@ -78192,7 +78193,7 @@ static BOOL test163_browser_script_location_repeated_dots_fragment(void)
             bridge->navigation_kind != PCORE_SCRIPT_NAVIGATION_FRAGMENT ||
             bridge->navigation_url == NULL ||
             strcmp(bridge->navigation_url, URL_HREF) != 0 ||
-            PScript_GetNativeFunctionCount(runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS ||
+            PScript_GetNativeFunctionCount(runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT ||
             pcore_browse_history_commit_navigation_with_bridge(URL_OLD,
             1, -1, bridge) != 0 || g_browse_history.count != 1 ||
             g_browse_history.index != 0) {
@@ -78365,7 +78366,7 @@ static BOOL test163_browser_script_location_repeated_dots_fragment(void)
                 g_browser_script_session.bridge->navigation_url == NULL ||
                 strcmp(g_browser_script_session.bridge->navigation_url,
                 INNER_PARENT) != 0 ||
-                PScript_GetNativeFunctionCount(session_runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS) {
+                PScript_GetNativeFunctionCount(session_runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT) {
             ok = 0;
         }
     }
@@ -78473,7 +78474,7 @@ static BOOL test164_browser_script_location_parent_inner_dot_fragment(void)
             bridge->navigation_kind != PCORE_SCRIPT_NAVIGATION_FRAGMENT ||
             bridge->navigation_url == NULL ||
             strcmp(bridge->navigation_url, URL_HREF) != 0 ||
-            PScript_GetNativeFunctionCount(runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS ||
+            PScript_GetNativeFunctionCount(runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT ||
             pcore_browse_history_commit_navigation_with_bridge(URL_OLD,
             1, -1, bridge) != 0 || g_browse_history.count != 1 ||
             g_browse_history.index != 0) {
@@ -78646,7 +78647,7 @@ static BOOL test164_browser_script_location_parent_inner_dot_fragment(void)
                 g_browser_script_session.bridge->navigation_url == NULL ||
                 strcmp(g_browser_script_session.bridge->navigation_url,
                 INNER_PARENT) != 0 ||
-                PScript_GetNativeFunctionCount(session_runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS) {
+                PScript_GetNativeFunctionCount(session_runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT) {
             ok = 0;
         }
     }
@@ -78754,7 +78755,7 @@ static BOOL test165_browser_script_location_parent_inner_dots_fragment(void)
             bridge->navigation_kind != PCORE_SCRIPT_NAVIGATION_FRAGMENT ||
             bridge->navigation_url == NULL ||
             strcmp(bridge->navigation_url, URL_HREF) != 0 ||
-            PScript_GetNativeFunctionCount(runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS ||
+            PScript_GetNativeFunctionCount(runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT ||
             pcore_browse_history_commit_navigation_with_bridge(URL_OLD,
             1, -1, bridge) != 0 || g_browse_history.count != 1 ||
             g_browse_history.index != 0) {
@@ -78927,7 +78928,7 @@ static BOOL test165_browser_script_location_parent_inner_dots_fragment(void)
                 g_browser_script_session.bridge->navigation_url == NULL ||
                 strcmp(g_browser_script_session.bridge->navigation_url,
                 INNER_PARENT) != 0 ||
-                PScript_GetNativeFunctionCount(session_runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS) {
+                PScript_GetNativeFunctionCount(session_runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT) {
             ok = 0;
         }
     }
@@ -79037,7 +79038,7 @@ static BOOL test166_browser_script_location_parent_multiple_dots_fragment(void)
             bridge->navigation_kind != PCORE_SCRIPT_NAVIGATION_FRAGMENT ||
             bridge->navigation_url == NULL ||
             strcmp(bridge->navigation_url, URL_HREF) != 0 ||
-            PScript_GetNativeFunctionCount(runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS ||
+            PScript_GetNativeFunctionCount(runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT ||
             pcore_browse_history_commit_navigation_with_bridge(URL_OLD,
             1, -1, bridge) != 0 || g_browse_history.count != 1 ||
             g_browse_history.index != 0) {
@@ -79211,7 +79212,7 @@ static BOOL test166_browser_script_location_parent_multiple_dots_fragment(void)
                 g_browser_script_session.bridge->navigation_url == NULL ||
                 strcmp(g_browser_script_session.bridge->navigation_url,
                 INNER_PARENT) != 0 ||
-                PScript_GetNativeFunctionCount(session_runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS) {
+                PScript_GetNativeFunctionCount(session_runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT) {
             ok = 0;
         }
     }
@@ -79319,7 +79320,7 @@ static BOOL test167_browser_script_location_root_inner_dot_fragment(void)
             bridge->navigation_kind != PCORE_SCRIPT_NAVIGATION_FRAGMENT ||
             bridge->navigation_url == NULL ||
             strcmp(bridge->navigation_url, URL_HREF) != 0 ||
-            PScript_GetNativeFunctionCount(runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS ||
+            PScript_GetNativeFunctionCount(runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT ||
             pcore_browse_history_commit_navigation_with_bridge(URL_OLD,
             1, -1, bridge) != 0 || g_browse_history.count != 1 ||
             g_browse_history.index != 0) {
@@ -79492,7 +79493,7 @@ static BOOL test167_browser_script_location_root_inner_dot_fragment(void)
                 g_browser_script_session.bridge->navigation_url == NULL ||
                 strcmp(g_browser_script_session.bridge->navigation_url,
                 INNER_PARENT) != 0 ||
-                PScript_GetNativeFunctionCount(session_runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS) {
+                PScript_GetNativeFunctionCount(session_runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT) {
             ok = 0;
         }
     }
@@ -79602,7 +79603,7 @@ static BOOL test168_browser_script_location_root_repeated_inner_dots_fragment(vo
             bridge->navigation_kind != PCORE_SCRIPT_NAVIGATION_FRAGMENT ||
             bridge->navigation_url == NULL ||
             strcmp(bridge->navigation_url, URL_HREF) != 0 ||
-            PScript_GetNativeFunctionCount(runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS ||
+            PScript_GetNativeFunctionCount(runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT ||
             pcore_browse_history_commit_navigation_with_bridge(URL_OLD,
             1, -1, bridge) != 0 || g_browse_history.count != 1 ||
             g_browse_history.index != 0) {
@@ -79775,7 +79776,7 @@ static BOOL test168_browser_script_location_root_repeated_inner_dots_fragment(vo
                 g_browser_script_session.bridge->navigation_url == NULL ||
                 strcmp(g_browser_script_session.bridge->navigation_url,
                 INNER_PARENT) != 0 ||
-                PScript_GetNativeFunctionCount(session_runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS) {
+                PScript_GetNativeFunctionCount(session_runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT) {
             ok = 0;
         }
     }
@@ -79885,7 +79886,7 @@ static BOOL test178_browser_script_location_root_repeated_encoded_dots_fragment(
             bridge->navigation_kind != PCORE_SCRIPT_NAVIGATION_FRAGMENT ||
             bridge->navigation_url == NULL ||
             strcmp(bridge->navigation_url, URL_HREF) != 0 ||
-            PScript_GetNativeFunctionCount(runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS ||
+            PScript_GetNativeFunctionCount(runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT ||
             pcore_browse_history_commit_navigation_with_bridge(URL_OLD,
             1, -1, bridge) != 0 || g_browse_history.count != 1 ||
             g_browse_history.index != 0) {
@@ -80058,7 +80059,7 @@ static BOOL test178_browser_script_location_root_repeated_encoded_dots_fragment(
                 g_browser_script_session.bridge->navigation_url == NULL ||
                 strcmp(g_browser_script_session.bridge->navigation_url,
                 INNER_PARENT) != 0 ||
-                PScript_GetNativeFunctionCount(session_runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS) {
+                PScript_GetNativeFunctionCount(session_runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT) {
             ok = 0;
         }
     }
@@ -80168,7 +80169,7 @@ static BOOL test169_browser_script_location_root_multiple_dots_fragment(void)
             bridge->navigation_kind != PCORE_SCRIPT_NAVIGATION_FRAGMENT ||
             bridge->navigation_url == NULL ||
             strcmp(bridge->navigation_url, URL_HREF) != 0 ||
-            PScript_GetNativeFunctionCount(runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS ||
+            PScript_GetNativeFunctionCount(runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT ||
             pcore_browse_history_commit_navigation_with_bridge(URL_OLD,
             1, -1, bridge) != 0 || g_browse_history.count != 1 ||
             g_browse_history.index != 0) {
@@ -80341,7 +80342,7 @@ static BOOL test169_browser_script_location_root_multiple_dots_fragment(void)
                 g_browser_script_session.bridge->navigation_url == NULL ||
                 strcmp(g_browser_script_session.bridge->navigation_url,
                 INNER_PARENT) != 0 ||
-                PScript_GetNativeFunctionCount(session_runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS) {
+                PScript_GetNativeFunctionCount(session_runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT) {
             ok = 0;
         }
     }
@@ -80452,7 +80453,7 @@ static BOOL test170_browser_script_location_absolute_inner_dot_fragment(void)
             bridge->navigation_kind != PCORE_SCRIPT_NAVIGATION_FRAGMENT ||
             bridge->navigation_url == NULL ||
             strcmp(bridge->navigation_url, URL_HREF) != 0 ||
-            PScript_GetNativeFunctionCount(runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS ||
+            PScript_GetNativeFunctionCount(runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT ||
             pcore_browse_history_commit_navigation_with_bridge(URL_OLD,
             1, -1, bridge) != 0 || g_browse_history.count != 1 ||
             g_browse_history.index != 0) {
@@ -80626,7 +80627,7 @@ static BOOL test170_browser_script_location_absolute_inner_dot_fragment(void)
                 g_browser_script_session.bridge->navigation_url == NULL ||
                 strcmp(g_browser_script_session.bridge->navigation_url,
                 INNER_PARENT) != 0 ||
-                PScript_GetNativeFunctionCount(session_runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS) {
+                PScript_GetNativeFunctionCount(session_runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT) {
             ok = 0;
         }
     }
@@ -80739,7 +80740,7 @@ static BOOL test173_browser_script_location_absolute_encoded_dot_fragment(void)
             bridge->navigation_kind != PCORE_SCRIPT_NAVIGATION_FRAGMENT ||
             bridge->navigation_url == NULL ||
             strcmp(bridge->navigation_url, URL_HREF) != 0 ||
-            PScript_GetNativeFunctionCount(runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS ||
+            PScript_GetNativeFunctionCount(runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT ||
             pcore_browse_history_commit_navigation_with_bridge(URL_OLD,
             1, -1, bridge) != 0 || g_browse_history.count != 1 ||
             g_browse_history.index != 0) {
@@ -80929,7 +80930,7 @@ static BOOL test173_browser_script_location_absolute_encoded_dot_fragment(void)
                 g_browser_script_session.bridge->navigation_url == NULL ||
                 strcmp(g_browser_script_session.bridge->navigation_url,
                 INNER_PARENT) != 0 ||
-                PScript_GetNativeFunctionCount(session_runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS) {
+                PScript_GetNativeFunctionCount(session_runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT) {
             ok = 0;
         }
     }
@@ -81046,7 +81047,7 @@ static BOOL test174_browser_script_location_absolute_encoded_terminal_dot_fragme
             bridge->navigation_kind != PCORE_SCRIPT_NAVIGATION_FRAGMENT ||
             bridge->navigation_url == NULL ||
             strcmp(bridge->navigation_url, URL_HREF) != 0 ||
-            PScript_GetNativeFunctionCount(runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS ||
+            PScript_GetNativeFunctionCount(runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT ||
             pcore_browse_history_commit_navigation_with_bridge(URL_OLD,
             1, -1, bridge) != 0 || g_browse_history.count != 1 ||
             g_browse_history.index != 0) {
@@ -81252,7 +81253,7 @@ static BOOL test174_browser_script_location_absolute_encoded_terminal_dot_fragme
                 g_browser_script_session.bridge->navigation_url == NULL ||
                 strcmp(g_browser_script_session.bridge->navigation_url,
                 INNER_PARENT) != 0 ||
-                PScript_GetNativeFunctionCount(session_runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS) {
+                PScript_GetNativeFunctionCount(session_runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT) {
             ok = 0;
         }
     }
@@ -81369,7 +81370,7 @@ static BOOL test181_browser_script_location_absolute_encoded_terminal_double_dot
             bridge->navigation_kind != PCORE_SCRIPT_NAVIGATION_FRAGMENT ||
             bridge->navigation_url == NULL ||
             strcmp(bridge->navigation_url, URL_HREF) != 0 ||
-            PScript_GetNativeFunctionCount(runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS ||
+            PScript_GetNativeFunctionCount(runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT ||
             pcore_browse_history_commit_navigation_with_bridge(URL_OLD,
             1, -1, bridge) != 0 || g_browse_history.count != 1 ||
             g_browse_history.index != 0) {
@@ -81575,7 +81576,7 @@ static BOOL test181_browser_script_location_absolute_encoded_terminal_double_dot
                 g_browser_script_session.bridge->navigation_url == NULL ||
                 strcmp(g_browser_script_session.bridge->navigation_url,
                 INNER_PARENT) != 0 ||
-                PScript_GetNativeFunctionCount(session_runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS) {
+                PScript_GetNativeFunctionCount(session_runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT) {
             ok = 0;
         }
     }
@@ -81690,7 +81691,7 @@ static BOOL test187_browser_script_location_absolute_repeated_encoded_double_dot
             bridge->navigation_kind != PCORE_SCRIPT_NAVIGATION_FRAGMENT ||
             bridge->navigation_url == NULL ||
             strcmp(bridge->navigation_url, URL_HREF) != 0 ||
-            PScript_GetNativeFunctionCount(runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS ||
+            PScript_GetNativeFunctionCount(runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT ||
             pcore_browse_history_commit_navigation_with_bridge(URL_OLD,
             1, -1, bridge) != 0 || g_browse_history.count != 1 ||
             g_browse_history.index != 0) {
@@ -81896,7 +81897,7 @@ static BOOL test187_browser_script_location_absolute_repeated_encoded_double_dot
                 g_browser_script_session.bridge->navigation_url == NULL ||
                 strcmp(g_browser_script_session.bridge->navigation_url,
                 INNER_PARENT) != 0 ||
-                PScript_GetNativeFunctionCount(session_runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS) {
+                PScript_GetNativeFunctionCount(session_runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT) {
             ok = 0;
         }
     }
@@ -82008,7 +82009,7 @@ static BOOL test188_browser_script_location_root_repeated_encoded_double_dots_fr
             bridge->navigation_kind != PCORE_SCRIPT_NAVIGATION_FRAGMENT ||
             bridge->navigation_url == NULL ||
             strcmp(bridge->navigation_url, URL_HREF) != 0 ||
-            PScript_GetNativeFunctionCount(runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS ||
+            PScript_GetNativeFunctionCount(runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT ||
             pcore_browse_history_commit_navigation_with_bridge(URL_OLD,
             1, -1, bridge) != 0 || g_browse_history.count != 1 ||
             g_browse_history.index != 0) {
@@ -82198,7 +82199,7 @@ static BOOL test188_browser_script_location_root_repeated_encoded_double_dots_fr
                 g_browser_script_session.bridge->navigation_url == NULL ||
                 strcmp(g_browser_script_session.bridge->navigation_url,
                 INNER_PARENT) != 0 ||
-                PScript_GetNativeFunctionCount(session_runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS) {
+                PScript_GetNativeFunctionCount(session_runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT) {
             ok = 0;
         }
     }
@@ -82326,7 +82327,7 @@ static BOOL test189_browser_script_history_root_relative_url(void)
             bridge->history_push_urls[1] == NULL ||
             strcmp(bridge->history_push_urls[1], URL_FINAL) != 0 ||
             bridge->navigation_kind != PCORE_SCRIPT_NAVIGATION_NONE ||
-            PScript_GetNativeFunctionCount(runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS ||
+            PScript_GetNativeFunctionCount(runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT ||
             pcore_browse_history_commit_navigation_with_bridge(URL_OLD,
             1, -1, bridge) != 0 || g_browse_history.count != 3 ||
             g_browse_history.index != 2 ||
@@ -82412,7 +82413,7 @@ static BOOL test189_browser_script_history_root_relative_url(void)
                 strcmp(g_browse_history.entries[3], URL_QUERY) != 0 ||
                 strcmp(pcore_browse_history_current_state(),
                 "{\"page\":12}") != 0 ||
-                PScript_GetNativeFunctionCount(session_runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS) {
+                PScript_GetNativeFunctionCount(session_runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT) {
             ok = 0;
         }
     }
@@ -82555,7 +82556,7 @@ static BOOL test190_browser_script_history_sibling_url(void)
             bridge->history_push_urls[1] == NULL ||
             strcmp(bridge->history_push_urls[1], URL_FINAL) != 0 ||
             bridge->navigation_kind != PCORE_SCRIPT_NAVIGATION_NONE ||
-            PScript_GetNativeFunctionCount(runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS ||
+            PScript_GetNativeFunctionCount(runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT ||
             pcore_browse_history_commit_navigation_with_bridge(URL_OLD,
             1, -1, bridge) != 0 || g_browse_history.count != 3 ||
             g_browse_history.index != 2 ||
@@ -82644,7 +82645,7 @@ static BOOL test190_browser_script_history_sibling_url(void)
                 strcmp(g_browse_history.entries[3], URL_QUERY) != 0 ||
                 strcmp(pcore_browse_history_current_state(),
                 "{\"page\":12}") != 0 ||
-                PScript_GetNativeFunctionCount(session_runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS) {
+                PScript_GetNativeFunctionCount(session_runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT) {
             ok = 0;
         }
     }
@@ -82781,7 +82782,7 @@ static BOOL test191_browser_script_history_explicit_current_directory(void)
             result_bytes >= (int) sizeof(result) ||
             bridge == NULL ||
             bridge->navigation_kind != PCORE_SCRIPT_NAVIGATION_NONE ||
-            PScript_GetNativeFunctionCount(runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS ||
+            PScript_GetNativeFunctionCount(runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT ||
             pcore_browse_history_commit_navigation_with_bridge(URL_OLD,
             1, -1, bridge) != 0 || g_browse_history.count != 3 ||
             g_browse_history.index != 2 ||
@@ -82871,7 +82872,7 @@ static BOOL test191_browser_script_history_explicit_current_directory(void)
                 strcmp(g_browse_history.entries[3], URL_QUERY) != 0 ||
                 strcmp(pcore_browse_history_current_state(),
                 "{\"page\":12}") != 0 ||
-                PScript_GetNativeFunctionCount(session_runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS) {
+                PScript_GetNativeFunctionCount(session_runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT) {
             ok = 0;
         }
     }
@@ -83024,7 +83025,7 @@ static BOOL test192_browser_script_history_nested_current_directory(void)
             bridge->history_push_urls[1] == NULL ||
             strcmp(bridge->history_push_urls[1], URL_FINAL) != 0 ||
             bridge->navigation_kind != PCORE_SCRIPT_NAVIGATION_NONE ||
-            PScript_GetNativeFunctionCount(runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS ||
+            PScript_GetNativeFunctionCount(runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT ||
             pcore_browse_history_commit_navigation_with_bridge(URL_OLD,
             1, -1, bridge) != 0 || g_browse_history.count != 3 ||
             g_browse_history.index != 2 ||
@@ -83114,7 +83115,7 @@ static BOOL test192_browser_script_history_nested_current_directory(void)
                 strcmp(g_browse_history.entries[3], URL_QUERY) != 0 ||
                 strcmp(pcore_browse_history_current_state(),
                 "{\"page\":12}") != 0 ||
-                PScript_GetNativeFunctionCount(session_runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS) {
+                PScript_GetNativeFunctionCount(session_runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT) {
             ok = 0;
         }
     }
@@ -83267,7 +83268,7 @@ static BOOL test193_browser_script_history_bare_nested_current_directory(void)
             bridge->history_push_urls[1] == NULL ||
             strcmp(bridge->history_push_urls[1], URL_FINAL) != 0 ||
             bridge->navigation_kind != PCORE_SCRIPT_NAVIGATION_NONE ||
-            PScript_GetNativeFunctionCount(runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS ||
+            PScript_GetNativeFunctionCount(runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT ||
             pcore_browse_history_commit_navigation_with_bridge(URL_OLD,
             1, -1, bridge) != 0 || g_browse_history.count != 3 ||
             g_browse_history.index != 2 ||
@@ -83357,7 +83358,7 @@ static BOOL test193_browser_script_history_bare_nested_current_directory(void)
                 strcmp(g_browse_history.entries[3], URL_QUERY) != 0 ||
                 strcmp(pcore_browse_history_current_state(),
                 "{\"page\":12}") != 0 ||
-                PScript_GetNativeFunctionCount(session_runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS) {
+                PScript_GetNativeFunctionCount(session_runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT) {
             ok = 0;
         }
     }
@@ -83515,7 +83516,7 @@ static BOOL test194_browser_script_history_explicit_directory_suffix(void)
             bridge->history_push_urls[2] == NULL ||
             strcmp(bridge->history_push_urls[2], URL_FINAL) != 0 ||
             bridge->navigation_kind != PCORE_SCRIPT_NAVIGATION_NONE ||
-            PScript_GetNativeFunctionCount(runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS ||
+            PScript_GetNativeFunctionCount(runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT ||
             pcore_browse_history_commit_navigation_with_bridge(URL_OLD,
             1, -1, bridge) != 0 || g_browse_history.count != 4 ||
             g_browse_history.index != 3 ||
@@ -83606,7 +83607,7 @@ static BOOL test194_browser_script_history_explicit_directory_suffix(void)
                 strcmp(g_browse_history.entries[4], URL_QUERY) != 0 ||
                 strcmp(pcore_browse_history_current_state(),
                 "{\"page\":12}") != 0 ||
-                PScript_GetNativeFunctionCount(session_runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS) {
+                PScript_GetNativeFunctionCount(session_runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT) {
             ok = 0;
         }
     }
@@ -83747,7 +83748,7 @@ static BOOL test195_browser_script_history_absolute_same_path(void)
             bridge->history_push_urls[1] == NULL ||
             strcmp(bridge->history_push_urls[1], URL_FINAL) != 0 ||
             bridge->navigation_kind != PCORE_SCRIPT_NAVIGATION_NONE ||
-            PScript_GetNativeFunctionCount(runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS ||
+            PScript_GetNativeFunctionCount(runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT ||
             pcore_browse_history_commit_navigation_with_bridge(URL_OLD,
             1, -1, bridge) != 0 || g_browse_history.count != 3 ||
             g_browse_history.index != 2 ||
@@ -83837,7 +83838,7 @@ static BOOL test195_browser_script_history_absolute_same_path(void)
                 strcmp(g_browse_history.entries[3], URL_QUERY) != 0 ||
                 strcmp(pcore_browse_history_current_state(),
                 "{\"page\":12}") != 0 ||
-                PScript_GetNativeFunctionCount(session_runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS) {
+                PScript_GetNativeFunctionCount(session_runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT) {
             ok = 0;
         }
     }
@@ -83977,7 +83978,7 @@ static BOOL test196_browser_script_history_default_port(void)
             bridge->history_push_urls[1] == NULL ||
             strcmp(bridge->history_push_urls[1], URL_FINAL) != 0 ||
             bridge->navigation_kind != PCORE_SCRIPT_NAVIGATION_NONE ||
-            PScript_GetNativeFunctionCount(runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS ||
+            PScript_GetNativeFunctionCount(runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT ||
             pcore_browse_history_commit_navigation_with_bridge(URL_OLD,
             1, -1, bridge) != 0 || g_browse_history.count != 3 ||
             g_browse_history.index != 2 ||
@@ -84067,7 +84068,7 @@ static BOOL test196_browser_script_history_default_port(void)
                 strcmp(g_browse_history.entries[3], URL_QUERY) != 0 ||
                 strcmp(pcore_browse_history_current_state(),
                 "{\"page\":12}") != 0 ||
-                PScript_GetNativeFunctionCount(session_runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS) {
+                PScript_GetNativeFunctionCount(session_runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT) {
             ok = 0;
         }
     }
@@ -84213,7 +84214,7 @@ static BOOL test197_browser_script_history_absolute_path(void)
             bridge->history_push_urls[1] == NULL ||
             strcmp(bridge->history_push_urls[1], URL_FINAL) != 0 ||
             bridge->navigation_kind != PCORE_SCRIPT_NAVIGATION_NONE ||
-            PScript_GetNativeFunctionCount(runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS ||
+            PScript_GetNativeFunctionCount(runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT ||
             pcore_browse_history_commit_navigation_with_bridge(URL_OLD,
             1, -1, bridge) != 0 || g_browse_history.count != 3 ||
             g_browse_history.index != 2 ||
@@ -84303,7 +84304,7 @@ static BOOL test197_browser_script_history_absolute_path(void)
                 strcmp(g_browse_history.entries[3], URL_QUERY) != 0 ||
                 strcmp(pcore_browse_history_current_state(),
                 "{\"page\":12}") != 0 ||
-                PScript_GetNativeFunctionCount(session_runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS) {
+                PScript_GetNativeFunctionCount(session_runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT) {
             ok = 0;
         }
     }
@@ -84449,7 +84450,7 @@ static BOOL test198_browser_script_history_encoded_path(void)
             bridge->history_push_urls[1] == NULL ||
             strcmp(bridge->history_push_urls[1], URL_FINAL) != 0 ||
             bridge->navigation_kind != PCORE_SCRIPT_NAVIGATION_NONE ||
-            PScript_GetNativeFunctionCount(runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS ||
+            PScript_GetNativeFunctionCount(runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT ||
             pcore_browse_history_commit_navigation_with_bridge(URL_OLD,
             1, -1, bridge) != 0 || g_browse_history.count != 3 ||
             g_browse_history.index != 2 ||
@@ -84539,7 +84540,7 @@ static BOOL test198_browser_script_history_encoded_path(void)
                 strcmp(g_browse_history.entries[3], URL_QUERY) != 0 ||
                 strcmp(pcore_browse_history_current_state(),
                 "{\"page\":12}") != 0 ||
-                PScript_GetNativeFunctionCount(session_runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS) {
+                PScript_GetNativeFunctionCount(session_runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT) {
             ok = 0;
         }
     }
@@ -84695,7 +84696,7 @@ static BOOL test199_browser_script_history_root_encoded_path(void)
             bridge->history_push_urls[1] == NULL ||
             strcmp(bridge->history_push_urls[1], URL_FINAL) != 0 ||
             bridge->navigation_kind != PCORE_SCRIPT_NAVIGATION_NONE ||
-            PScript_GetNativeFunctionCount(runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS ||
+            PScript_GetNativeFunctionCount(runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT ||
             pcore_browse_history_commit_navigation_with_bridge(URL_OLD,
             1, -1, bridge) != 0 || g_browse_history.count != 3 ||
             g_browse_history.index != 2 ||
@@ -84785,7 +84786,7 @@ static BOOL test199_browser_script_history_root_encoded_path(void)
                 strcmp(g_browse_history.entries[3], URL_QUERY) != 0 ||
                 strcmp(pcore_browse_history_current_state(),
                 "{\"page\":12}") != 0 ||
-                PScript_GetNativeFunctionCount(session_runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS) {
+                PScript_GetNativeFunctionCount(session_runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT) {
             ok = 0;
         }
     }
@@ -84910,7 +84911,7 @@ static BOOL test200_browser_script_history_undefined_url(void)
             strcmp(bridge->history_push_states[1],
             "{\"page\":2}") != 0 ||
             bridge->navigation_kind != PCORE_SCRIPT_NAVIGATION_NONE ||
-            PScript_GetNativeFunctionCount(runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS ||
+            PScript_GetNativeFunctionCount(runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT ||
             pcore_browse_history_commit_navigation_with_bridge(URL_OLD,
             1, -1, bridge) != 0 || g_browse_history.count != 3 ||
             g_browse_history.index != 2 ||
@@ -85004,7 +85005,7 @@ static BOOL test200_browser_script_history_undefined_url(void)
                 "{\"page\":11}") != 0 ||
                 strcmp(pcore_browse_history_current_state(),
                 "{\"page\":12}") != 0 ||
-                PScript_GetNativeFunctionCount(session_runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS) {
+                PScript_GetNativeFunctionCount(session_runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT) {
             ok = 0;
         }
     }
@@ -102253,7 +102254,7 @@ static BOOL test185_browser_script_location_absolute_terminal_partial_encoded_do
             bridge->navigation_kind != PCORE_SCRIPT_NAVIGATION_FRAGMENT ||
             bridge->navigation_url == NULL ||
             strcmp(bridge->navigation_url, URL_HREF) != 0 ||
-            PScript_GetNativeFunctionCount(runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS ||
+            PScript_GetNativeFunctionCount(runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT ||
             pcore_browse_history_commit_navigation_with_bridge(URL_OLD,
             1, -1, bridge) != 0 || g_browse_history.count != 1 ||
             g_browse_history.index != 0) {
@@ -102459,7 +102460,7 @@ static BOOL test185_browser_script_location_absolute_terminal_partial_encoded_do
                 g_browser_script_session.bridge->navigation_url == NULL ||
                 strcmp(g_browser_script_session.bridge->navigation_url,
                 INNER_PARENT) != 0 ||
-                PScript_GetNativeFunctionCount(session_runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS) {
+                PScript_GetNativeFunctionCount(session_runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT) {
             ok = 0;
         }
     }
@@ -102575,7 +102576,7 @@ static BOOL test186_browser_script_location_root_terminal_partial_encoded_double
             bridge->navigation_kind != PCORE_SCRIPT_NAVIGATION_FRAGMENT ||
             bridge->navigation_url == NULL ||
             strcmp(bridge->navigation_url, URL_HREF) != 0 ||
-            PScript_GetNativeFunctionCount(runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS ||
+            PScript_GetNativeFunctionCount(runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT ||
             pcore_browse_history_commit_navigation_with_bridge(URL_OLD,
             1, -1, bridge) != 0 || g_browse_history.count != 1 ||
             g_browse_history.index != 0) {
@@ -102781,7 +102782,7 @@ static BOOL test186_browser_script_location_root_terminal_partial_encoded_double
                 g_browser_script_session.bridge->navigation_url == NULL ||
                 strcmp(g_browser_script_session.bridge->navigation_url,
                 INNER_PARENT) != 0 ||
-                PScript_GetNativeFunctionCount(session_runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS) {
+                PScript_GetNativeFunctionCount(session_runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT) {
             ok = 0;
         }
     }
@@ -102898,7 +102899,7 @@ static BOOL test182_browser_script_location_root_encoded_terminal_double_dot_fra
             bridge->navigation_kind != PCORE_SCRIPT_NAVIGATION_FRAGMENT ||
             bridge->navigation_url == NULL ||
             strcmp(bridge->navigation_url, URL_HREF) != 0 ||
-            PScript_GetNativeFunctionCount(runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS ||
+            PScript_GetNativeFunctionCount(runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT ||
             pcore_browse_history_commit_navigation_with_bridge(URL_OLD,
             1, -1, bridge) != 0 || g_browse_history.count != 1 ||
             g_browse_history.index != 0) {
@@ -103104,7 +103105,7 @@ static BOOL test182_browser_script_location_root_encoded_terminal_double_dot_fra
                 g_browser_script_session.bridge->navigation_url == NULL ||
                 strcmp(g_browser_script_session.bridge->navigation_url,
                 INNER_PARENT) != 0 ||
-                PScript_GetNativeFunctionCount(session_runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS) {
+                PScript_GetNativeFunctionCount(session_runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT) {
             ok = 0;
         }
     }
@@ -103218,7 +103219,7 @@ static BOOL test175_browser_script_location_root_encoded_dot_fragment(void)
             bridge->navigation_kind != PCORE_SCRIPT_NAVIGATION_FRAGMENT ||
             bridge->navigation_url == NULL ||
             strcmp(bridge->navigation_url, URL_HREF) != 0 ||
-            PScript_GetNativeFunctionCount(runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS ||
+            PScript_GetNativeFunctionCount(runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT ||
             pcore_browse_history_commit_navigation_with_bridge(URL_OLD,
             1, -1, bridge) != 0 || g_browse_history.count != 1 ||
             g_browse_history.index != 0) {
@@ -103408,7 +103409,7 @@ static BOOL test175_browser_script_location_root_encoded_dot_fragment(void)
                 g_browser_script_session.bridge->navigation_url == NULL ||
                 strcmp(g_browser_script_session.bridge->navigation_url,
                 INNER_PARENT) != 0 ||
-                PScript_GetNativeFunctionCount(session_runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS) {
+                PScript_GetNativeFunctionCount(session_runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT) {
             ok = 0;
         }
     }
@@ -103523,7 +103524,7 @@ static BOOL test176_browser_script_location_root_encoded_terminal_dot_fragment(v
             bridge->navigation_kind != PCORE_SCRIPT_NAVIGATION_FRAGMENT ||
             bridge->navigation_url == NULL ||
             strcmp(bridge->navigation_url, URL_HREF) != 0 ||
-            PScript_GetNativeFunctionCount(runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS ||
+            PScript_GetNativeFunctionCount(runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT ||
             pcore_browse_history_commit_navigation_with_bridge(URL_OLD,
             1, -1, bridge) != 0 || g_browse_history.count != 1 ||
             g_browse_history.index != 0) {
@@ -103729,7 +103730,7 @@ static BOOL test176_browser_script_location_root_encoded_terminal_dot_fragment(v
                 g_browser_script_session.bridge->navigation_url == NULL ||
                 strcmp(g_browser_script_session.bridge->navigation_url,
                 INNER_PARENT) != 0 ||
-                PScript_GetNativeFunctionCount(session_runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS) {
+                PScript_GetNativeFunctionCount(session_runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT) {
             ok = 0;
         }
     }
@@ -103840,7 +103841,7 @@ static BOOL test171_browser_script_location_absolute_repeated_dots_fragment(void
             bridge->navigation_kind != PCORE_SCRIPT_NAVIGATION_FRAGMENT ||
             bridge->navigation_url == NULL ||
             strcmp(bridge->navigation_url, URL_HREF) != 0 ||
-            PScript_GetNativeFunctionCount(runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS ||
+            PScript_GetNativeFunctionCount(runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT ||
             pcore_browse_history_commit_navigation_with_bridge(URL_OLD,
             1, -1, bridge) != 0 || g_browse_history.count != 1 ||
             g_browse_history.index != 0) {
@@ -104014,7 +104015,7 @@ static BOOL test171_browser_script_location_absolute_repeated_dots_fragment(void
                 g_browser_script_session.bridge->navigation_url == NULL ||
                 strcmp(g_browser_script_session.bridge->navigation_url,
                 INNER_PARENT) != 0 ||
-                PScript_GetNativeFunctionCount(session_runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS) {
+                PScript_GetNativeFunctionCount(session_runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT) {
             ok = 0;
         }
     }
@@ -104125,7 +104126,7 @@ static BOOL test177_browser_script_location_absolute_repeated_encoded_dots_fragm
             bridge->navigation_kind != PCORE_SCRIPT_NAVIGATION_FRAGMENT ||
             bridge->navigation_url == NULL ||
             strcmp(bridge->navigation_url, URL_HREF) != 0 ||
-            PScript_GetNativeFunctionCount(runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS ||
+            PScript_GetNativeFunctionCount(runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT ||
             pcore_browse_history_commit_navigation_with_bridge(URL_OLD,
             1, -1, bridge) != 0 || g_browse_history.count != 1 ||
             g_browse_history.index != 0) {
@@ -104299,7 +104300,7 @@ static BOOL test177_browser_script_location_absolute_repeated_encoded_dots_fragm
                 g_browser_script_session.bridge->navigation_url == NULL ||
                 strcmp(g_browser_script_session.bridge->navigation_url,
                 INNER_PARENT) != 0 ||
-                PScript_GetNativeFunctionCount(session_runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS) {
+                PScript_GetNativeFunctionCount(session_runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT) {
             ok = 0;
         }
     }
@@ -104409,7 +104410,7 @@ static BOOL test179_browser_script_location_absolute_encoded_double_dot_fragment
             bridge->navigation_kind != PCORE_SCRIPT_NAVIGATION_FRAGMENT ||
             bridge->navigation_url == NULL ||
             strcmp(bridge->navigation_url, URL_HREF) != 0 ||
-            PScript_GetNativeFunctionCount(runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS ||
+            PScript_GetNativeFunctionCount(runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT ||
             pcore_browse_history_commit_navigation_with_bridge(URL_OLD,
             1, -1, bridge) != 0 || g_browse_history.count != 1 ||
             g_browse_history.index != 0) {
@@ -104583,7 +104584,7 @@ static BOOL test179_browser_script_location_absolute_encoded_double_dot_fragment
                 g_browser_script_session.bridge->navigation_url == NULL ||
                 strcmp(g_browser_script_session.bridge->navigation_url,
                 INNER_PARENT) != 0 ||
-                PScript_GetNativeFunctionCount(session_runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS) {
+                PScript_GetNativeFunctionCount(session_runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT) {
             ok = 0;
         }
     }
@@ -104698,7 +104699,7 @@ static BOOL test183_browser_script_location_absolute_partial_encoded_double_dot_
             bridge->navigation_kind != PCORE_SCRIPT_NAVIGATION_FRAGMENT ||
             bridge->navigation_url == NULL ||
             strcmp(bridge->navigation_url, URL_HREF) != 0 ||
-            PScript_GetNativeFunctionCount(runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS ||
+            PScript_GetNativeFunctionCount(runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT ||
             pcore_browse_history_commit_navigation_with_bridge(URL_OLD,
             1, -1, bridge) != 0 || g_browse_history.count != 1 ||
             g_browse_history.index != 0) {
@@ -104904,7 +104905,7 @@ static BOOL test183_browser_script_location_absolute_partial_encoded_double_dot_
                 g_browser_script_session.bridge->navigation_url == NULL ||
                 strcmp(g_browser_script_session.bridge->navigation_url,
                 INNER_PARENT) != 0 ||
-                PScript_GetNativeFunctionCount(session_runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS) {
+                PScript_GetNativeFunctionCount(session_runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT) {
             ok = 0;
         }
     }
@@ -105020,7 +105021,7 @@ static BOOL test184_browser_script_location_root_partial_encoded_double_dot_frag
             bridge->navigation_kind != PCORE_SCRIPT_NAVIGATION_FRAGMENT ||
             bridge->navigation_url == NULL ||
             strcmp(bridge->navigation_url, URL_HREF) != 0 ||
-            PScript_GetNativeFunctionCount(runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS ||
+            PScript_GetNativeFunctionCount(runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT ||
             pcore_browse_history_commit_navigation_with_bridge(URL_OLD,
             1, -1, bridge) != 0 || g_browse_history.count != 1 ||
             g_browse_history.index != 0) {
@@ -105226,7 +105227,7 @@ static BOOL test184_browser_script_location_root_partial_encoded_double_dot_frag
                 g_browser_script_session.bridge->navigation_url == NULL ||
                 strcmp(g_browser_script_session.bridge->navigation_url,
                 INNER_PARENT) != 0 ||
-                PScript_GetNativeFunctionCount(session_runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS) {
+                PScript_GetNativeFunctionCount(session_runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT) {
             ok = 0;
         }
     }
@@ -105339,7 +105340,7 @@ static BOOL test180_browser_script_location_root_encoded_double_dot_fragment(voi
             bridge->navigation_kind != PCORE_SCRIPT_NAVIGATION_FRAGMENT ||
             bridge->navigation_url == NULL ||
             strcmp(bridge->navigation_url, URL_HREF) != 0 ||
-            PScript_GetNativeFunctionCount(runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS ||
+            PScript_GetNativeFunctionCount(runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT ||
             pcore_browse_history_commit_navigation_with_bridge(URL_OLD,
             1, -1, bridge) != 0 || g_browse_history.count != 1 ||
             g_browse_history.index != 0) {
@@ -105513,7 +105514,7 @@ static BOOL test180_browser_script_location_root_encoded_double_dot_fragment(voi
                 g_browser_script_session.bridge->navigation_url == NULL ||
                 strcmp(g_browser_script_session.bridge->navigation_url,
                 INNER_PARENT) != 0 ||
-                PScript_GetNativeFunctionCount(session_runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS) {
+                PScript_GetNativeFunctionCount(session_runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT) {
             ok = 0;
         }
     }
@@ -105626,7 +105627,7 @@ static BOOL test172_browser_script_location_absolute_multiple_dots_fragment(void
             bridge->navigation_kind != PCORE_SCRIPT_NAVIGATION_FRAGMENT ||
             bridge->navigation_url == NULL ||
             strcmp(bridge->navigation_url, URL_HREF) != 0 ||
-            PScript_GetNativeFunctionCount(runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS ||
+            PScript_GetNativeFunctionCount(runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT ||
             pcore_browse_history_commit_navigation_with_bridge(URL_OLD,
             1, -1, bridge) != 0 || g_browse_history.count != 1 ||
             g_browse_history.index != 0) {
@@ -105816,7 +105817,7 @@ static BOOL test172_browser_script_location_absolute_multiple_dots_fragment(void
                 g_browser_script_session.bridge->navigation_url == NULL ||
                 strcmp(g_browser_script_session.bridge->navigation_url,
                 INNER_PARENT) != 0 ||
-                PScript_GetNativeFunctionCount(session_runtime) != PSCRIPT_MAX_NATIVE_FUNCTIONS) {
+                PScript_GetNativeFunctionCount(session_runtime) != PCORE_TEST_BROWSER_NATIVE_COUNT) {
             ok = 0;
         }
     }

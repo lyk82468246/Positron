@@ -500,7 +500,7 @@
         if (busy || sending) return;
         var prompt, title;
         try { prompt = el('prompt-input').value; }
-        catch (error) { status('Composer exceeds the native text-read budget (8 KiB). Shorten the prompt; saved replies were kept.', true); return; }
+        catch (error) { status('Composer exceeds the native text-read budget (64 KiB). Shorten the prompt; saved replies were kept.', true); return; }
         if (!trim(prompt)) { status('Enter a message.', true); return; }
         try {
             if (bytes(prompt) > 50 * 1024 || bytes(JSON.stringify(prompt)) > 60 * 1024) { status('Message exceeds 50 KiB or service envelope limit.', true); return; }

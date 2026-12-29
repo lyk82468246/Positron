@@ -467,7 +467,7 @@ def exercise(folder, server, args, installed):
         send(server, proc, 'Oversize reply please', 'Reply exceeds')
         command(server, proc, "assert(!document.getElementById('send-btn').disabled,'oversize UI');assert(document.getElementById('prompt-input').value==='Oversize reply please','oversize prompt kept');done();")
         server.mode = 'normal'
-        command(server, proc, "value('prompt-input',new Array(51202).join('L'));click('send-btn');assert(document.getElementById('status').textContent.indexOf('Composer exceeds')===0,'composer warning');assert(!document.getElementById('send-btn').disabled,'composer UI');value('prompt-input','');done();")
+        command(server, proc, "value('prompt-input',new Array(51202).join('L'));click('send-btn');assert(document.getElementById('status').textContent.indexOf('Message exceeds 50 KiB')===0,'composer warning');assert(!document.getElementById('send-btn').disabled,'composer UI');value('prompt-input','');done();")
         command(server, proc, "click('regenerate-btn');" + ready_status('Reply saved.'))
         assistant(server, proc, 'Non-stream 中文 OK')
         for unused in range(3):
