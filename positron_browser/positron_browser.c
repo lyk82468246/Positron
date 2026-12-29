@@ -3547,7 +3547,7 @@ static const char P_BROWSER_SCRIPT_BOOTSTRAP_PART1[] =
         "throw new Error('removeChild unavailable');}old=e.__children804;result=rem.call(e,n.__actual804);gone(n);"
         "syncFresh(e,old);return n;}old=e.__children804;result=rem.call(e,n);syncFresh(e,old);return result;}"
         "function live(p){return !!(p&&p.nodeType===1&&typeof p.__id==='string'&&p.__id!==''&&!p.__pcoreDetached11&&find.call(d,p.__id)===p);}"
-        "function make(tag){var e=new P('');e.__pcoreCreatedElement804=true;e.__attached804=false;e.__actual804=null;e.__pcoreDetached11=true;e.__checked804=0;e.__checkedDirty804=0;e.__selected804=tag==='option'?1:0;e.__selectedDirty804=0;e.__defaultSelected804=0;e.__value804='';e.__valueDirty804=0;"
+        "function make(tag){d.__pcoreDomTreeDirty=true;var e=new P('');e.__pcoreCreatedElement804=true;e.__attached804=false;e.__actual804=null;e.__pcoreDetached11=true;e.__checked804=0;e.__checkedDirty804=0;e.__selected804=tag==='option'?1:0;e.__selectedDirty804=0;e.__defaultSelected804=0;e.__value804='';e.__valueDirty804=0;"
         "e.__tag804=tag;e.__attrs804=[];e.__children804=list([],false);e.__virtualParent804=null;Object.defineProperty(e,'nodeName',{value:tag.toUpperCase(),configurable:true});"
         "Object.defineProperty(e,'tagName',{value:tag.toUpperCase(),configurable:true});Object.defineProperty(e,'localName',{value:tag,configurable:true});"
         "Object.defineProperty(e,'isConnected',{get:function(){return !!(e.__attached804&&e.__actual804&&e.__actual804.isConnected);},configurable:true});"
@@ -6453,6 +6453,15 @@ static const char P_BROWSER_SCRIPT_BOOTSTRAP_PART1[] =
         "(function(g){"
         "var PElement=g.__pcorePElement;var doc=g.document;var S=g.Symbol;"
         "var cache=Object.create(null);"
+        /* Only id attribute mutations can desync JS identity caches from the
+         * Core DOM; class/style/data-* writes update LibDOM live. */
+        "var querySet9=g.__pcoreSetAttribute,queryRemove9=g.__pcoreRemoveAttribute;"
+        "if(typeof querySet9==='function'){g.__pcoreSetAttribute=function(){"
+        "if(arguments.length>1&&String(arguments[1]).toLowerCase()==='id'){"
+        "doc.__pcoreDomTreeDirty=true;}return querySet9.apply(this,arguments);};}"
+        "if(typeof queryRemove9==='function'){g.__pcoreRemoveAttribute=function(){"
+        "if(arguments.length>1&&String(arguments[1]).toLowerCase()==='id'){"
+        "doc.__pcoreDomTreeDirty=true;}return queryRemove9.apply(this,arguments);};}"
         "function wrap9(id){var s;var created;if(typeof id!=='string'||id===''){return null;}"
         "s=String(id);if(typeof g.__pcoreGetCreatedElement804==='function'){"
         "created=g.__pcoreGetCreatedElement804(s);if(created!==null){return created;}}"
@@ -6481,7 +6490,7 @@ static const char P_BROWSER_SCRIPT_BOOTSTRAP_PART1[] =
         "6,0);n=Number(n);if(!(n>=0&&n===Math.floor(n))){n=0;}"
         "for(i=0;i<n;i++){id=relation9(owner,2,i);if(typeof id==='string'&&id!==''){"
         "a.push(wrap9(id));}}owner.__children9=list9(a,true);return owner.__children9;}"
-        "function invalidate9(owner){if(!owner){return;}owner.__children9=null;"
+        "function invalidate9(owner){doc.__pcoreDomTreeDirty=true;if(!owner){return;}owner.__children9=null;"
         "owner.__nodes11=null;}"
         "g.__pcoreInvalidateDomCaches=function(id){var owner;if(!doc||typeof doc.getElementById!=="
         "'function'){return false;}owner=doc.getElementById(String(id||''));if(!owner){return false;}"
@@ -7163,7 +7172,16 @@ static const char P_BROWSER_SCRIPT_BOOTSTRAP_PART1[] =
         "(after===''||!/[A-Za-z0-9_-]/.test(after))){return true;}}}return false;}"
         "PElement.prototype.matches=function(selector){return match9(this,selector,this);};"
         "PElement.prototype.closest=function(selector){var n=this;var i=0;var plist=parseSelectorList9(selector);if(plist===null){return null;}while(n&&i<64){if(matchParsed9(n,plist,this)){return n;}n=n.parentElement;i++;}return null;};"
-        "function query9(owner,selector,all,named){var out=[];var stack=[];var kids;var i;var n;var includeOwner;var plist=parseSelectorList9(selector);"
+        "function nativeQuery9(owner,selector,all,named,documentQuery){var result,ids,out=[],i,n;"
+        "if(named||doc.__pcoreDomTreeDirty||g.__pcoreEventTargetTransient||!owner||"
+        "owner.__pcoreDetached11||owner.__pcoreCreatedElement804||typeof owner.__id!=='string'||"
+        "owner.__id===''||typeof g.__pcoreQuerySimple!=='function'){return undefined;}"
+        "try{result=g.__pcoreQuerySimple(documentQuery?'':owner.__id,String(selector),all?0:1);}"
+        "catch(queryError){return undefined;}if(typeof result!=='string'){return undefined;}"
+        "if(result!==''){ids=result.split('\\n');for(i=0;i<ids.length;i++){n=wrap9(ids[i]);"
+        "if(n===null){return undefined;}out.push(n);}}return all?list9(out,false):(out.length?out[0]:null);}"
+        "function query9(owner,selector,all,named){var out=[];var stack=[];var kids;var i;var n;var includeOwner;var fast=nativeQuery9(owner,selector,all,named,false);var plist;"
+        "if(fast!==undefined){return fast;}plist=parseSelectorList9(selector);"
         "if(plist===null||plist.length===0){return all?list9(out,named===true):null;}"
         "includeOwner=selectorHasScope9(selector);if(includeOwner&&matchParsed9(owner,plist,owner)){if(!all){return owner;}out.push(owner);}"
         "kids=children9(owner);for(i=kids.length-1;i>=0;i--){stack.push(kids[i]);}"
@@ -7237,8 +7255,9 @@ static const char P_BROWSER_SCRIPT_BOOTSTRAP_PART1[] =
         "return all?list9(out,false):null;}"
         "g.__pcoreFragmentQuery16=fragmentQuery9;"
         "function docQuery9(selector,all){var s=trim9(selector);var root=doc.documentElement;var out=[];"
-        "var rest;var i;var scoped;var transient;var fastId;"
+        "var rest;var i;var scoped;var transient;var fastId;var fast;"
         "if(root===null){return all?list9(out,false):null;}"
+        "fast=nativeQuery9(root,s,all,false,true);if(fast!==undefined){return fast;}"
         "if(s===''){return all?list9(out,false):null;}"
         "if(s.toLowerCase()===':root'){if(all){out.push(root);return list9(out,false);}return root;}"
         "transient=g.__pcoreEventTargetTransient;"
@@ -8845,6 +8864,10 @@ typedef struct p_browser_script_dom_relation_binding {
     PBrowserScriptDomRelationCallbacks callbacks;
 } p_browser_script_dom_relation_binding;
 
+typedef struct p_browser_script_dom_query_binding {
+    PBrowserDomQueryCallbacks callbacks;
+} p_browser_script_dom_query_binding;
+
 typedef struct p_browser_script_dom_write_binding {
     struct p_browser_script_session *session;
     void *pw;
@@ -9093,6 +9116,7 @@ typedef struct p_browser_script_session {
     p_browser_script_interaction_binding *interaction_element;
     p_browser_script_focus_request_binding *focus_request;
     p_browser_script_dom_relation_binding *dom_relation;
+    p_browser_script_dom_query_binding *dom_query;
     p_browser_script_dom_write_binding *dom_write;
     p_browser_script_dom_mutation_binding *dom_mutation;
     p_browser_script_content_editable_binding *content_editable;
@@ -10432,6 +10456,87 @@ static int p_browser_script_relation_is_count(unsigned int relation)
             relation == PBROWSER_SCRIPT_NODE_RELATION_LAYOUT_SCROLLABLE_Y ||
             relation == PBROWSER_SCRIPT_NODE_RELATION_LAYOUT_CLIENT_X ||
             relation == PBROWSER_SCRIPT_NODE_RELATION_LAYOUT_CLIENT_Y;
+}
+
+static int p_browser_script_selector_looks_simple(const char *s, int len)
+{
+    int start = 0;
+    int end = len;
+    int i;
+
+    if (s == NULL || len <= 0 || len > 256) {
+        return 0;
+    }
+    while (start < end && (s[start] == ' ' || s[start] == '\t' ||
+            s[start] == '\r' || s[start] == '\n' ||
+            s[start] == '\f' || s[start] == '\v')) {
+        start++;
+    }
+    while (end > start && (s[end - 1] == ' ' || s[end - 1] == '\t' ||
+            s[end - 1] == '\r' || s[end - 1] == '\n' ||
+            s[end - 1] == '\f' || s[end - 1] == '\v')) {
+        end--;
+    }
+    if (start == end) {
+        return 0;
+    }
+    for (i = start; i < end; i++) {
+        unsigned char c = (unsigned char) s[i];
+        if (c == ' ' || c == '\t' || c == '\r' || c == '\n' ||
+                c == '\f' || c == '\v' || c == ',' || c == '>' ||
+                c == '+' || c == '~' || c == '[' || c == ']' ||
+                c == ':' || c == '\\' || c == '"' || c == '\'' ||
+                c == '(' || c == ')') {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static int p_browser_script_dom_query_simple(void *pw,
+        const PScriptTypedValue *args, int count, PScriptTypedResult *out)
+{
+    p_browser_script_dom_query_binding *binding;
+    const char *root;
+    const char *selector;
+    int first_only;
+    int bytes;
+    int rc;
+
+    binding = (p_browser_script_dom_query_binding *) pw;
+    root = p_browser_script_typed_string(args, count, 0);
+    selector = p_browser_script_typed_string(args, count, 1);
+    out->value.type = PSCRIPT_TYPED_NULL;
+    if (binding == NULL || count != 3 || root == NULL || selector == NULL ||
+            args[2].type != PSCRIPT_TYPED_INT ||
+            (args[2].integer != 0 && args[2].integer != 1) ||
+            args[1].length > 256 || args[0].length != (int) strlen(root) ||
+            args[1].length != (int) strlen(selector)) return 0;
+    /* Reject obviously complex selectors before allocating any JS heap buffer. */
+    if (!p_browser_script_selector_looks_simple(selector, args[1].length)) {
+        return 0;
+    }
+    first_only = args[2].integer;
+    /* Tiered buffer sizing: first_only uses the 256B stack buffer first (0 heap
+     * allocs); multi-match starts at 4 KiB and grows to 64 KiB only on rc==3. */
+    if (!first_only && p_browser_script_typed_capacity(out, 4096)) {
+        return 0;
+    }
+    bytes = 0;
+    rc = binding->callbacks.query_simple(binding->callbacks.pw, root, selector,
+            first_only, out->buffer, out->capacity, &bytes);
+    if (rc == 3 && out->capacity <= PBROWSER_SCRIPT_TEXT_MAX_BYTES) {
+        if (p_browser_script_typed_capacity(out, PBROWSER_SCRIPT_TEXT_MAX_BYTES)) {
+            return 0;
+        }
+        bytes = 0;
+        rc = binding->callbacks.query_simple(binding->callbacks.pw, root,
+                selector, first_only, out->buffer, out->capacity, &bytes);
+    }
+    if (rc != 0 || bytes < 0 || bytes > PBROWSER_SCRIPT_TEXT_MAX_BYTES ||
+            bytes >= out->capacity || out->buffer[bytes] != '\0' ||
+            memchr(out->buffer, '\0', (size_t) bytes) != NULL) return 0;
+    return p_browser_script_typed_text(out, bytes);
 }
 
 static int p_browser_script_dom_get_relation(void *pw,
@@ -12611,6 +12716,7 @@ PBROWSER_API HANDLE PBrowser_ScriptSessionCreateEx(unsigned long budget_ms,
     session->interaction_element = NULL;
     session->focus_request = NULL;
     session->dom_relation = NULL;
+    session->dom_query = NULL;
     session->dom_write = NULL;
     session->dom_mutation = NULL;
     session->content_editable = NULL;
@@ -12699,6 +12805,12 @@ PBROWSER_API void PBrowser_ScriptSessionDestroy(HANDLE hSession)
                 "__pcoreFocus", -1);
         free(session->focus_request);
         session->focus_request = NULL;
+    }
+    if (session->dom_query != NULL) {
+        PScript_UnregisterGlobalJsonFunction(session->runtime,
+                "__pcoreQuerySimple", -1);
+        free(session->dom_query);
+        session->dom_query = NULL;
     }
     if (session->dom_relation != NULL) {
         PScript_UnregisterGlobalJsonFunction(session->runtime,
@@ -13688,6 +13800,29 @@ PBROWSER_API int PBrowser_ScriptSessionDispatchFocusRequestEx(HANDLE hSession,
     rc = session->focus_request->callbacks_ex.request_focus(
             session->focus_request->callbacks_ex.pw, info, out_result);
     return rc < 0 ? PSCRIPT_ERROR_NATIVE : PSCRIPT_OK;
+}
+
+PBROWSER_API int PBrowser_ScriptSessionRegisterDomQueryCallback(
+        HANDLE hSession, const PBrowserDomQueryCallbacks *callbacks)
+{
+    p_browser_script_session *session;
+    p_browser_script_dom_query_binding *binding;
+    int rc;
+
+    session = p_script_session(hSession);
+    if (!p_script_session_valid(session) || callbacks == NULL ||
+            callbacks->size < sizeof(*callbacks) ||
+            callbacks->version != PBROWSER_DOM_QUERY_VERSION ||
+            callbacks->query_simple == NULL) return PSCRIPT_ERROR_ARGUMENT;
+    if (session->dom_query != NULL) return PSCRIPT_ERROR_GLOBAL;
+    binding = (p_browser_script_dom_query_binding *) malloc(sizeof(*binding));
+    if (binding == NULL) return PSCRIPT_ERROR_FATAL;
+    memcpy(&binding->callbacks, callbacks, sizeof(*callbacks));
+    rc = PScript_RegisterTypedNative(session->runtime, "__pcoreQuerySimple", -1,
+            PSCRIPT_TYPED_NATIVE_VERSION, p_browser_script_dom_query_simple, binding);
+    if (rc != PSCRIPT_OK) { free(binding); return rc; }
+    session->dom_query = binding;
+    return PSCRIPT_OK;
 }
 
 PBROWSER_API int PBrowser_ScriptSessionRegisterDomRelationCallbacks(

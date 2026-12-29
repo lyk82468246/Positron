@@ -1896,10 +1896,22 @@ static int app_script_cookie_write(void *user_data, const char *value,
             value, bytes) == PHTTP_COOKIE_OK ? 0 : 1;
 }
 
+static int app_script_query_simple(void *pw, const char *root_id,
+        const char *selector, int first_only, char *out_ids,
+        int out_capacity, int *out_bytes)
+{
+    AppScriptContext *context;
+
+    context = (AppScriptContext *) pw;
+    return PCore_QuerySimpleSelector(context->document, PCORE_SIMPLE_QUERY_VERSION,
+            root_id, selector, first_only, out_ids, out_capacity, out_bytes);
+}
+
 static int app_script_register_callbacks(AppScriptContext *context)
 {
     PBrowserScriptDomReadCallbacksEx dom_read;
     PBrowserScriptDomRelationCallbacks relation;
+    PBrowserDomQueryCallbacks query;
     PBrowserScriptDomWriteCallbacksEx13 write;
     PBrowserScriptContentEditableCallbacks content_editable;
     PBrowserScriptContentEditableSelectionCallbacks content_selection;
@@ -1941,6 +1953,11 @@ static int app_script_register_callbacks(AppScriptContext *context)
     dom_read.get_document_title = app_script_get_document_title;
     memset(&relation, 0, sizeof(relation));
     relation.size = sizeof(relation);
+    memset(&query, 0, sizeof(query));
+    query.size = sizeof(query);
+    query.version = PBROWSER_DOM_QUERY_VERSION;
+    query.pw = context;
+    query.query_simple = app_script_query_simple;
     relation.pw = context;
     relation.get_relation = app_script_get_relation;
     memset(&write, 0, sizeof(write));
@@ -2114,6 +2131,8 @@ static int app_script_register_callbacks(AppScriptContext *context)
             &dom_read) != PSCRIPT_OK ||
             PBrowser_ScriptSessionRegisterDomRelationCallbacks(
             context->session, &relation) != PSCRIPT_OK ||
+            PBrowser_ScriptSessionRegisterDomQueryCallback(context->session,
+            &query) != PSCRIPT_OK ||
             PBrowser_ScriptSessionRegisterDomWriteCallbacksEx13(context->session,
             &write) != PSCRIPT_OK ||
             PBrowser_ScriptSessionRegisterContentEditableCallbacks(

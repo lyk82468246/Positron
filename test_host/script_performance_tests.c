@@ -143,6 +143,8 @@ typedef struct batch_b_dom_fixture {
     int texts;
     int relations;
     int fail;
+    int queries;
+    int query_fail;
 } batch_b_dom_fixture;
 
 static int batch_b_has(void *pw, const char *id)
@@ -340,6 +342,258 @@ static BOOL batch_b_dom_contract(void (*progress)(const char *))
     }
     PBrowser_ScriptSessionDestroy(session);
     PCore_FreeDocument(f.doc);
+    return ok;
+}
+
+static int batch_d_query(void *pw, const char *root, const char *selector,
+        int first, char *out, int cap, int *bytes)
+{
+    batch_b_dom_fixture *f;
+
+    f = (batch_b_dom_fixture *) pw;
+    f->queries++;
+    if (f->query_fail) { if (cap > 0) out[0] = '\0'; *bytes = 0; return f->query_fail; }
+    return PCore_QuerySimpleSelector(f->doc, PCORE_SIMPLE_QUERY_VERSION,
+            root, selector, first, out, cap, bytes);
+}
+
+static int batch_d_remove(void *pw, const char *parent, const char *child)
+{
+    return PCore_NodeRemoveChildById(((batch_b_dom_fixture *) pw)->doc,
+            parent, child) == 0 ? 1 : -1;
+}
+
+/* This fixture admits only element creation and innerHTML writes. All other
+ * required Ex11 slots fail closed; Browser still owns request parsing. */
+static int batch_d_unused_text(void *pw, const char *id, const char *text)
+{ (void) pw; (void) id; (void) text; return 0; }
+static int batch_d_unused_child(void *pw, const char *id, unsigned int index,
+        const char *text)
+{ (void) pw; (void) id; (void) index; (void) text; return 0; }
+static int batch_d_unused_data(void *pw, const char *id, unsigned int index,
+        unsigned int type, const char *text)
+{ (void) pw; (void) id; (void) index; (void) type; (void) text; return 0; }
+static int batch_d_unused_split(void *pw, const char *id, unsigned int index,
+        unsigned int offset)
+{ (void) pw; (void) id; (void) index; (void) offset; return 0; }
+static int batch_d_unused_normalize(void *pw, const char *id)
+{ (void) pw; (void) id; return 0; }
+static int batch_d_unused_list(void *pw, const char *id, unsigned int index,
+        const char *const *texts, unsigned int count)
+{ (void) pw; (void) id; (void) index; (void) texts; (void) count; return 0; }
+static int batch_d_inner_html(void *pw, const char *id, const char *html)
+{
+    return PCore_NodeSetInnerHTMLById(((batch_b_dom_fixture *) pw)->doc,
+            id, html) == 0 ? 1 : -1;
+}
+static int batch_d_create(void *pw, const char *parent, const char *tag,
+        const char *id, unsigned int index)
+{
+    return PCore_NodeCreateElementChildAtById(((batch_b_dom_fixture *) pw)->doc,
+            parent, tag, id, index) == 0 ? 1 : -1;
+}
+
+static BOOL batch_d_contract(void (*progress)(const char *))
+{
+    static const char html[] = "<html><head></head><body><div id='r' class='one'>"
+            "<span id='dup' class='one two'></span><span id='dup' class='one'></span>"
+            "<em id='leaf' class='two\tthree'></em></div><p id='outside' class='one'></p>"
+            "</body></html>";
+    static const char parity[] =
+            "var ck=function(v){if(!v){throw Error('Batch D parity');}};"
+            "var r=document.getElementById('r');var nativeQuery=__pcoreQuerySimple;"
+            "function compare(owner,s){var a=owner.querySelectorAll(s),first=owner.querySelector(s);"
+            "__pcoreQuerySimple=undefined;var b=owner.querySelectorAll(s),f=owner.querySelector(s);"
+            "__pcoreQuerySimple=nativeQuery;if(a.length!==b.length||first!==f){throw Error('Batch D '+s+' '+a.length+'/'+b.length);}"
+            "for(var i=0;i<a.length;i++){ck(a[i]===b[i]);}ck(a.item(a.length)===null);}"
+            "['*','SPAN','#dup','.one','.one.two','span#dup','SPAN.one.two',"
+            "'span#dup.one','#dup.two',' .two ','span > em','div span',"
+            "'span,em','[id]','span:first-child',':scope','span+span'].forEach(function(s){"
+            "compare(document,s);compare(r,s);});"
+            "ck(document.querySelectorAll('#dup').length===2);"
+            "ck(r.querySelectorAll('#r').length===0);"
+            "ck(document.querySelectorAll('html').length===1);true;";
+    static const char *unsupported[] = { "", "div span", "div,span", "div>span",
+            "div+span", "div~span", "[id]", "div:root", "a\\b", "'a'", "\"a\"" };
+    batch_b_dom_fixture f;
+    PBrowserScriptDomReadCallbacks read;
+    PBrowserScriptDomAttributeCallbacks attr;
+    PBrowserScriptDomRelationCallbacks relation;
+    PBrowserScriptDomMutationCallbacks mutation;
+    PBrowserScriptDomWriteCallbacksEx11 write;
+    PBrowserDomQueryCallbacks query;
+    HANDLE session;
+    HANDLE other;
+    char out[1024];
+    char long_selector[258];
+    char *deep;
+    char *many;
+    int bytes;
+    int i;
+    int length;
+    int stage;
+    BOOL ok;
+
+    memset(&f, 0, sizeof(f));
+    f.doc = PCore_ParseHTML(html, sizeof(html) - 1);
+    session = PBrowser_ScriptSessionCreate(10000);
+    memset(&read, 0, sizeof(read)); read.size = sizeof(read); read.pw = &f;
+    read.has_element = batch_b_has; read.get_text = batch_b_text;
+    memset(&attr, 0, sizeof(attr)); attr.size = sizeof(attr); attr.pw = &f;
+    attr.get_attribute = batch_b_attribute; attr.set_attribute = batch_b_set;
+    attr.remove_attribute = batch_b_remove;
+    memset(&relation, 0, sizeof(relation)); relation.size = sizeof(relation);
+    relation.pw = &f; relation.get_relation = batch_b_relation;
+    memset(&mutation, 0, sizeof(mutation)); mutation.size = sizeof(mutation);
+    mutation.pw = &f; mutation.remove_child = batch_d_remove;
+    memset(&write, 0, sizeof(write)); write.size = sizeof(write); write.pw = &f;
+    write.set_text = batch_d_unused_text;
+    write.set_child_text = batch_d_unused_child;
+    write.set_character_data_child = batch_d_unused_data;
+    write.split_text_child = batch_d_unused_split;
+    write.replace_whole_text_child = batch_d_unused_child;
+    write.normalize_child_text = batch_d_unused_normalize;
+    write.insert_text_child = batch_d_unused_child;
+    write.insert_text_child_list = batch_d_unused_list;
+    write.set_inner_html = batch_d_inner_html;
+    write.insert_adjacent_html = batch_d_unused_child;
+    write.set_outer_html = batch_d_unused_text;
+    write.create_element_child_at = batch_d_create;
+    memset(&query, 0, sizeof(query)); query.size = sizeof(query);
+    query.version = PBROWSER_DOM_QUERY_VERSION; query.pw = &f;
+    query.query_simple = batch_d_query;
+    stage = 1;
+    ok = f.doc != NULL && session != NULL;
+    if (ok) ok = PCore_QuerySimpleSelector(f.doc, 1, NULL, "#dup", 0,
+            out, sizeof(out), &bytes) == 0 && strcmp(out, "dup\ndup") == 0 && bytes == 7 &&
+            PCore_QuerySimpleSelector(f.doc, 1, "r", "#r", 0,
+            out, sizeof(out), &bytes) == 0 && bytes == 0 &&
+            PCore_QuerySimpleSelector(f.doc, 1, NULL, "html", 1,
+            out, sizeof(out), &bytes) == 0 && strcmp(out, PCORE_DOCUMENT_ELEMENT_TOKEN) == 0;
+    for (i = 0; ok && i < (int) (sizeof(unsupported) / sizeof(unsupported[0])); i++) {
+        ok = PCore_QuerySimpleSelector(f.doc, 1, NULL, unsupported[i], 0,
+                out, sizeof(out), &bytes) == 2 && bytes == 0 && out[0] == '\0';
+    }
+    memset(long_selector, 'a', 257); long_selector[257] = '\0';
+    if (ok) ok = PCore_QuerySimpleSelector(f.doc, 1, NULL, long_selector, 0,
+            out, sizeof(out), &bytes) == 2 &&
+            PCore_QuerySimpleSelector(f.doc, 1, NULL, "#dup", 0, out, 4, &bytes) == 3 &&
+            bytes == 0 && out[0] == '\0' &&
+            PCore_QuerySimpleSelector(f.doc, 2, NULL, "*", 0, out, sizeof(out), &bytes) == 1;
+    if (ok) stage = 2;
+    query.version = 2;
+    if (ok) ok = PBrowser_ScriptSessionRegisterDomQueryCallback(session, &query) == PSCRIPT_ERROR_ARGUMENT;
+    query.version = 1; query.size--;
+    if (ok) ok = PBrowser_ScriptSessionRegisterDomQueryCallback(session, &query) == PSCRIPT_ERROR_ARGUMENT;
+    query.size = sizeof(query);
+    if (ok) ok = PBrowser_ScriptSessionRegisterDomReadCallbacks(session, &read) == PSCRIPT_OK &&
+            PBrowser_ScriptSessionRegisterDomAttributeCallbacks(session, &attr) == PSCRIPT_OK &&
+            PBrowser_ScriptSessionRegisterDomRelationCallbacks(session, &relation) == PSCRIPT_OK &&
+            PBrowser_ScriptSessionRegisterDomMutationCallbacks(session, &mutation) == PSCRIPT_OK &&
+            PBrowser_ScriptSessionRegisterDomWriteCallbacksEx11(session, &write) == PSCRIPT_OK &&
+            PBrowser_ScriptSessionRegisterDomQueryCallback(session, &query) == PSCRIPT_OK &&
+            PBrowser_ScriptSessionRegisterDomQueryCallback(session, &query) == PSCRIPT_ERROR_GLOBAL &&
+            PBrowser_ScriptSessionEvaluateBootstrap(session) == PSCRIPT_OK;
+    if (ok) stage = 3;
+    if (ok) ok = PBrowser_ScriptSessionEvaluate(session, parity, sizeof(parity) - 1) == PSCRIPT_OK;
+    if (ok) stage = 4;
+    f.attributes = 0; f.relations = 0; f.queries = 0;
+    if (ok) ok = PBrowser_ScriptSessionEvaluate(session,
+            "ck(r.querySelectorAll('#dup').length===2);true;", -1) == PSCRIPT_OK &&
+            f.queries == 1 && f.attributes == 0 && f.relations == 0;
+    /* Non-id attribute/class mutations keep native fast path live & exact;
+     * complex selectors short-circuit before calling query_simple. */
+    f.attributes = 0; f.relations = 0; f.queries = 0;
+    if (ok) ok = PBrowser_ScriptSessionEvaluate(session,
+            "var lf=document.getElementById('leaf');"
+            "lf.setAttribute('class','livecls');lf.setAttribute('data-x','1');"
+            "ck(r.querySelector('.livecls')===lf);"
+            "ck(r.querySelectorAll('.livecls').length===1);"
+            "lf.removeAttribute('class');"
+            "ck(r.querySelector('.livecls')===null);"
+            "ck(r.querySelector('em[data-x=\"1\"]')===lf);true;", -1) == PSCRIPT_OK &&
+            f.queries == 3;
+    for (i = 2; ok && i <= 3; i++) {
+        f.query_fail = i;
+        ok = PBrowser_ScriptSessionEvaluate(session,
+                "ck(r.querySelectorAll('span.one').length===2);true;", -1) == PSCRIPT_OK;
+    }
+    f.query_fail = 0;
+    if (ok) stage = 5;
+    if (ok) ok = PBrowser_ScriptSessionEvaluate(session,
+            "var leaf=document.getElementById('leaf');r.removeChild(leaf);"
+            "ck(r.querySelectorAll('em').length===0);compare(r,'*');"
+            "var e=document.createElement('div');e.id='jsOnly';e.className='one';"
+            "ck(e.matches('div.one'));compare(e,'*');"
+            "ck(document.querySelector('#jsOnly')===null);"
+            "r.appendChild(e);ck(document.querySelector('#jsOnly')===e);compare(r,'div.one');"
+            "var inserted=document.createElement('span');inserted.id='inserted';"
+            "r.insertBefore(inserted,e);compare(r,'span');ck(r.querySelector('#inserted')===inserted);"
+            "r.removeChild(e);ck(document.querySelector('#jsOnly')===null);compare(e,'*');"
+            "r.innerHTML='<b id=\"replacement\" class=\"fresh\"></b>';"
+            "ck(r.querySelector('.fresh').id==='replacement');compare(r,'*');true;", -1) == PSCRIPT_OK;
+    f.queries = 0;
+    if (ok) ok = PBrowser_ScriptSessionEvaluate(session,
+            "compare(document,'.one');compare(r,'span');true;", -1) == PSCRIPT_OK && f.queries == 0;
+    if (ok) stage = 6;
+    other = PCore_ParseHTML("<html><body><p id='line\nbreak'></p></body></html>", 0);
+    if (ok) ok = other != NULL &&
+            PCore_QuerySimpleSelector(other, 1, NULL, "p", 0, out, sizeof(out), &bytes) == 2 &&
+            bytes == 0 && out[0] == '\0';
+    PCore_FreeDocument(other);
+    other = PCore_ParseHTML("<html id='authorRoot'><body id='authorBody'>"
+            "<div id='u' class='one\ttwo'></div></body></html>", 0);
+    if (ok) ok = other != NULL && PCore_QuerySimpleSelector(other, 1,
+            PCORE_DOCUMENT_ELEMENT_TOKEN, "div#u.one.two", 0,
+            out, sizeof(out), &bytes) == 0 && strcmp(out, "u") == 0 &&
+            PCore_QuerySimpleSelector(other, 1, PCORE_DOCUMENT_BODY_TOKEN,
+            ".one.two", 0, out, sizeof(out), &bytes) == 0 && strcmp(out, "u") == 0 &&
+            PCore_QuerySimpleSelector(other, 1, NULL, "html", 0,
+            out, sizeof(out), &bytes) == 2;
+    PCore_FreeDocument(other);
+    other = PCore_ParseHTML("<html><body><div></div></body></html>", 0);
+    if (ok) ok = other != NULL && PCore_QuerySimpleSelector(other, 1, NULL,
+            "*", 0, out, sizeof(out), &bytes) == 2 && bytes == 0;
+    PCore_FreeDocument(other);
+    other = PCore_ParseHTML("<html><body><i id='space' class='one\xc2\xa0two'></i></body></html>", 0);
+    if (ok) ok = other != NULL && PCore_QuerySimpleSelector(other, 1, NULL,
+            ".one", 0, out, sizeof(out), &bytes) == 2 && bytes == 0;
+    PCore_FreeDocument(other);
+    if (ok) stage = 7;
+    deep = (char *) malloc(20000); many = (char *) malloc(100000);
+    if (ok) ok = deep != NULL && many != NULL;
+    if (ok) {
+        length = 0;
+        for (i = 0; i < 260; i++) { memcpy(deep + length, "<div id='d'>", 12); length += 12; }
+        for (i = 0; i < 260; i++) { memcpy(deep + length, "</div>", 6); length += 6; }
+        other = PCore_ParseHTML(deep, length);
+        ok = other != NULL && PCore_QuerySimpleSelector(other, 1, NULL,
+                "#absent", 0, out, sizeof(out), &bytes) == 3 && bytes == 0;
+        PCore_FreeDocument(other);
+        length = 0;
+        memset(long_selector, 'x', 129); long_selector[0] = '#'; long_selector[129] = '\0';
+        for (i = 0; i < 600; i++) {
+            memcpy(many + length, "<i id='", 7); length += 7;
+            memcpy(many + length, long_selector + 1, 128); length += 128;
+            memcpy(many + length, "'></i>", 6); length += 6;
+        }
+        other = PCore_ParseHTML(many, length);
+        ok = ok && other != NULL && PCore_QuerySimpleSelector(other, 1, NULL,
+                long_selector, 0, many, 100000, &bytes) == 3 && bytes == 0 && many[0] == '\0';
+        PCore_FreeDocument(other);
+        length = 0;
+        for (i = 0; i < 4097; i++) { memcpy(many + length, "<i id='m'></i>", 14); length += 14; }
+        other = PCore_ParseHTML(many, length);
+        ok = ok && other != NULL && PCore_QuerySimpleSelector(other, 1, NULL,
+                "#m", 0, many, 100000, &bytes) == 3 && bytes == 0 && many[0] == '\0';
+        PCore_FreeDocument(other);
+    }
+    free(deep); free(many);
+    if (!ok && progress != NULL) {
+        _snprintf(out, sizeof(out) - 1, "Batch D stage=%d: %s", stage,
+                PBrowser_ScriptSessionGetError(session)); out[sizeof(out) - 1] = '\0'; progress(out);
+    }
+    PBrowser_ScriptSessionDestroy(session); PCore_FreeDocument(f.doc);
     return ok;
 }
 
@@ -561,6 +815,10 @@ BOOL test1388_script_bytecode_cache_contract(void (*progress)(const char *),
     if (ok) {
         phase = "batch-b-dom-bridge";
         ok = batch_b_dom_contract(progress);
+    }
+    if (ok) {
+        phase = "batch-d-simple-query";
+        ok = batch_d_contract(progress);
     }
 
     /* 1. Exact source match: identical length, identical 16-byte head and tail,

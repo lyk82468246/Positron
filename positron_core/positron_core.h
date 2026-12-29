@@ -1021,6 +1021,19 @@ PCORE_API int PCore_FormControlRemoveAttributeByIndex(HANDLE hDoc,
 PCORE_API int PCore_NodeRelationById(HANDLE hDoc, const char *element_id,
         unsigned int relation, unsigned int index, char *out_value,
         int value_capacity, int *out_bytes, int *out_number);
+/* Version 1 bounded single-compound query. Root is excluded when nonempty;
+ * otherwise includes the document element. Output is newline-separated canonical
+ * relationship IDs, NUL terminated (out_bytes excludes NUL). No partial output.
+ * Returns 0 success, 1 invalid arguments, 2 unsupported/unrepresentable,
+ * 3 capacity/allocation failure. No probe/truncation contract. */
+#define PCORE_SIMPLE_QUERY_VERSION 1UL
+#define PCORE_SIMPLE_QUERY_MAX_DEPTH 256
+#define PCORE_SIMPLE_QUERY_MAX_NODES 65536
+#define PCORE_SIMPLE_QUERY_MAX_MATCHES 4096
+#define PCORE_SIMPLE_QUERY_MAX_BYTES 65535
+PCORE_API int PCore_QuerySimpleSelector(HANDLE hDoc, unsigned long version,
+        const char *root_id, const char *selector, int first_only,
+        char *out_ids, int out_capacity, int *out_bytes);
 /* Set one element's retained CSS overflow position and return the actual
  * clamped CSS-pixel position. The element must have a laid-out box; elements
  * without a retained scrollbar are valid no-ops and return zero offsets.

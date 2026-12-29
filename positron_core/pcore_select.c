@@ -6759,6 +6759,315 @@ static int pcore_relation_copy_element_id(dom_node *node, char *value,
     return 0;
 }
 
+typedef struct pcore_simple_query {
+    char text[257];
+    char *tag;
+    char *id;
+    char *classes[128];
+    int count;
+} pcore_simple_query;
+
+static int pcore_simple_space(unsigned char c)
+{
+    return c == ' ' || c == '\t' || c == '\r' || c == '\n' ||
+            c == '\f' || c == '\v';
+}
+
+static int pcore_simple_parse(const char *s, pcore_simple_query *q)
+{
+    int n;
+    int start;
+    int end;
+    int i;
+    char kind;
+    char *p;
+
+    memset(q, 0, sizeof(*q));
+    for (n = 0; n <= 256 && s[n] != '\0'; n++) {}
+    if (n == 0 || n > 256) return 2;
+    start = 0; end = n;
+    while (start < end && pcore_simple_space((unsigned char) s[start])) start++;
+    while (end > start && pcore_simple_space((unsigned char) s[end - 1])) end--;
+    if (start == end) return 2;
+    for (i = start; i < end; i++) {
+        if (pcore_simple_space((unsigned char) s[i]) ||
+                strchr(",>+~[]:\\\"'()", s[i]) != NULL) return 2;
+    }
+    memcpy(q->text, s + start, (size_t) (end - start));
+    p = q->text;
+    if (*p != '#' && *p != '.') {
+        q->tag = p;
+        while (*p && *p != '#' && *p != '.') p++;
+    }
+    while (*p) {
+        kind = *p; *p++ = '\0';
+        if (*p == '\0' || *p == '#' || *p == '.') return 2;
+        if (kind == '#') {
+            if (q->id != NULL || q->count != 0) return 2;
+            q->id = p;
+        } else {
+            if (q->count >= 128) return 2;
+            q->classes[q->count++] = p;
+        }
+        while (*p && *p != '#' && *p != '.') p++;
+    }
+    if (q->tag != NULL && strchr(q->tag, '*') != NULL &&
+            strcmp(q->tag, "*") != 0) return 2;
+    if (q->tag != NULL) {
+        for (p = q->tag; *p; p++) {
+            /* JS lowercases non-ASCII tags beyond the native ASCII contract. */
+            if ((unsigned char) *p >= 128) return 2;
+        }
+    }
+    return 0;
+}
+
+/* The existing JS matcher uses /\s+/, which also splits non-HTML whitespace.
+ * Cached HTML class tokens containing these bytes must stay on that walker. */
+static int pcore_simple_js_class_space(const char *s, size_t n)
+{
+    size_t i;
+    unsigned char a;
+    unsigned char b;
+    unsigned char c;
+
+    for (i = 0; i < n; i++) {
+        a = (unsigned char) s[i];
+        if (a == 11) return 1;
+        if (i + 1 < n && a == 0xc2 && (unsigned char) s[i + 1] == 0xa0) return 1;
+        if (i + 2 >= n) continue;
+        b = (unsigned char) s[i + 1]; c = (unsigned char) s[i + 2];
+        if ((a == 0xe1 && ((b == 0x9a && c == 0x80) || (b == 0xa0 && c == 0x8e))) ||
+                (a == 0xe2 && ((b == 0x80 && ((c >= 0x80 && c <= 0x8a) ||
+                c == 0xa8 || c == 0xa9 || c == 0xaf)) || (b == 0x81 && c == 0x9f))) ||
+                (a == 0xe3 && b == 0x80 && c == 0x80) ||
+                (a == 0xef && b == 0xbb && c == 0xbf)) return 1;
+    }
+    return 0;
+}
+
+static int pcore_simple_match(dom_node *node, pcore_simple_query *q)
+{
+    dom_string *value;
+    lwc_string **classes;
+    uint32_t count;
+    uint32_t j;
+    size_t i;
+    size_t length;
+    unsigned char a;
+    unsigned char b;
+    int match;
+    int found;
+    int k;
+
+    if (q->tag != NULL && strcmp(q->tag, "*") != 0) {
+        value = NULL;
+        if (dom_node_get_node_name(node, &value) != DOM_NO_ERR ||
+                value == NULL) return -1;
+        length = strlen(q->tag);
+        match = dom_string_byte_length(value) == length;
+        for (i = 0; match && i < length; i++) {
+            a = (unsigned char) dom_string_data(value)[i];
+            b = (unsigned char) q->tag[i];
+            if (a >= 'A' && a <= 'Z') a += 'a' - 'A';
+            if (b >= 'A' && b <= 'Z') b += 'a' - 'A';
+            if (a != b) match = 0;
+        }
+        dom_string_unref(value);
+        if (!match) return 0;
+    }
+    if (q->id != NULL) {
+        value = NULL;
+        if (dom_html_element_get_id(node, &value) != DOM_NO_ERR) return -1;
+        match = value != NULL && dom_string_byte_length(value) == strlen(q->id) &&
+                memcmp(dom_string_data(value), q->id, strlen(q->id)) == 0;
+        if (value != NULL) dom_string_unref(value);
+        if (!match) return 0;
+    }
+    if (q->count == 0) return 1;
+    classes = NULL; count = 0;
+    if (dom_element_get_classes(node, &classes, &count) != DOM_NO_ERR) return -1;
+    match = 1;
+    for (j = 0; j < count; j++) {
+        if (pcore_simple_js_class_space(lwc_string_data(classes[j]),
+                lwc_string_length(classes[j]))) match = -2;
+    }
+    for (k = 0; match == 1 && k < q->count; k++) {
+        found = 0; length = strlen(q->classes[k]);
+        for (j = 0; j < count; j++) {
+            if (lwc_string_length(classes[j]) == length &&
+                    memcmp(lwc_string_data(classes[j]), q->classes[k], length) == 0) {
+                found = 1; break;
+            }
+        }
+        if (!found) match = 0;
+    }
+    for (j = 0; j < count; j++) lwc_string_unref(classes[j]);
+    return match;
+}
+
+typedef struct pcore_query_frame {
+    dom_node *node;
+    dom_node *next;
+    int entered;
+} pcore_query_frame;
+
+PCORE_API int PCore_QuerySimpleSelector(HANDLE hDoc, unsigned long version,
+        const char *root_id, const char *selector, int first_only,
+        char *out_ids, int out_capacity, int *out_bytes)
+{
+    pcore_simple_query query;
+    pcore_query_frame *stack;
+    pcore_query_frame *grown;
+    unsigned long *seen;
+    unsigned long hash;
+    unsigned int slot;
+    int identity_sensitive;
+    dom_element *root;
+    dom_node *child;
+    dom_node *sibling;
+    dom_string *author_id;
+    dom_node_type type;
+    char identity[256];
+    const char *structural;
+    int structural_root;
+    int depth;
+    int capacity;
+    int scope;
+    int scoped;
+    int visited;
+    int matches;
+    int bytes;
+    int length;
+    int rc;
+    int match;
+
+    if (out_bytes != NULL) *out_bytes = 0;
+    if (out_ids != NULL && out_capacity > 0) out_ids[0] = '\0';
+    if (hDoc == NULL || version != PCORE_SIMPLE_QUERY_VERSION || selector == NULL ||
+            out_ids == NULL || out_capacity <= 0 || out_bytes == NULL ||
+            (first_only != 0 && first_only != 1)) return 1;
+    rc = pcore_simple_parse(selector, &query);
+    if (rc != 0) return rc;
+    scoped = root_id != NULL && root_id[0] != '\0';
+    structural_root = scoped && (strcmp(root_id, PCORE_DOCUMENT_ELEMENT_TOKEN) == 0 ||
+            strcmp(root_id, PCORE_DOCUMENT_HEAD_TOKEN) == 0 ||
+            strcmp(root_id, PCORE_DOCUMENT_BODY_TOKEN) == 0);
+    root = NULL;
+    if (dom_document_get_document_element((dom_document *) hDoc, &root) != DOM_NO_ERR)
+        return 3;
+    if (root == NULL) return 0;
+    capacity = 16;
+    stack = (pcore_query_frame *) calloc((size_t) capacity, sizeof(*stack));
+    if (stack == NULL) { dom_node_unref(root); return 3; }
+    identity_sensitive = query.count != 0 || (query.tag != NULL &&
+            strcmp(query.tag, "*") != 0);
+    seen = identity_sensitive ? (unsigned long *) calloc(8192, sizeof(*seen)) : NULL;
+    if (identity_sensitive && seen == NULL) {
+        dom_node_unref(root); free(stack); return 3;
+    }
+    depth = 1; stack[0].node = (dom_node *) root;
+    scope = scoped ? 0 : 1;
+    visited = 0; matches = 0; bytes = 0; rc = 0;
+    while (depth > 0) {
+        if (!stack[depth - 1].entered) {
+            stack[depth - 1].entered = 1;
+            if (++visited > PCORE_SIMPLE_QUERY_MAX_NODES || dom_node_get_node_type(stack[depth - 1].node,
+                    &type) != DOM_NO_ERR) { rc = 3; break; }
+            if (type == DOM_ELEMENT_NODE) {
+                length = 0;
+                match = pcore_relation_copy_element_id(stack[depth - 1].node,
+                        identity, sizeof(identity), &length);
+                /* JS identity wrappers read the first node with an author ID.
+                 * A repeated identity can make raw tag/class matching disagree.
+                 * Hash collisions deliberately fall back too; no false success.
+                 * Include nodes before a scoped root, since wrappers are global. */
+                if (seen != NULL && match == 0 && length > 0 &&
+                        length < (int) sizeof(identity)) {
+                    hash = 2166136261UL;
+                    for (match = 0; match < length; match++) {
+                        hash ^= (unsigned char) identity[match]; hash *= 16777619UL;
+                    }
+                    if (hash == 0) hash = 1;
+                    slot = (unsigned int) (hash & 8191UL);
+                    while (seen[slot] != 0 && seen[slot] != hash) slot = (slot + 1) & 8191u;
+                    if (seen[slot] == hash) { rc = 2; break; }
+                    if (visited >= 8192) { rc = 3; break; }
+                    seen[slot] = hash;
+                    match = 0;
+                }
+                structural = NULL;
+                if (structural_root) structural = pcore_document_structural_token(stack[depth - 1].node);
+                if (scope == 0 && ((structural_root && structural != NULL &&
+                        strcmp(structural, root_id) == 0) || (!structural_root && match == 0 &&
+                        length < (int) sizeof(identity) && strcmp(identity, root_id) == 0))) scope = depth;
+                if (scope > 0 && (!scoped || depth > scope)) {
+                    /* Unaddressable nodes cannot be projected by the JS walker.
+                     * Reject rather than invent identities or skip descendants. */
+                    if (match != 0 || length <= 0 || length >= (int) sizeof(identity) ||
+                            memchr(identity, '\n', (size_t) length) != NULL ||
+                            memchr(identity, '\0', (size_t) length) != NULL) { rc = 2; break; }
+                    author_id = NULL;
+                    if (dom_html_element_get_id(stack[depth - 1].node, &author_id) != DOM_NO_ERR) {
+                        rc = 3; break;
+                    }
+                    if (author_id != NULL) {
+                        match = memchr(dom_string_data(author_id), '\0',
+                                dom_string_byte_length(author_id)) != NULL;
+                        dom_string_unref(author_id);
+                        if (match) { rc = 2; break; }
+                    }
+                    match = pcore_simple_match(stack[depth - 1].node, &query);
+                    if (match < 0) { rc = match == -2 ? 2 : 3; break; }
+                    if (match) {
+                        /* docQuery9 returns its structural root wrapper, not
+                         * wrap9(authorId), when the document element matches. */
+                        if (!scoped && depth == 1 &&
+                                strcmp(identity, PCORE_DOCUMENT_ELEMENT_TOKEN) != 0) { rc = 2; break; }
+                        if (++matches > PCORE_SIMPLE_QUERY_MAX_MATCHES ||
+                                bytes + length + (bytes ? 1 : 0) > PCORE_SIMPLE_QUERY_MAX_BYTES ||
+                                bytes + length + (bytes ? 1 : 0) >= out_capacity) { rc = 3; break; }
+                        if (bytes) out_ids[bytes++] = '\n';
+                        memcpy(out_ids + bytes, identity, (size_t) length);
+                        bytes += length; out_ids[bytes] = '\0';
+                        if (first_only) break;
+                    }
+                }
+            }
+            if (dom_node_get_first_child(stack[depth - 1].node,
+                    &stack[depth - 1].next) != DOM_NO_ERR) { rc = 3; break; }
+        }
+        child = stack[depth - 1].next;
+        if (child == NULL) {
+            dom_node_unref(stack[depth - 1].node);
+            stack[depth - 1].node = NULL;
+            if (scoped && depth == scope) { depth--; break; }
+            depth--; continue;
+        }
+        if (depth >= PCORE_SIMPLE_QUERY_MAX_DEPTH) { rc = 3; break; }
+        if (depth == capacity) {
+            grown = (pcore_query_frame *) realloc(stack,
+                    (size_t) (capacity * 2) * sizeof(*stack));
+            if (grown == NULL) { rc = 3; break; }
+            stack = grown; capacity *= 2;
+        }
+        sibling = NULL;
+        if (dom_node_get_next_sibling(child, &sibling) != DOM_NO_ERR) { rc = 3; break; }
+        stack[depth - 1].next = sibling;
+        memset(&stack[depth], 0, sizeof(*stack));
+        stack[depth++].node = child;
+    }
+    while (depth > 0) {
+        depth--;
+        if (stack[depth].next != NULL) dom_node_unref(stack[depth].next);
+        if (stack[depth].node != NULL) dom_node_unref(stack[depth].node);
+    }
+    free(seen); free(stack);
+    if (rc != 0) { out_ids[0] = '\0'; return rc; }
+    *out_bytes = bytes;
+    return 0;
+}
+
 static int pcore_relation_copy_node_name(dom_node *node, char *value,
         int value_capacity, int *out_bytes)
 {

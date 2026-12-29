@@ -28,7 +28,7 @@ extern "C" {
 #  define PBROWSER_API __declspec(dllimport)
 #endif
 
-#define PBROWSER_ABI_VERSION 0x00010008UL
+#define PBROWSER_ABI_VERSION 0x00010009UL
 
 #define PBROWSER_HISTORY_MAX 16
 #define PBROWSER_HISTORY_URL_MAX 2048
@@ -586,6 +586,23 @@ typedef struct PBrowserScriptDomRelationCallbacks {
     void *pw;
     PBrowserScriptGetNodeRelationFn get_relation;
 } PBrowserScriptDomRelationCallbacks;
+
+/* Optional version 1 bounded query adapter. Same statuses, root exclusion and
+ * newline-separated canonical identity contract as PCore_QuerySimpleSelector.
+ * Nonzero status always selects the existing JS walker, never partial results.
+ * Registration copies the callback; pw remains caller-owned until destruction. */
+#define PBROWSER_DOM_QUERY_VERSION 1UL
+typedef int (*PBrowserDomQueryFn)(void *pw, const char *root_id,
+        const char *selector, int first_only, char *out_ids,
+        int out_capacity, int *out_bytes);
+typedef struct PBrowserDomQueryCallbacks {
+    unsigned long size;
+    unsigned long version;
+    void *pw;
+    PBrowserDomQueryFn query_simple;
+} PBrowserDomQueryCallbacks;
+PBROWSER_API int PBrowser_ScriptSessionRegisterDomQueryCallback(
+        HANDLE hSession, const PBrowserDomQueryCallbacks *callbacks);
 
 /* Relationship constants mirror positron_core.h without requiring public
  * browser consumers to include the core header. The three structural tokens
