@@ -2601,6 +2601,104 @@ static void pcore_style_ud_handler(dom_node_operation op, dom_string *key,
     }
 }
 
+#define PCORE_INLINE_CACHE_SLOTS 256
+#define PCORE_INLINE_CACHE_MAX 128
+#define PCORE_INLINE_CACHE_BYTES_MAX (256U * 1024U)
+#define PCORE_INLINE_CACHE_KEY_MAX 2048U
+
+typedef struct pcore_inline_cache_entry {
+    char *key;
+    unsigned int len;
+    unsigned int hash;
+    css_stylesheet *sheet;
+} pcore_inline_cache_entry;
+
+typedef struct pcore_inline_cache {
+    pcore_inline_cache_entry slots[PCORE_INLINE_CACHE_SLOTS];
+    unsigned int count;
+    unsigned int bytes;
+} pcore_inline_cache;
+
+static void pcore_inline_cache_destroy(pcore_inline_cache *cache)
+{
+    unsigned int i;
+    if (cache == NULL) {
+        return;
+    }
+    for (i = 0; i < PCORE_INLINE_CACHE_SLOTS; i++) {
+        if (cache->slots[i].sheet != NULL) {
+            css_stylesheet_destroy(cache->slots[i].sheet);
+            free(cache->slots[i].key);
+        }
+    }
+    free(cache);
+}
+
+/* Exact raw-byte keys are valid only in this pass's fixed resolver/vars
+ * context. Failure to allocate/cache never changes parsing semantics. */
+static css_stylesheet *pcore_inline_cache_parse(pcore_inline_cache *cache,
+        const char *data, unsigned int len, const char *document_url,
+        PCoreResolveUrlFn resolve, void *resolve_pw,
+        const struct pcore_css_doc_vars *doc_vars, int *borrowed)
+{
+    unsigned int hash = 2166136261U;
+    unsigned int i;
+    unsigned int slot = 0;
+    unsigned int charge;
+    pcore_inline_cache_entry *entry = NULL;
+    css_stylesheet *sheet;
+    css_error done;
+    char *key;
+
+    *borrowed = 0;
+    if (cache != NULL && len <= PCORE_INLINE_CACHE_KEY_MAX) {
+        for (i = 0; i < len; i++) {
+            hash = (hash ^ (unsigned char) data[i]) * 16777619U;
+        }
+        slot = hash & (PCORE_INLINE_CACHE_SLOTS - 1U);
+        for (i = 0; i < PCORE_INLINE_CACHE_SLOTS; i++) {
+            entry = &cache->slots[slot];
+            if (entry->sheet == NULL) {
+                break;
+            }
+            if (entry->hash == hash && entry->len == len &&
+                    memcmp(entry->key, data, len) == 0) {
+                *borrowed = 1;
+                return entry->sheet;
+            }
+            slot = (slot + 1U) & (PCORE_INLINE_CACHE_SLOTS - 1U);
+        }
+    }
+    sheet = pcore_parse_inline_css_vars(data, len, document_url, resolve,
+            resolve_pw, doc_vars, &done);
+    if (sheet != NULL && done != CSS_OK) {
+        css_stylesheet_destroy(sheet);
+        sheet = NULL;
+    }
+    if (sheet == NULL || entry == NULL || entry->sheet != NULL ||
+            cache->count >= PCORE_INLINE_CACHE_MAX) {
+        return sheet;
+    }
+    charge = 513U + 3U * len;
+    if (charge > PCORE_INLINE_CACHE_BYTES_MAX - cache->bytes) {
+        return sheet;
+    }
+    key = (char *) malloc((size_t) len + 1U);
+    if (key == NULL) {
+        return sheet;
+    }
+    memcpy(key, data, len);
+    key[len] = '\0';
+    entry->key = key;
+    entry->len = len;
+    entry->hash = hash;
+    entry->sheet = sheet;
+    cache->count++;
+    cache->bytes += charge;
+    *borrowed = 1;
+    return sheet;
+}
+
 /* Style `node` (an element) and its element descendants top-down, composing
  * each selected style with `parent_style` to resolve inheritance. The computed
  * style is attached to the node via user-data. `node` is borrowed. */
@@ -2608,13 +2706,14 @@ static int pcore_style_subtree(css_select_ctx *ctx, pcore_select_pw *pw,
         const css_media *media, dom_node *node,
         const css_computed_style *parent_style, dom_string *style_name,
         const char *document_url, PCoreResolveUrlFn resolve,
-        void *resolve_pw, const struct pcore_css_doc_vars *doc_vars)
+        void *resolve_pw, const struct pcore_css_doc_vars *doc_vars,
+        pcore_inline_cache *inline_cache)
 {
     css_select_results *results = NULL;
     css_computed_style *node_style = NULL;
     css_stylesheet *inline_style = NULL;
     css_computed_style *base;
-    css_error done;
+    int inline_borrowed = 0;
     dom_string *style_value = NULL;
     dom_node *child;
     void *old = NULL;
@@ -2627,15 +2726,11 @@ static int pcore_style_subtree(css_select_ctx *ctx, pcore_select_pw *pw,
         }
     }
     if (style_value != NULL) {
-        inline_style = pcore_parse_inline_css_vars(
+        inline_style = pcore_inline_cache_parse(inline_cache,
                 (const char *) dom_string_data(style_value),
                 (unsigned int) dom_string_byte_length(style_value),
-                document_url, resolve, resolve_pw, doc_vars, &done);
+                document_url, resolve, resolve_pw, doc_vars, &inline_borrowed);
         dom_string_unref(style_value);
-        if (inline_style != NULL && done != CSS_OK) {
-            css_stylesheet_destroy(inline_style);
-            inline_style = NULL;
-        }
         if (inline_style == NULL) {
             return 1;
         }
@@ -2644,12 +2739,12 @@ static int pcore_style_subtree(css_select_ctx *ctx, pcore_select_pw *pw,
     if (css_select_style(ctx, node, &pcore_unit_ctx, media, inline_style,
             &pcore_select_handler, pw, &results) != CSS_OK ||
             results == NULL) {
-        if (inline_style != NULL) {
+        if (inline_style != NULL && !inline_borrowed) {
             css_stylesheet_destroy(inline_style);
         }
         return 1;
     }
-    if (inline_style != NULL) {
+    if (inline_style != NULL && !inline_borrowed) {
         css_stylesheet_destroy(inline_style);
     }
 
@@ -2732,7 +2827,7 @@ static int pcore_style_subtree(css_select_ctx *ctx, pcore_select_pw *pw,
                 type == DOM_ELEMENT_NODE) {
             if (pcore_style_subtree(ctx, pw, media, child, node_style,
                     style_name, document_url, resolve, resolve_pw,
-                    doc_vars) != 0) {
+                    doc_vars, inline_cache) != 0) {
                 dom_node_unref(child);
                 return 1;
             }
@@ -3727,6 +3822,7 @@ PCORE_API int PCore_StyleDocumentEx2(HANDLE hDoc, HANDLE hSheet,
     dom_string        *inline_style_name = NULL;
     void             *old_default = NULL;
     int               rc = 1;
+    pcore_inline_cache *inline_cache = NULL;
 
     memset(&cc, 0, sizeof(cc));
     memset(page_sheets_global, 0, sizeof(page_sheets_global));
@@ -3809,9 +3905,10 @@ PCORE_API int PCore_StyleDocumentEx2(HANDLE hDoc, HANDLE hSheet,
 
     pcore_init_screen_media(&media);
 
+    inline_cache = (pcore_inline_cache *) calloc(1, sizeof(*inline_cache));
     if (pcore_style_subtree(ctx, &pw, &media, root, NULL,
             inline_style_name, document_url, resolve, pw_fetch,
-            cc.doc_vars) != 0) {
+            cc.doc_vars, inline_cache) != 0) {
         goto cleanup;
     }
     if (css_select_default_style(ctx, &pcore_select_handler, &pw,
@@ -3830,6 +3927,7 @@ PCORE_API int PCore_StyleDocumentEx2(HANDLE hDoc, HANDLE hSheet,
     rc = 0;
 
 cleanup:
+    pcore_inline_cache_destroy(inline_cache);
     pcore_css_doc_vars_destroy(cc.doc_vars);
     if (default_style != NULL) {
         css_computed_style_destroy(default_style);

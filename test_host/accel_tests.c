@@ -1061,6 +1061,62 @@ static int verify_tls_record_calls(void)
 }
 #endif
 
+/* Gzip's zero-initialized, complemented running CRC, with a fresh CRC for
+ * every member and the HTTP 64-byte dispatch threshold. Buffers deliberately
+ * start unaligned and cross the inflater's 32 KiB dictionary boundary. */
+static int verify_gzip_crc_parity(void)
+{
+    static const size_t lengths[] = {0U, 31U, 63U, 64U, 4097U, 40001U};
+    unsigned char *allocation;
+    unsigned char *data;
+    const PositronAccelVTable *vt;
+    unsigned int crc;
+    unsigned int expected;
+    size_t i;
+    size_t pos;
+    size_t chunk;
+    int pass;
+    int member;
+    int ok = 1;
+
+    allocation = (unsigned char *) malloc(40005U);
+    if (allocation == NULL) {
+        accel_set_err("gzip CRC parity allocation failed");
+        return 0;
+    }
+    data = allocation + 1;
+    for (i = 0; i < 40001U; i++) { data[i] = (unsigned char) (i % 251U); }
+    for (pass = 0; ok && pass < 3; pass++) {
+        PositronAccel_SelectMode(pass == 1 ? POSITRON_ACCEL_MODE_AUTO :
+                POSITRON_ACCEL_MODE_NONE);
+        vt = PositronAccel_GetVTable();
+        for (i = 0; ok && i < sizeof(lengths) / sizeof(lengths[0]); i++) {
+            for (member = 0; ok && member < 2; member++) {
+                crc = 0U;
+                expected = ref_crc32_update(0U, data + member, lengths[i]);
+                pos = 0U;
+                while (pos < lengths[i]) {
+                    chunk = lengths[i] - pos;
+                    if (chunk > 32768U) { chunk = 32768U; }
+                    if (vt != NULL && vt->crc32_update != NULL && chunk >= 64U) {
+                        crc = vt->crc32_update(crc, data + member + pos, chunk);
+                    } else {
+                        crc = ref_crc32_update(crc, data + member + pos, chunk);
+                    }
+                    pos += chunk;
+                }
+                if (crc != expected) {
+                    accel_set_err("gzip CRC accel/off, unaligned or member reset mismatch");
+                    ok = 0;
+                }
+            }
+        }
+    }
+    PositronAccel_SelectMode(POSITRON_ACCEL_MODE_AUTO);
+    free(allocation);
+    return ok;
+}
+
 /* ---------------- Public TEST 1397 entry point ---------------- */
 
 BOOL test1397_accel_plugins(void)
@@ -1075,6 +1131,7 @@ BOOL test1397_accel_plugins(void)
 
     g_accel_err[0] = '\0';
     g_accel_summary[0] = '\0';
+    if (!verify_gzip_crc_parity()) return FALSE;
 #ifndef _WIN32_WCE
     if (!verify_software_scaled_image()) return FALSE;
     if (!verify_tls_record_calls()) return FALSE;

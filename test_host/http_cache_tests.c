@@ -57,6 +57,34 @@ typedef struct HCacheServer {
     char tls_req_buf[4096];
 } HCacheServer;
 
+/* Independent fixture encoder: one stored DEFLATE block and IEEE trailer.
+ * Deliberately put payload at offset 15 (unaligned) in each member. */
+static int hcache_gzip_member(unsigned char *out, unsigned int len)
+{
+    unsigned int crc = 0xffffffffU;
+    unsigned int i;
+    unsigned int bit;
+    unsigned int inv = len ^ 0xffffU;
+    memset(out, 0, 10);
+    out[0] = 0x1f; out[1] = 0x8b; out[2] = 8;
+    out[10] = 1;
+    out[11] = (unsigned char) len; out[12] = (unsigned char) (len >> 8);
+    out[13] = (unsigned char) inv; out[14] = (unsigned char) (inv >> 8);
+    for (i = 0; i < len; i++) {
+        out[15 + i] = (unsigned char) (i % 251U);
+        crc ^= out[15 + i];
+        for (bit = 0; bit < 8; bit++) {
+            crc = (crc >> 1) ^ ((crc & 1U) ? 0xedb88320U : 0U);
+        }
+    }
+    crc = ~crc;
+    for (i = 0; i < 4; i++) {
+        out[15 + len + i] = (unsigned char) (crc >> (8U * i));
+        out[19 + len + i] = (unsigned char) (len >> (8U * i));
+    }
+    return (int) len + 23;
+}
+
 static int hcache_write_all(int is_tls, SOCKET sock, HANDLE tls_conn,
         const char *buf, int len)
 {
@@ -127,6 +155,26 @@ static void hcache_serve_one(HCacheServer *srv, int is_tls,
     int hit;
 
     if (!hcache_read_req(is_tls, sock, tls_conn, rbuf, rcap)) return;
+
+    if (strncmp(rbuf, "GET /gzip-", 10) == 0) {
+        unsigned char *gzip;
+        int bytes;
+        int large;
+        gzip = (unsigned char *) malloc(40080U);
+        if (gzip == NULL) { return; }
+        large = strstr(rbuf, "small") == NULL;
+        bytes = hcache_gzip_member(gzip, large ? 40001U : 31U);
+        if (strstr(rbuf, "concat") != NULL) {
+            bytes += hcache_gzip_member(gzip + bytes, 31U);
+        }
+        if (strstr(rbuf, "badcrc") != NULL) { gzip[bytes - 8] ^= 1; }
+        if (strstr(rbuf, "badsize") != NULL) { gzip[bytes - 4] ^= 1; }
+        hcache_send_resp(is_tls, sock, tls_conn,
+                "Cache-Control: no-store\r\nContent-Encoding: gzip\r\n",
+                (const char *) gzip, bytes);
+        free(gzip);
+        return;
+    }
 
     EnterCriticalSection(&srv->lock);
     if (strncmp(rbuf, "POST /static.js ", 16) == 0) {
@@ -626,6 +674,33 @@ BOOL test1392_http_cache_contract(void)
     HCACHE_CHECK(resp != NULL && resp->status_code == 200 && srv->hits_tls == 2,
             "PHttp_SetInsecure toggle did not clear cache");
     PHttp_FreeResponse(resp); resp = NULL;
+    PHttp_SetInsecure(FALSE);
+
+    /* Public HTTPS gunzip path: small fallback, multi-chunk, member reset,
+     * and independently corrupt CRC/ISIZE trailers must fail closed. */
+    PHttp_SetInsecure(TRUE);
+    for (i = 0; i < 5; i++) {
+        static const char *paths[] = {"small", "large", "concat", "badcrc", "badsize"};
+        int j;
+        int expected = i == 0 ? 31 : (i == 2 ? 40032 : 40001);
+        _snprintf(url, sizeof(url) - 1, "https://127.0.0.1:%d/gzip-%s",
+                srv->tls_port, paths[i]);
+        resp = PHttp_GetUrl(url, NULL);
+        HCACHE_CHECK(resp != NULL, "gzip response allocation failed");
+        if (i >= 3) {
+            HCACHE_CHECK(resp->error_msg[0] != '\0' && resp->body_len == 0,
+                    "gzip corrupted CRC/ISIZE accepted");
+        } else {
+            HCACHE_CHECK(resp->error_msg[0] == '\0' && resp->body_len == expected,
+                    "gzip small/large/concatenated length failed");
+            for (j = 0; j < expected; j++) {
+                HCACHE_CHECK((unsigned char) resp->body[j] ==
+                        (unsigned char) ((j >= 40001 ? j - 40001 : j) % 251),
+                        "gzip decoded byte parity failed");
+            }
+        }
+        PHttp_FreeResponse(resp); resp = NULL;
+    }
     PHttp_SetInsecure(FALSE);
 
     /* 7. 0x42000000+ large-memory backing & 512KiB entry cap + MEM_DECOMMIT */

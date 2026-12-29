@@ -19,6 +19,7 @@
 #include "miniz_tinfl.h"
 #include "p_http_cookie.h"
 #include "p_http_cache.h"
+#include "../compat/positron_accel_loader.h"
 
 #define MAX_RESP_BODY    (4 * 1024 * 1024)   /* 4 MB cap (large bodies in 0x42000000+ pool) */
 #define INITIAL_BUFCAP   8192
@@ -1038,10 +1039,12 @@ static int phttp_gunzip_bounded(const unsigned char* src, size_t src_len,
     size_t              in_pos;
     size_t              total_out;
     int                 rc;
+    const PositronAccelVTable *vt;
 
     if (src == NULL || out == NULL || src_len < 18) {
         return PHTTP_BODY_READ_ERROR;
     }
+    vt = PositronAccel_GetVTable();
 
     /* Hint initial allocation using trailing ISIZE when within cap. */
     {
@@ -1158,7 +1161,13 @@ static int phttp_gunzip_bounded(const unsigned char* src, size_t src_len,
                     rc = append_rc;
                     break;
                 }
-                crc = phttp_crc32_update(crc, dict + dict_ofs, out_bytes);
+                /* Both kernels accept/return the complemented IEEE CRC. */
+                if (vt != NULL && vt->crc32_update != NULL && out_bytes >= 64U) {
+                    crc = vt->crc32_update((unsigned int) crc,
+                            dict + dict_ofs, out_bytes);
+                } else {
+                    crc = phttp_crc32_update(crc, dict + dict_ofs, out_bytes);
+                }
                 member_out += out_bytes;
                 total_out += out_bytes;
                 dict_ofs = (dict_ofs + out_bytes) & (TINFL_LZ_DICT_SIZE - 1);

@@ -654,6 +654,80 @@ cleanup:
     return ok;
 }
 
+static int t1393_run_inline_transaction(void)
+{
+    static const char repeated[] =
+        "color:var(--ink);background-image:url(icon.png);broken:???";
+    char *html;
+    size_t pos;
+    HANDLE doc = NULL;
+    t1393_ctx ctx;
+    unsigned long color;
+    int i;
+    int pass;
+    int ok = 0;
+
+    html = (char *) malloc(65536U);
+    if (html == NULL) {
+        t1393_fail("inline transaction fixture allocation failed");
+        return 0;
+    }
+    pos = (size_t) _snprintf(html, 65536U,
+            "<!doctype html><html><head><style>:root{--ink:#123456}"
+            "p:before{content:'before';color:inherit}"
+            "p:after{content:'after';color:inherit}</style></head><body>"
+            "<h1 id='changed' style='%s'>first</h1>", repeated);
+    for (i = 0; i < 200; i++) {
+        pos += (size_t) _snprintf(html + pos, 65536U - pos,
+                "<p style='%s'>repeat</p>", repeated);
+    }
+    /* 150 distinct keys, each repeated: 127 cache, 23 fall back twice. */
+    for (i = 0; i < 150; i++) {
+        pos += (size_t) _snprintf(html + pos, 65536U - pos,
+                "<div style='color:#334455;width:%dpx;"
+                "background-image:url(icon.png)'>a</div>"
+                "<div style='color:#334455;width:%dpx;"
+                "background-image:url(icon.png)'>b</div>", i + 1, i + 1);
+    }
+    pos += (size_t) _snprintf(html + pos, 65536U - pos,
+            "<h2 style='%s'>last</h2><i style='nonsense:???'>invalid</i>"
+            "<i style='nonsense:???'>invalid</i></body></html>", repeated);
+    doc = PCore_ParseHTML(html, (unsigned int) pos);
+    if (doc == NULL) { goto cleanup; }
+    for (pass = 0; pass < 3; pass++) {
+        memset(&ctx, 0, sizeof(ctx));
+        ctx.icon_prefix = pass == 2 ? "https://cdn-b.test/" : "https://cdn-a.test/";
+        if (pass == 1 && PCore_NodeSetAttributeById(doc, "changed", "style",
+                "color:#abcdef") != 0) { goto cleanup; }
+        if (pass == 2 && PCore_NodeSetAttributeById(doc, "changed", "style",
+                repeated) != 0) { goto cleanup; }
+        if (PCore_StyleDocumentEx2(doc, NULL, "https://css-cache.test/inline.html",
+                t1393_resolve, NULL, NULL, &ctx) != 0 ||
+                ctx.icon_resolves != (pass == 1 ? 175 : 174) ||
+                PCore_NodeComputedColor(doc, "h1", &color) != 0 ||
+                color != (pass == 1 ? 0xffabcdefUL : 0xff123456UL) ||
+                PCore_NodeComputedColor(doc, "p", &color) != 0 ||
+                color != 0xff123456UL ||
+                PCore_NodeComputedColor(doc, "h2", &color) != 0 ||
+                color != 0xff123456UL ||
+                PCore_NodeComputedColor(doc, "div", &color) != 0 ||
+                color != 0xff334455UL || PCore_LayoutDocument(doc, 240, 320) != 0) {
+            _snprintf(g_t1393_err, sizeof(g_t1393_err) - 1,
+                    "inline transaction pass=%d resolves=%d",
+                    pass, ctx.icon_resolves);
+            goto cleanup;
+        }
+    }
+    ok = 1;
+cleanup:
+    if (!ok && g_t1393_err[0] == '\0') {
+        t1393_fail("inline transaction parse/mutation failed");
+    }
+    if (doc != NULL) { PCore_FreeDocument(doc); }
+    free(html);
+    return ok;
+}
+
 BOOL test1393_css_cache_contract(void)
 {
     unsigned long cold_ms = 0;
@@ -672,12 +746,15 @@ BOOL test1393_css_cache_contract(void)
     if (!t1393_run_heavy_vars()) {
         return FALSE;
     }
+    if (!t1393_run_inline_transaction()) {
+        return FALSE;
+    }
     if (!t1393_run_large_timing(&cold_ms, &warm5_ms, &css_bytes)) {
         return FALSE;
     }
     _snprintf(g_t1393_summary, sizeof(g_t1393_summary) - 1,
             "Cross-doc CSS cache OK (exact hit/1B diff/URL diff/resolver diff/"
-            "@import/17-sheet eviction/shutdown/320-vars; %dB CSS cold=%lums 5x_warm=%lums)",
+            "@import/17-sheet eviction/shutdown/320-vars/inline-pass; %dB CSS cold=%lums 5x_warm=%lums)",
             css_bytes, cold_ms, warm5_ms);
     g_t1393_summary[sizeof(g_t1393_summary) - 1] = '\0';
     return TRUE;
