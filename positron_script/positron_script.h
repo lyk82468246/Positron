@@ -22,7 +22,7 @@ extern "C" {
 #  define PSCRIPT_API __declspec(dllimport)
 #endif
 
-#define PSCRIPT_ABI_VERSION 0x00010009UL
+#define PSCRIPT_ABI_VERSION 0x0001000aUL
 #define PSCRIPT_DEFAULT_BUDGET_MS 1000UL
 #define PSCRIPT_DEFAULT_MEMORY_LIMIT_BYTES (512UL * 1024UL)
 #define PSCRIPT_MAX_SOURCE_BYTES (384UL * 1024UL)
@@ -152,6 +152,47 @@ PSCRIPT_API int PScript_RegisterGlobalJsonFunctionEx2(HANDLE hScript,
 PSCRIPT_API int PScript_UnregisterGlobalJsonFunction(HANDLE hScript,
         const char *name, int name_len);
 PSCRIPT_API unsigned long PScript_GetNativeFunctionCount(HANDLE hScript);
+
+/* Version 1 synchronous scalar transport. No coercion: objects, arrays,
+ * functions and non-integral/out-of-range numbers throw before the callback.
+ * Strings are borrowed byte spans (embedded NUL is preserved), rooted for the
+ * callback only. At most 16 arguments and PSCRIPT_MAX_SOURCE_BYTES aggregate
+ * string bytes are accepted. The same cap applies to a returned string.
+ * Callback returns zero on success, nonzero to throw a JavaScript Error.
+ * It must not re-enter or destroy this context, or retain any borrowed pointer.
+ * result starts as UNDEFINED. Its buffer initially holds 256 stack bytes;
+ * reserve(buffer_pw, capacity) supplies a larger engine-owned, rooted buffer,
+ * never to be freed by the consumer, valid until this dispatch returns.
+ * A string result may borrow an input/static span or use this output buffer;
+ * never return a pointer into the callback's own expired stack frame. */
+#define PSCRIPT_TYPED_NATIVE_VERSION 1UL
+#define PSCRIPT_TYPED_MAX_ARGUMENTS 16
+#define PSCRIPT_TYPED_UNDEFINED 0
+#define PSCRIPT_TYPED_NULL 1
+#define PSCRIPT_TYPED_BOOL 2
+#define PSCRIPT_TYPED_INT 3
+#define PSCRIPT_TYPED_STRING 4
+typedef struct PScriptTypedValue {
+    int type;
+    int integer;
+    const char *string;
+    int length;
+} PScriptTypedValue;
+typedef char *(*PScriptTypedReserveFn)(void *pw, int capacity);
+typedef struct PScriptTypedResult {
+    unsigned long size;
+    unsigned long version;
+    PScriptTypedValue value;
+    char *buffer;
+    int capacity;
+    PScriptTypedReserveFn reserve;
+    void *buffer_pw;
+} PScriptTypedResult;
+typedef int (*PScriptTypedNativeFn)(void *pw,
+        const PScriptTypedValue *args, int count, PScriptTypedResult *result);
+PSCRIPT_API int PScript_RegisterTypedNative(HANDLE hScript,
+        const char *name, int name_len, unsigned long version,
+        PScriptTypedNativeFn fn, void *pw);
 
 /* Evaluate one CommonJS-style module. The module source receives the usual
  * (module, exports, require) arguments. A successful name is cached for the

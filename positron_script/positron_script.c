@@ -34,6 +34,7 @@ typedef struct pscript_native_function {
     int active;
     char name[PSCRIPT_MAX_GLOBAL_NAME_BYTES + 1];
     PScriptJsonFunctionFn fn;
+    PScriptTypedNativeFn typed_fn;
     void *pw;
     unsigned long result_capacity;
     int large_args;
@@ -58,6 +59,7 @@ struct pscript_context {
     pscript_native_function native_functions[PSCRIPT_MAX_NATIVE_FUNCTIONS];
     unsigned long native_count;
     int fatal_jmp_active;
+    int native_callback_active;
     jmp_buf fatal_jmp;
     char result[256];
     char error[256];
@@ -383,6 +385,7 @@ static void pscript_performance_evaluated(pscript_context *ctx,
 
 static duk_ret_t pscript_require(duk_context *duk);
 static duk_ret_t pscript_native_dispatch(duk_context *duk);
+duk_bool_t dukky_check_timeout(void *udata);
 static int pscript_module_evaluate(pscript_context *ctx, const char *name,
         const char *source, size_t source_length);
 
@@ -491,6 +494,130 @@ static int pscript_context_stash_set(pscript_context *ctx)
     return 1;
 }
 
+static duk_ret_t pscript_typed_reserve_safe(duk_context *duk, void *pw)
+{
+    duk_push_fixed_buffer(duk, (duk_size_t) *(int *) pw);
+    return 1;
+}
+
+static char *pscript_typed_reserve(void *pw, int capacity)
+{
+    duk_context *duk;
+
+    if (capacity <= 0 || (unsigned long) capacity > PSCRIPT_MAX_SOURCE_BYTES + 1) {
+        return NULL;
+    }
+    /* Rooted on this native frame, including error and fatal unwinding. */
+    duk = (duk_context *) pw;
+    if (duk_safe_call(duk, pscript_typed_reserve_safe, &capacity, 0, 1) !=
+            DUK_EXEC_SUCCESS) {
+        duk_pop(duk);
+        return NULL;
+    }
+    return (char *) duk_get_buffer_data(duk, -1, NULL);
+}
+
+static duk_ret_t pscript_typed_dispatch(duk_context *duk,
+        pscript_context *ctx, pscript_native_function *native, int count)
+{
+    PScriptTypedValue args[PSCRIPT_TYPED_MAX_ARGUMENTS];
+    PScriptTypedResult result;
+    char buffer[256];
+    duk_size_t length;
+    unsigned long bytes;
+    double number;
+    int i;
+    int rc;
+    DWORD start;
+    DWORD callback_start;
+    unsigned long callback_ms;
+
+    if (count > PSCRIPT_TYPED_MAX_ARGUMENTS || ctx->native_callback_active) {
+        return duk_error(duk, DUK_ERR_ERROR, "typed native argument/reentrancy limit");
+    }
+    memset(args, 0, sizeof(args));
+    bytes = 0;
+    for (i = 0; i < count; i++) {
+        if (duk_is_null_or_undefined(duk, i)) {
+            args[i].type = duk_is_null(duk, i) ? PSCRIPT_TYPED_NULL :
+                    PSCRIPT_TYPED_UNDEFINED;
+        } else if (duk_is_boolean(duk, i)) {
+            args[i].type = PSCRIPT_TYPED_BOOL;
+            args[i].integer = duk_get_boolean(duk, i);
+        } else if (duk_is_number(duk, i)) {
+            number = duk_get_number(duk, i);
+            if (!(number >= -2147483648.0 && number <= 2147483647.0) ||
+                    number != (double) duk_get_int(duk, i)) {
+                return duk_error(duk, DUK_ERR_TYPE_ERROR, "typed native requires int32");
+            }
+            args[i].type = PSCRIPT_TYPED_INT;
+            args[i].integer = duk_get_int(duk, i);
+        } else if (duk_is_string(duk, i)) {
+            args[i].type = PSCRIPT_TYPED_STRING;
+            args[i].string = duk_get_lstring(duk, i, &length);
+            if (length > PSCRIPT_MAX_SOURCE_BYTES - bytes) {
+                return duk_error(duk, DUK_ERR_ERROR, "typed native string limit");
+            }
+            bytes += (unsigned long) length;
+            args[i].length = (int) length;
+        } else {
+            return duk_error(duk, DUK_ERR_TYPE_ERROR, "typed native requires scalar arguments");
+        }
+    }
+    memset(&result, 0, sizeof(result));
+    result.size = sizeof(result);
+    result.version = PSCRIPT_TYPED_NATIVE_VERSION;
+    result.buffer = buffer;
+    result.capacity = sizeof(buffer);
+    result.reserve = pscript_typed_reserve;
+    result.buffer_pw = duk;
+    start = ctx->performance.enabled ? GetTickCount() : 0;
+    callback_start = start;
+    ctx->native_callback_active = 1;
+    rc = native->typed_fn(native->pw, args, count, &result);
+    ctx->native_callback_active = 0;
+    if (ctx->performance.enabled) {
+        callback_ms = pscript_elapsed(callback_start);
+        ctx->performance.callback_ms += callback_ms;
+        ctx->performance.native_calls++;
+        if (ctx->performance.max_callback_name[0] == '\0' ||
+                callback_ms > ctx->performance.max_callback_ms) {
+            ctx->performance.max_callback_ms = callback_ms;
+            pscript_copy(ctx->performance.max_callback_name,
+                    sizeof(ctx->performance.max_callback_name), native->name);
+        }
+        ctx->performance.native_ms += pscript_elapsed(start);
+        start = GetTickCount();
+    }
+    if (rc != 0 || result.size != sizeof(result) ||
+            result.version != PSCRIPT_TYPED_NATIVE_VERSION) {
+        return duk_error(duk, DUK_ERR_ERROR, "typed native callback failed");
+    }
+    if (dukky_check_timeout(ctx)) {
+        return duk_error(duk, DUK_ERR_ERROR, "typed native callback timeout");
+    }
+    switch (result.value.type) {
+    case PSCRIPT_TYPED_UNDEFINED: duk_push_undefined(duk); break;
+    case PSCRIPT_TYPED_NULL: duk_push_null(duk); break;
+    case PSCRIPT_TYPED_BOOL: duk_push_boolean(duk, result.value.integer != 0); break;
+    case PSCRIPT_TYPED_INT: duk_push_int(duk, result.value.integer); break;
+    case PSCRIPT_TYPED_STRING:
+        if (result.value.length < 0 ||
+                (unsigned long) result.value.length > PSCRIPT_MAX_SOURCE_BYTES ||
+                (result.value.string == NULL && result.value.length != 0)) {
+            return duk_error(duk, DUK_ERR_ERROR, "typed native result string limit");
+        }
+        duk_push_lstring(duk, result.value.string != NULL ? result.value.string : "",
+                (duk_size_t) result.value.length);
+        break;
+    default: return duk_error(duk, DUK_ERR_TYPE_ERROR, "typed native result tag");
+    }
+    if (ctx->performance.enabled) {
+        ctx->performance.native_ms += pscript_elapsed(start);
+    }
+    return 1;
+}
+
 static duk_ret_t pscript_native_dispatch(duk_context *duk)
 {
     pscript_context *ctx;
@@ -557,6 +684,9 @@ static duk_ret_t pscript_native_dispatch(duk_context *duk)
                 "native callback is not registered");
     }
     native = &ctx->native_functions[native_index];
+    if (native->typed_fn != NULL) {
+        return pscript_typed_dispatch(duk, ctx, native, (int) base);
+    }
     if (native->fn == NULL) {
         return duk_error(duk, DUK_ERR_ERROR,
                 "native callback is unavailable");
@@ -1079,7 +1209,7 @@ PSCRIPT_API void PScript_Destroy(HANDLE hScript)
     pscript_context *ctx;
 
     ctx = (pscript_context *) hScript;
-    if (ctx == NULL) {
+    if (ctx == NULL || (ctx->native_callback_active && !ctx->poisoned)) {
         return;
     }
     if (ctx->duk != NULL && !ctx->poisoned) {
@@ -1105,7 +1235,8 @@ PSCRIPT_API int PScript_Evaluate(HANDLE hScript, const char *source,
     unsigned long execute_ms;
 
     ctx = (pscript_context *) hScript;
-    if (ctx == NULL || ctx->duk == NULL || ctx->poisoned || source == NULL) {
+    if (ctx == NULL || ctx->duk == NULL || ctx->poisoned ||
+            ctx->native_callback_active || source == NULL) {
         return PSCRIPT_ERROR_ARGUMENT;
     }
     if (source_len < 0) {
@@ -1287,7 +1418,8 @@ PSCRIPT_API int PScript_PrecompileToCache(HANDLE hScript, const char *source,
     int rc;
 
     ctx = (pscript_context *) hScript;
-    if (ctx == NULL || ctx->duk == NULL || ctx->poisoned || source == NULL) {
+    if (ctx == NULL || ctx->duk == NULL || ctx->poisoned ||
+            ctx->native_callback_active || source == NULL) {
         return PSCRIPT_ERROR_ARGUMENT;
     }
     if (source_len < 0) {
@@ -1369,7 +1501,8 @@ PSCRIPT_API int PScript_CollectGarbage(HANDLE hScript)
     DWORD start;
 
     ctx = (pscript_context *) hScript;
-    if (ctx == NULL || ctx->duk == NULL || ctx->poisoned) {
+    if (ctx == NULL || ctx->duk == NULL || ctx->poisoned ||
+            ctx->native_callback_active) {
         return PSCRIPT_ERROR_ARGUMENT;
     }
     ctx->memory_limited = 0;
@@ -1489,7 +1622,7 @@ static int pscript_global_prepare(pscript_context *ctx, const char *name,
         int name_len, char *name_copy, size_t name_copy_size)
 {
     if (ctx == NULL || ctx->duk == NULL || ctx->poisoned ||
-            name == NULL || name_copy == NULL) {
+            ctx->native_callback_active || name == NULL || name_copy == NULL) {
         return PSCRIPT_ERROR_ARGUMENT;
     }
     if (!pscript_global_name_copy(name, name_len, name_copy,
@@ -1843,7 +1976,7 @@ PSCRIPT_API int PScript_CallGlobalJson(HANDLE hScript, const char *name,
 
 static int pscript_register_json_function(HANDLE hScript,
         const char *name, int name_len, PScriptJsonFunctionFn fn, void *pw,
-        unsigned long result_capacity, int large_args)
+        unsigned long result_capacity, int large_args, PScriptTypedNativeFn typed_fn)
 {
     pscript_context *ctx;
     duk_context *duk;
@@ -1853,7 +1986,7 @@ static int pscript_register_json_function(HANDLE hScript,
     int rc;
 
     ctx = (pscript_context *) hScript;
-    if (fn == NULL) {
+    if (fn == NULL && typed_fn == NULL) {
         if (ctx != NULL) {
             pscript_copy(ctx->error, sizeof(ctx->error),
                     "native callback is NULL");
@@ -1905,6 +2038,7 @@ static int pscript_register_json_function(HANDLE hScript,
     pscript_copy(ctx->native_functions[native_index].name,
             sizeof(ctx->native_functions[native_index].name), global_name);
     ctx->native_functions[native_index].fn = fn;
+    ctx->native_functions[native_index].typed_fn = typed_fn;
     ctx->native_functions[native_index].pw = pw;
     ctx->native_functions[native_index].result_capacity = result_capacity;
     ctx->native_functions[native_index].large_args = large_args;
@@ -1917,7 +2051,7 @@ static int pscript_register_json_function(HANDLE hScript,
 PSCRIPT_API int PScript_RegisterGlobalJsonFunction(HANDLE hScript,
         const char *name, int name_len, PScriptJsonFunctionFn fn, void *pw)
 {
-    return pscript_register_json_function(hScript, name, name_len, fn, pw, 256, 0);
+    return pscript_register_json_function(hScript, name, name_len, fn, pw, 256, 0, NULL);
 }
 
 PSCRIPT_API int PScript_RegisterGlobalJsonFunctionEx(HANDLE hScript,
@@ -1931,7 +2065,7 @@ PSCRIPT_API int PScript_RegisterGlobalJsonFunctionEx(HANDLE hScript,
         return PSCRIPT_ERROR_ARGUMENT;
     }
     return pscript_register_json_function(hScript, name, name_len, fn, pw,
-            options->result_capacity, 0);
+            options->result_capacity, 0, NULL);
 }
 
 PSCRIPT_API int PScript_RegisterGlobalJsonFunctionEx2(HANDLE hScript,
@@ -1945,7 +2079,18 @@ PSCRIPT_API int PScript_RegisterGlobalJsonFunctionEx2(HANDLE hScript,
         return PSCRIPT_ERROR_ARGUMENT;
     }
     return pscript_register_json_function(hScript, name, name_len, fn, pw,
-            options->result_capacity, 1);
+            options->result_capacity, 1, NULL);
+}
+
+PSCRIPT_API int PScript_RegisterTypedNative(HANDLE hScript,
+        const char *name, int name_len, unsigned long version,
+        PScriptTypedNativeFn fn, void *pw)
+{
+    if (version != PSCRIPT_TYPED_NATIVE_VERSION || fn == NULL) {
+        return PSCRIPT_ERROR_ARGUMENT;
+    }
+    return pscript_register_json_function(hScript, name, name_len, NULL, pw,
+            256, 0, fn);
 }
 
 PSCRIPT_API int PScript_UnregisterGlobalJsonFunction(HANDLE hScript,
@@ -2104,7 +2249,7 @@ PSCRIPT_API int PScript_EvaluateModule(HANDLE hScript,
 
     ctx = (pscript_context *) hScript;
     if (ctx == NULL || ctx->duk == NULL || ctx->poisoned ||
-            module_name == NULL || source == NULL) {
+            ctx->native_callback_active || module_name == NULL || source == NULL) {
         return PSCRIPT_ERROR_ARGUMENT;
     }
     if (!pscript_module_name_copy(module_name, module_name_len,
@@ -2173,7 +2318,8 @@ PSCRIPT_API int PScript_SetModuleSourceProvider(HANDLE hScript,
     pscript_context *ctx;
 
     ctx = (pscript_context *) hScript;
-    if (ctx == NULL || ctx->duk == NULL || ctx->poisoned) {
+    if (ctx == NULL || ctx->duk == NULL || ctx->poisoned ||
+            ctx->native_callback_active) {
         return PSCRIPT_ERROR_ARGUMENT;
     }
     if ((source_fn == NULL) != (free_fn == NULL)) {
@@ -2198,7 +2344,7 @@ PSCRIPT_API int PScript_LoadModule(HANDLE hScript,
 
     ctx = (pscript_context *) hScript;
     if (ctx == NULL || ctx->duk == NULL || ctx->poisoned ||
-            module_name == NULL) {
+            ctx->native_callback_active || module_name == NULL) {
         return PSCRIPT_ERROR_ARGUMENT;
     }
     if (!pscript_module_name_copy(module_name, module_name_len,
@@ -2286,7 +2432,8 @@ PSCRIPT_API int PScript_ClearModules(HANDLE hScript)
     duk_context *duk;
 
     ctx = (pscript_context *) hScript;
-    if (ctx == NULL || ctx->duk == NULL || ctx->poisoned) {
+    if (ctx == NULL || ctx->duk == NULL || ctx->poisoned ||
+            ctx->native_callback_active) {
         return PSCRIPT_ERROR_ARGUMENT;
     }
     duk = ctx->duk;

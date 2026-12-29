@@ -5,6 +5,343 @@
 #include <string.h>
 #include "positron_browser.h"
 #include "positron_script.h"
+#include "positron_core.h"
+
+static int batch_b_typed(void *pw, const PScriptTypedValue *args,
+        int count, PScriptTypedResult *out)
+{
+    HANDLE script;
+    int capacity;
+
+    script = *(HANDLE *) pw;
+    if (count != 2 || args[0].type != PSCRIPT_TYPED_INT) return 1;
+    if (args[0].integer == 1) return 1;
+    if (args[0].integer == 2) {
+        out->value.type = 99;
+        return 0;
+    }
+    if (args[0].integer == 3) {
+        out->value.type = PSCRIPT_TYPED_STRING;
+        out->value.length = PSCRIPT_MAX_SOURCE_BYTES + 1;
+        return 0;
+    }
+    if (args[0].integer == 4) {
+        if (PScript_Evaluate(script, "1", -1) != PSCRIPT_ERROR_ARGUMENT ||
+                PScript_SetGlobalString(script, "bad", -1, "bad", -1) !=
+                PSCRIPT_ERROR_ARGUMENT ||
+                PScript_CallGlobalJson(script, "echo", -1, "[0,1]", -1) !=
+                PSCRIPT_ERROR_ARGUMENT ||
+                PScript_RegisterTypedNative(script, "bad", -1, 1,
+                batch_b_typed, pw) != PSCRIPT_ERROR_ARGUMENT ||
+                PScript_CollectGarbage(script) != PSCRIPT_ERROR_ARGUMENT) return 1;
+        PScript_Destroy(script);
+    }
+    if (args[0].integer == 5 || args[0].integer == 6) {
+        out->reserve(out->buffer_pw, args[0].integer == 5 ?
+                PSCRIPT_MAX_SOURCE_BYTES + 1 : 2048);
+        return 1;
+    }
+    if (args[0].integer == 7) {
+        Sleep(40);
+    }
+    out->value = args[1];
+    if (args[1].type == PSCRIPT_TYPED_STRING) {
+        capacity = args[1].length + 1;
+        if (capacity > out->capacity) {
+            out->buffer = out->reserve(out->buffer_pw, capacity);
+            if (out->buffer == NULL) return 1;
+            out->capacity = capacity;
+        }
+        memcpy(out->buffer, args[1].string, (size_t) args[1].length);
+        out->buffer[args[1].length] = '\0';
+        out->value.string = out->buffer;
+    }
+    return 0;
+}
+
+static int batch_b_json(void *pw, const char *args, int length,
+        char *out, int capacity, int *out_len)
+{
+    (void) pw; (void) args; (void) length;
+    if (capacity < 5) return 1;
+    memcpy(out, "true", 5);
+    *out_len = 4;
+    return 0;
+}
+
+static BOOL batch_b_transport_contract(void)
+{
+    static const char source[] =
+            "var saved=echo;(function(){function check(v){if(echo(0,v)!==v){throw Error('parity');}}"
+            "check(null);check(undefined);check(true);check(false);check(-2147483648);"
+            "check(2147483647);check('');check('short');check('a\\u0000b');"
+            "var s=new Array(300).join('\\u4e2d');check(s);check(echo(4,s));"
+            "var errors=0;function bad(f){try{f();}catch(e){errors++;}}"
+            "bad(function(){echo(1,s);});bad(function(){echo(2,0);});"
+            "bad(function(){echo(3,0);});bad(function(){echo();});"
+            "bad(function(){echo(0,{});});bad(function(){echo(0,[]);});"
+            "bad(function(){echo(0,1.5);});bad(function(){echo(0,NaN);});"
+            "bad(function(){echo(0,Infinity);});bad(function(){echo(0,2147483648);});"
+            "bad(function(){echo.apply(null,new Array(17));});"
+            "bad(function(){echo(0,function(){});});"
+            "bad(function(){echo(0,new Array(393218).join('x'));});"
+            "for(var i=0;i<64;i++){bad(function(){echo(6,0);});}"
+            "return errors===77&&echo(0,'after errors')==='after errors';})();";
+    HANDLE script;
+    BOOL ok;
+
+    script = PScript_CreateEx(5000, 2UL * 1024UL * 1024UL);
+    ok = script != NULL &&
+            PScript_RegisterTypedNative(script, "echo", -1, 2,
+            batch_b_typed, &script) == PSCRIPT_ERROR_ARGUMENT &&
+            PScript_RegisterTypedNative(script, "echo", -1, 1, NULL,
+            &script) == PSCRIPT_ERROR_ARGUMENT &&
+            PScript_RegisterTypedNative(script, "echo", -1, 1,
+            batch_b_typed, &script) == PSCRIPT_OK &&
+            PScript_Evaluate(script, source, sizeof(source) - 1) == PSCRIPT_OK &&
+            strcmp(PScript_GetResult(script), "true") == 0 &&
+            PScript_CollectGarbage(script) == PSCRIPT_OK &&
+            PScript_GetMemoryUsed(script) < PScript_GetMemoryLimit(script);
+    if (ok) ok = PScript_GetNativeFunctionCount(script) == 1 &&
+            PScript_RegisterGlobalJsonFunction(script, "echo", -1,
+            batch_b_json, NULL) == PSCRIPT_OK &&
+            PScript_Evaluate(script, "saved(0,null)===true;", -1) == PSCRIPT_OK &&
+            strcmp(PScript_GetResult(script), "true") == 0 &&
+            PScript_UnregisterGlobalJsonFunction(script, "echo", -1) == PSCRIPT_OK &&
+            PScript_RegisterGlobalJsonFunction(script, "other", -1,
+            batch_b_json, NULL) == PSCRIPT_OK &&
+            PScript_Evaluate(script, "var gone=false;try{saved(0,1);}catch(e){gone=true;}gone;",
+            -1) == PSCRIPT_OK && strcmp(PScript_GetResult(script), "true") == 0 &&
+            PScript_RegisterTypedNative(script, "echo", -1, 1,
+            batch_b_typed, &script) == PSCRIPT_OK &&
+            PScript_GetNativeFunctionCount(script) == 2 &&
+            PScript_Evaluate(script, "saved(0,'new slot')==='new slot'&&other();", -1) ==
+            PSCRIPT_OK && strcmp(PScript_GetResult(script), "true") == 0;
+    PScript_Destroy(script);
+    script = PScript_CreateEx(5000, 128UL * 1024UL);
+    if (ok) ok = script != NULL &&
+            PScript_RegisterTypedNative(script, "echo", -1, 1,
+            batch_b_typed, &script) == PSCRIPT_OK &&
+            PScript_Evaluate(script, "var caught=false;try{echo(5,0);}catch(e){caught=true;}"
+            "caught&&echo(0,3)===3;", -1) == PSCRIPT_OK &&
+            strcmp(PScript_GetResult(script), "true") == 0;
+    PScript_Destroy(script);
+    script = PScript_Create(20);
+    if (ok) ok = script != NULL &&
+            PScript_RegisterTypedNative(script, "echo", -1, 1,
+            batch_b_typed, &script) == PSCRIPT_OK &&
+            PScript_Evaluate(script, "echo(7,0);", -1) == PSCRIPT_ERROR_TIMEOUT &&
+            PScript_Evaluate(script, "echo(0,3);", -1) == PSCRIPT_OK &&
+            strcmp(PScript_GetResult(script), "3") == 0;
+    PScript_Destroy(script);
+    return ok;
+}
+
+typedef struct batch_b_dom_fixture {
+    HANDLE doc;
+    int attributes;
+    int texts;
+    int relations;
+    int fail;
+} batch_b_dom_fixture;
+
+static int batch_b_has(void *pw, const char *id)
+{
+    return PCore_NodeExistsById(((batch_b_dom_fixture *) pw)->doc, id);
+}
+
+static int batch_b_text(void *pw, const char *id, char *out, int cap, int *len)
+{
+    batch_b_dom_fixture *f;
+    f = (batch_b_dom_fixture *) pw;
+    f->texts++;
+    return PCore_NodeTextContentById(f->doc, id, out, cap, len);
+}
+
+static int batch_b_attribute(void *pw, const char *id, const char *name,
+        char *out, int cap, int *len)
+{
+    batch_b_dom_fixture *f;
+    int rc;
+    f = (batch_b_dom_fixture *) pw;
+    f->attributes++;
+    if (f->fail == 1) return -1;
+    if (f->fail == 2) { *len = cap == 256 ? 300 : 302; return 0; }
+    if (f->fail == 3) { *len = -1; return 0; }
+    if (f->fail == 4) { *len = 65536; return 0; }
+    rc = PCore_NodeAttributeById(f->doc, id, name, out, cap, len);
+    return rc == 2 ? 1 : (rc == 0 ? 0 : -1);
+}
+
+static int batch_b_set(void *pw, const char *id, const char *name, const char *value)
+{
+    return PCore_NodeSetAttributeById(((batch_b_dom_fixture *) pw)->doc,
+            id, name, value) == 0 ? 1 : -1;
+}
+
+static int batch_b_remove(void *pw, const char *id, const char *name)
+{
+    return PCore_NodeRemoveAttributeById(((batch_b_dom_fixture *) pw)->doc,
+            id, name) == 0 ? 1 : -1;
+}
+
+static int batch_b_relation(void *pw, const char *id, unsigned int kind,
+        unsigned int index, char *out, int cap, int *len, int *number)
+{
+    batch_b_dom_fixture *f;
+    int rc;
+    f = (batch_b_dom_fixture *) pw;
+    f->relations++;
+    rc = PCore_NodeRelationById(f->doc, id, kind, index, out, cap, len, number);
+    return rc == 1 ? -1 : rc;
+}
+
+static BOOL batch_b_dom_contract(void (*progress)(const char *))
+{
+    static const char html[] = "<html><body><div id='b' class='one two'>short"
+            "<span id='kid'>child</span></div></body></html>";
+    static const char checks[] =
+            "var b=document.getElementById('b');var l=b.classList;"
+            "var assertion=0;function ck(v){assertion++;if(!v){throw Error('Batch B DOM '+assertion);}}"
+            "ck(b.getAttribute('missing')===null&&!b.hasAttribute('missing'));"
+            "b.setAttribute('empty','');ck(b.getAttribute('empty')===''&&b.hasAttribute('empty'));"
+            "var s=new Array(300).join('\\u4e2d');b.setAttribute('long',s);ck(b.getAttribute('long')===s);"
+            "b.removeAttribute('long');ck(b.getAttribute('long')===null);"
+            "ck(l.contains('one')&&l.contains('one')&&!l.contains('on')&&!l.contains('one two'));"
+            "b.className=' three\\t four ';ck(!l.contains('one')&&l.contains('four'));"
+            "b.setAttribute('class','five six');ck(l.contains('five')&&!l.contains('three'));"
+            "l.add('seven');l.remove('six');ck(l.contains('seven')&&!l.contains('six'));"
+            "ck(l.toggle('seven')===false&&!l.contains('seven'));"
+            "ck(l.replace('five','eight')&&l.contains('eight'));"
+            "ck(b.tagName==='DIV'&&b.id==='b'&&b.nodeType===1&&b.children.length===1);"
+            "ck(b.firstElementChild.id==='kid'&&b.firstElementChild.parentElement===b);"
+            "ck(__pcoreGetNodeRelation('kid',1,0)==='b');"
+            "ck(__pcoreGetNodeRelation('b',6,0)===1);"
+            "ck(__pcoreGetNodeRelation('b',15,0)===3);"
+            "ck(__pcoreGetNodeRelation('kid',5,0)===null);"
+            "ck(b.querySelector('span#kid')===b.firstElementChild);"
+            "ck(b.matches('div#b.eight[class][class=\"eight\"]'));"
+            "b.removeAttribute('class');ck(!l.contains('eight'));true;";
+    batch_b_dom_fixture f;
+    PBrowserScriptDomReadCallbacks read;
+    PBrowserScriptDomAttributeCallbacks attr;
+    PBrowserScriptDomRelationCallbacks relation;
+    HANDLE session;
+    BOOL ok;
+    char text[900];
+    char detail[256];
+    int stage;
+    int rc;
+    int i;
+
+    memset(&f, 0, sizeof(f));
+    f.doc = PCore_ParseHTML(html, sizeof(html) - 1);
+    session = PBrowser_ScriptSessionCreate(8000);
+    memset(&read, 0, sizeof(read));
+    read.size = sizeof(read); read.pw = &f;
+    read.has_element = batch_b_has; read.get_text = batch_b_text;
+    memset(&attr, 0, sizeof(attr));
+    attr.size = sizeof(attr); attr.pw = &f;
+    attr.get_attribute = batch_b_attribute; attr.set_attribute = batch_b_set;
+    attr.remove_attribute = batch_b_remove;
+    memset(&relation, 0, sizeof(relation));
+    relation.size = sizeof(relation); relation.pw = &f;
+    relation.get_relation = batch_b_relation;
+    stage = 0; rc = 0;
+    ok = f.doc != NULL && session != NULL;
+    if (ok) { stage = 1; rc = PBrowser_ScriptSessionRegisterDomReadCallbacks(session, &read); ok = rc == PSCRIPT_OK; }
+    if (ok) { stage = 2; rc = PBrowser_ScriptSessionRegisterDomAttributeCallbacks(session, &attr); ok = rc == PSCRIPT_OK; }
+    if (ok) { stage = 3; rc = PBrowser_ScriptSessionRegisterDomRelationCallbacks(session, &relation); ok = rc == PSCRIPT_OK; }
+    if (ok) { stage = 4; rc = PBrowser_ScriptSessionEvaluateBootstrap(session); ok = rc == PSCRIPT_OK; }
+    if (ok) { stage = 5; rc = PBrowser_ScriptSessionEvaluate(session, checks, sizeof(checks) - 1); ok = rc == PSCRIPT_OK; }
+    /* Exactly one callback for short/empty/missing results, two for long data. */
+    if (ok) {
+        stage = 6;
+        f.attributes = 0; f.texts = 0; f.relations = 0;
+        ok = PBrowser_ScriptSessionEvaluate(session,
+            "ck(b.getAttribute('empty')==='');ck(b.textContent==='shortchild');"
+            "ck(__pcoreGetNodeRelation('b',7,0).toLowerCase()==='div');true;", -1) == PSCRIPT_OK &&
+            f.attributes == 1 && f.texts == 1 && f.relations == 1;
+    }
+    for (i = 0; i < 897; i += 3) memcpy(text + i, "\xe4\xb8\xad", 3);
+    text[897] = '\0';
+    if (ok) {
+        stage = 7;
+        f.texts = 0; f.attributes = 0;
+        ok = PCore_NodeSetTextContentById(f.doc, "kid", text) == 0 &&
+            PCore_NodeSetAttributeById(f.doc, "b", "long", text) == 0 &&
+            PBrowser_ScriptSessionEvaluate(session,
+            "ck(b.firstElementChild.textContent===s);ck(b.getAttribute('long')===s);true;",
+            -1) == PSCRIPT_OK && f.texts == 2 && f.attributes == 2;
+    }
+    if (ok) {
+        stage = 8; f.relations = 0;
+        ok = PBrowser_ScriptSessionEvaluate(session,
+                "ck(__pcoreGetNodeRelation('kid',19,0)===s);true;", -1) == PSCRIPT_OK &&
+                f.relations == 2;
+    }
+    if (ok) {
+        stage = 9; f.attributes = 0;
+        ok = PBrowser_ScriptSessionEvaluate(session,
+                "[255,256,257].forEach(function(n){var v=new Array(n+1).join('x');"
+                "b.setAttribute('boundary',v);ck(b.getAttribute('boundary')===v);});true;",
+                -1) == PSCRIPT_OK && f.attributes == 5;
+    }
+    if (ok) ok = PBrowser_ScriptSessionEvaluate(session,
+            "var boundaryLength=255;true;", -1) == PSCRIPT_OK;
+    for (i = 255; ok && i <= 257; i++) {
+        stage = 10; f.texts = 0;
+        memset(text, 'x', (size_t) i); text[i] = '\0';
+        ok = PCore_NodeSetTextContentById(f.doc, "kid", text) == 0 &&
+                PBrowser_ScriptSessionEvaluate(session,
+                "ck(document.getElementById('kid').textContent==="
+                "new Array(boundaryLength+1).join('x'));boundaryLength++;true;",
+                -1) == PSCRIPT_OK && f.texts == (i == 255 ? 1 : 2);
+    }
+    if (ok) {
+        stage = 11; f.texts = 0;
+        ok = PCore_NodeSetTextContentById(f.doc, "kid", "") == 0 &&
+                PBrowser_ScriptSessionEvaluate(session,
+                "ck(document.getElementById('kid').textContent==='');true;", -1) ==
+                PSCRIPT_OK && f.texts == 1;
+    }
+    if (ok) {
+        stage = 12; f.attributes = 0;
+        ok = PCore_NodeSetAttributeById(f.doc, "b", "class", "eight") == 0 &&
+                PBrowser_ScriptSessionEvaluate(session,
+                "ck(l.contains('eight'));true;", -1) == PSCRIPT_OK && f.attributes == 1;
+    }
+    if (ok) {
+        stage = 13; f.attributes = 0;
+        ok = PBrowser_ScriptSessionEvaluate(session,
+                "ck(!b.matches('span[missing]'));true;", -1) == PSCRIPT_OK && f.attributes == 0 &&
+                PBrowser_ScriptSessionEvaluate(session,
+                "ck(b.matches('div.eight[class][class=\"eight\"]'));true;", -1) == PSCRIPT_OK &&
+                f.attributes == 1;
+    }
+    f.fail = 1;
+    if (ok) ok = PBrowser_ScriptSessionEvaluate(session,
+            "var caught=false;try{b.getAttribute('long');}catch(e){caught=true;}ck(caught);true;",
+            -1) == PSCRIPT_OK;
+    for (i = 2; ok && i <= 4; i++) {
+        stage = 14; f.fail = i;
+        ok = PBrowser_ScriptSessionEvaluate(session,
+                "caught=false;try{b.getAttribute('long');}catch(e){caught=true;}ck(caught);true;",
+                -1) == PSCRIPT_OK;
+    }
+    f.fail = 0;
+    if (ok) ok = PBrowser_ScriptSessionEvaluate(session,
+            "ck(b.getAttribute('long')===s);true;", -1) == PSCRIPT_OK;
+    if (!ok && progress != NULL) {
+        _snprintf(detail, sizeof(detail) - 1, "Batch B DOM stage=%d rc=%d: %s; attr=%d text=%d relation=%d",
+                stage, rc, PBrowser_ScriptSessionGetError(session), f.attributes, f.texts, f.relations);
+        detail[sizeof(detail) - 1] = '\0';
+        progress(detail);
+    }
+    PBrowser_ScriptSessionDestroy(session);
+    PCore_FreeDocument(f.doc);
+    return ok;
+}
 
 static int timing_native(void *pw, const char *args, int length,
         char *out, int capacity, int *out_len)
@@ -217,6 +554,14 @@ BOOL test1388_script_bytecode_cache_contract(void (*progress)(const char *),
     sess2 = NULL;
     phase = "alloc";
     ok = (src_a != NULL && src_b != NULL && big_src != NULL) ? TRUE : FALSE;
+    if (ok) {
+        phase = "batch-b-typed-transport";
+        ok = batch_b_transport_contract();
+    }
+    if (ok) {
+        phase = "batch-b-dom-bridge";
+        ok = batch_b_dom_contract(progress);
+    }
 
     /* 1. Exact source match: identical length, identical 16-byte head and tail,
      * single-token difference in the middle must never reuse cached bytecode. */

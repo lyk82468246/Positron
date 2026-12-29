@@ -2251,6 +2251,10 @@ PBROWSER_API int PBrowser_NavigationCleanupGetInfo(HANDLE hCandidate,
 
 static const char P_BROWSER_SCRIPT_BOOTSTRAP_PART1[] =
     "(function(g){"
+        "g.__pcoreSetAttributeRequest=function(o){return g.__pcoreSetAttribute("
+        "o.id,o.name,o.value,o.imageName,o.imageKind);};"
+        "g.__pcoreRemoveAttributeRequest=function(o){return g.__pcoreRemoveAttribute("
+        "o.id,o.name,o.imageName,o.imageKind);};"
         "function PElement(id){this.__id=id;}"
         "Object.defineProperty(PElement.prototype,'nodeType',{value:1,writable:false,"
         "configurable:false,enumerable:true});Object.defineProperty(PElement.prototype,'ELEMENT_NODE',"
@@ -2267,7 +2271,7 @@ static const char P_BROWSER_SCRIPT_BOOTSTRAP_PART1[] =
         "function pRectZero(){return {x:0,y:0,top:0,left:0,right:0,bottom:0,width:0,height:0};}"
         "function pRectNumber(id,relation,index){var value;"
         "if(typeof g.__pcoreGetNodeRelation!=='function'){return null;}"
-        "try{value=g.__pcoreGetNodeRelation({id:id,relation:relation,index:index||0});}"
+        "try{value=g.__pcoreGetNodeRelation(id,relation,index||0);}"
         "catch(rectError){return null;}"
         "return typeof value==='number'&&isFinite(value)?value:null;}"
         "function pMetricNumber(id,relation){var value=pRectNumber(id,relation,0);"
@@ -2479,13 +2483,13 @@ static const char P_BROWSER_SCRIPT_BOOTSTRAP_PART1[] =
         "if(!owner||owner.localName!=='dialog'||!owner.open){return 0;}"
         "owner.close(value===undefined?'':value);return owner.open?0:1;};"
         "Object.defineProperty(PElement.prototype,'textContent',{"
-        "get:function(){return __pcoreGetText({id:this.__id});},"
+        "get:function(){return __pcoreGetText(this.__id);},"
         "set:function(v){if(!__pcoreSetText({id:this.__id,text:String(v)}))"
         "{throw new Error('textContent update failed');}"
         "if(typeof g.__pcoreInvalidateDomCaches==='function'){"
         "g.__pcoreInvalidateDomCaches(this.__id);}}});"
         "Object.defineProperty(PElement.prototype,'innerText',{"
-        "get:function(){return __pcoreGetText({id:this.__id});},"
+        "get:function(){return __pcoreGetText(this.__id);},"
         "set:function(v){var s=String(v);var ok;"
         "if(this.isContentEditable&&typeof __pcoreSetContentEditableText==='function')"
         "{ok=__pcoreSetContentEditableText({id:this.__id,text:s});}"
@@ -2494,14 +2498,14 @@ static const char P_BROWSER_SCRIPT_BOOTSTRAP_PART1[] =
         "if(typeof g.__pcoreInvalidateDomCaches==='function'){"
         "g.__pcoreInvalidateDomCaches(this.__id);}}});"
         "PElement.prototype.getAttribute=function(name){"
-        "return __pcoreGetAttribute({id:this.__id,name:String(name)});};"
+        "return __pcoreGetAttribute(this.__id,String(name));};"
         "PElement.prototype.hasAttribute=function(name){"
         "return this.getAttribute(name)!==null;};"
         "PElement.prototype.setAttribute=function(name,value){"
-        "if(!__pcoreSetAttribute({id:this.__id,name:String(name),"
-        "value:String(value)})){throw new Error('setAttribute failed');}};"
+        "if(!__pcoreSetAttribute(this.__id,String(name),"
+        "String(value))){throw new Error('setAttribute failed');}};"
         "PElement.prototype.removeAttribute=function(name){var n=String(name);"
-        "var changed=__pcoreRemoveAttribute({id:this.__id,name:n});"
+        "var changed=__pcoreRemoveAttribute(this.__id,n);"
         "if(!changed){throw new Error('removeAttribute failed');}"
         "if(n.toLowerCase()==='open'&&this.localName==='dialog'){"
         "pDialogRelease(this);}};"
@@ -2516,7 +2520,7 @@ static const char P_BROWSER_SCRIPT_BOOTSTRAP_PART1[] =
         "this.type==='checkbox'))?'on':'';}"
         "return __pcoreGetValue({id:this.__id});},"
         "set:function(v){if(this.localName==='option'){"
-        "if(!__pcoreSetAttribute({id:this.__id,name:'value',value:String(v)}))"
+        "if(!__pcoreSetAttribute(this.__id,'value',String(v)))"
         "{throw new Error('value update failed');}return;}"
         "if(this.__pcoreCreatedElement804&&!this.__attached804){"
         "this.__value804=String(v);this.__valueDirty804=1;return;}"
@@ -2527,7 +2531,7 @@ static const char P_BROWSER_SCRIPT_BOOTSTRAP_PART1[] =
         "v=this.getAttribute('label');return v===null?(t==='option'?String(this.textContent||''):''):v;},"
         "set:function(v){var t=this.localName;if(t!=='option'&&t!=='optgroup'){"
         "throw new Error('label update failed');}"
-        "if(!__pcoreSetAttribute({id:this.__id,name:'label',value:String(v)}))"
+        "if(!__pcoreSetAttribute(this.__id,'label',String(v)))"
         "{throw new Error('label update failed');}}});"
         "Object.defineProperty(PElement.prototype,'text',{"
         "get:function(){var v;if(this.localName==='option'){"
@@ -2536,7 +2540,7 @@ static const char P_BROWSER_SCRIPT_BOOTSTRAP_PART1[] =
         "set:function(v){var s;if(this.localName==='option'){"
         "this.textContent=String(v);return;}if(this.localName!=='body'){"
         "throw new Error('text update failed');}s=v===null?'':String(v);"
-        "if(!__pcoreSetAttribute({id:this.__id,name:'text',value:s})){"
+        "if(!__pcoreSetAttribute(this.__id,'text',s)){"
         "throw new Error('text update failed');}}});"
         "g.__pcoreSelections=Object.create(null);"
         "function pselection(owner){var id=owner.__id;var s=g.__pcoreSelections[id];"
@@ -2666,9 +2670,9 @@ static const char P_BROWSER_SCRIPT_BOOTSTRAP_PART1[] =
         "function PBooleanAttribute(o,name,v){"
         "if(o&&o.__pcoreCreatedElement804&&!o.__attached804){"
         "if(v){o.setAttribute(name,'');}else{o.removeAttribute(name);}return;}"
-        "if(v){if(!__pcoreSetAttribute({id:o.__id,name:name,value:''}))"
+        "if(v){if(!__pcoreSetAttribute(o.__id,name,''))"
         "{throw new Error(name+' update failed');}}"
-        "else{if(!__pcoreRemoveAttribute({id:o.__id,name:name}))"
+        "else{if(!__pcoreRemoveAttribute(o.__id,name))"
         "{throw new Error(name+' update failed');}}}"
         "function PDefineBoolean(name,attr){"
         "Object.defineProperty(PElement.prototype,name,{"
@@ -2689,7 +2693,7 @@ static const char P_BROWSER_SCRIPT_BOOTSTRAP_PART1[] =
         "request={id:this.__id,name:attr,value:String(v)};"
         "if(name==='type'&&this.localName==='source'){request.imageKind=2;"
         "request.imageName='type';request.imageRemoved=0;}"
-        "if(!__pcoreSetAttribute(request)){throw new Error(name+' update failed');}"
+        "if(!__pcoreSetAttributeRequest(request)){throw new Error(name+' update failed');}"
         "if(name==='type'&&this.localName==='source'&&"
         "typeof g.__pcoreImageSourceChanged==='function'){"
         "g.__pcoreImageSourceChanged({id:this.__id});}}});}"
@@ -2786,7 +2790,7 @@ static const char P_BROWSER_SCRIPT_BOOTSTRAP_PART1[] =
         "{throw new Error(name+' value');}"
         "if(this.__pcoreCreatedElement804&&!this.__attached804){"
         "this.setAttribute(attr,String(n));return;}"
-        "if(!__pcoreSetAttribute({id:this.__id,name:attr,value:String(n)}))"
+        "if(!__pcoreSetAttribute(this.__id,attr,String(n)))"
         "{throw new Error(name+' update failed');}}});}"
         "PDefineInteger('tabIndex','tabindex');"
         "PDefineInteger('size','size');"
@@ -2821,7 +2825,7 @@ static const char P_BROWSER_SCRIPT_BOOTSTRAP_PART1[] =
         "{throw new Error(name+' value');}"
         "if(this.__pcoreCreatedElement804&&!this.__attached804){"
         "this.setAttribute(attr,String(n));return;}"
-        "if(!__pcoreSetAttribute({id:this.__id,name:attr,value:String(n)}))"
+        "if(!__pcoreSetAttribute(this.__id,attr,String(n)))"
         "{throw new Error(name+' update failed');}}});}"
         "PDefineLength('minLength','minlength');"
         "PDefineLength('maxLength','maxlength');"
@@ -2889,15 +2893,15 @@ static const char P_BROWSER_SCRIPT_BOOTSTRAP_PART1[] =
         "get:function(){var v=this.getAttribute('id');"
         "return v===null?'':v;},"
         "set:function(v){var old=this.__id;var s=String(v);"
-        "if(!__pcoreSetAttribute({id:this.__id,name:'id',value:s}))"
+        "if(!__pcoreSetAttribute(this.__id,'id',s))"
         "{throw new Error('id update failed');}this.__id=s;"
         "if(old!==s&&typeof g.__pcoreImageIdChanged9==='function'){"
         "g.__pcoreImageIdChanged9(this,old,s);}}});"
         "Object.defineProperty(PElement.prototype,'className',{"
         "get:function(){var v=this.getAttribute('class');"
         "return v===null?'':v;},"
-        "set:function(v){if(!__pcoreSetAttribute({id:this.__id,"
-        "name:'class',value:String(v)})){throw new Error("
+        "set:function(v){if(!__pcoreSetAttribute(this.__id,"
+        "'class',String(v))){throw new Error("
         "'className update failed');}}});"
         "function PClassList(owner){this.__owner=owner;}"
         "PClassList.prototype._tokens=function(){"
@@ -2912,9 +2916,10 @@ static const char P_BROWSER_SCRIPT_BOOTSTRAP_PART1[] =
         "if(s!==''){s+=' ';}s+=a[i];}"
         "this.__owner.className=s;};"
         "PClassList.prototype.contains=function(token){"
-        "var t=String(token);var a=this._tokens();var i;"
-        "for(i=0;i<a.length;i++){if(a[i]===t){return true;}}"
-        "return false;};"
+        "var t=String(token);var s=this.__owner.className;"
+        "if(t===''||/\\s/.test(t)){return false;}"
+        "if(this.__raw!==s){this.__raw=s;this.__words=' '+s.replace(/\\s+/g,' ')+' ';}"
+        "return this.__words.indexOf(' '+t+' ')>=0;};"
         "PClassList.prototype.add=function(){"
         "var a=this._tokens();var t;var i;var j;var found;"
         "for(i=0;i<arguments.length;i++){t=String(arguments[i]);"
@@ -3113,7 +3118,7 @@ static const char P_BROWSER_SCRIPT_BOOTSTRAP_PART1[] =
         "Object.defineProperty(PStyle.prototype,'cssText',{"
         "get:function(){return this.__owner.getAttribute('style')||'';},"
         "set:function(v){if(this.__owner&&this.__owner.__pcoreCreatedElement804){"
-        "this.__owner.setAttribute('style',String(v));return;}if(!__pcoreSetAttribute({id:this.__owner.__id,"
+        "this.__owner.setAttribute('style',String(v));return;}if(!__pcoreSetAttributeRequest({id:this.__owner.__id,"
         "name:'style',value:String(v)})){throw new Error('cssText update failed');}}});"
         "Object.defineProperty(PElement.prototype,'style',{"
         "get:function(){if(!this.__style){this.__style=new PStyle(this);}"
@@ -5705,7 +5710,7 @@ static const char P_BROWSER_SCRIPT_BOOTSTRAP_PART1[] =
         "Object.freeze(pdoctype);"
         "Object.defineProperty(pdocument,'title',{get:function(){var value;"
         "if(typeof g.__pcoreGetText==='function'){try{value=g.__pcoreGetText("
-        "{op:'documentTitle'});if(typeof value==='string'){pdocumentTitle=value;}"
+        "undefined,'documentTitle');if(typeof value==='string'){pdocumentTitle=value;}"
         "}catch(titleReadError){}}return pdocumentTitle;},set:function(v){var s=String(v);"
         "if(typeof g.__pcoreSetText==='function'){try{if(g.__pcoreSetText("
         "{op:'documentTitle',text:s})){pdocumentTitle=s;return;}}"
@@ -6457,8 +6462,8 @@ static const char P_BROWSER_SCRIPT_BOOTSTRAP_PART1[] =
         "if(!cache[s]){cache[s]=new PElement(s);}return cache[s];}"
         "function relation9(owner,kind,index){var value;"
         "if(!owner||typeof g.__pcoreGetNodeRelation!=='function'){return null;}"
-        "try{value=g.__pcoreGetNodeRelation({id:owner.__id,relation:kind,index:"
-        "index===undefined?0:index});}catch(relationError){return null;}return value;}"
+        "try{value=g.__pcoreGetNodeRelation(owner.__id,kind,"
+        "index===undefined?0:index);}catch(relationError){return null;}return value;}"
         "function list9(a,named,formControls){var i;Object.defineProperty(a,'item',{value:function(index){"
         "var n=Number(index);return n===n&&n>=0&&n===Math.floor(n)&&n<a.length?a[n]:null;},"
         "writable:false,configurable:false,enumerable:false});if(formControls){Object.defineProperty(a,"
@@ -6566,7 +6571,7 @@ static const char P_BROWSER_SCRIPT_BOOTSTRAP_PART1[] =
         "request={id:owner.__id,name:'media',value:String(value)};"
         "if(t==='source'){request.imageKind=2;request.imageName='media';"
         "request.imageRemoved=0;}"
-        "if(!__pcoreSetAttribute(request)){"
+        "if(!__pcoreSetAttributeRequest(request)){"
         "throw new Error('media update failed');}"
         "if(t==='source'&&typeof imageRefreshPicture9==='function'){"
         "imageRefreshPicture9(owner);}}"
@@ -6743,15 +6748,15 @@ static const char P_BROWSER_SCRIPT_BOOTSTRAP_PART1[] =
         "request={id:owner.__id,name:attr,value:String(value)};"
         "if(attr==='src'||attr==='srcset'||attr==='sizes'){request.imageKind=1;"
         "request.imageName=attr;request.imageRemoved=0;}"
-        "if(!__pcoreSetAttribute(request)){"
+        "if(!__pcoreSetAttributeRequest(request)){"
         "throw new Error(name+' update failed');}if(attr==='src'||attr==='srcset'||attr==='sizes'){"
         "after=imageSource9(owner);if(after!==before){imageInvalidate9(owner,before);}"
         "}}"
         "function imageBool9(owner,attr){return image9(owner)?owner.hasAttribute(attr):undefined;}"
         "function imageSetBool9(owner,attr,value,name){if(!image9(owner)){return;}"
-        "if(value){if(!__pcoreSetAttribute({id:owner.__id,name:attr,value:''})){"
+        "if(value){if(!__pcoreSetAttribute(owner.__id,attr,'')){"
         "throw new Error(name+' update failed');}}else if(owner.hasAttribute(attr)&&"
-        "!__pcoreRemoveAttribute({id:owner.__id,name:attr})){throw new Error(name+' update failed');}}"
+        "!__pcoreRemoveAttribute(owner.__id,attr)){throw new Error(name+' update failed');}}"
         "function imageDim9(owner,attr){var v;var n;if(!image9(owner)){return undefined;}"
         "v=owner.getAttribute(attr);if(v===null||v===''){return 0;}n=Number(v);"
         "return n===n&&isFinite(n)&&n>=0&&n<=2147483647&&n===Math.floor(n)?n:0;}"
@@ -6766,7 +6771,7 @@ static const char P_BROWSER_SCRIPT_BOOTSTRAP_PART1[] =
         "v=owner.getAttribute('crossorigin');return v===null?null:v;}"
         "function imageSetCrossOrigin9(owner,value){if(!image9(owner)){return;}"
         "if(value===null||value===undefined){if(owner.hasAttribute('crossorigin')&&"
-        "!__pcoreRemoveAttribute({id:owner.__id,name:'crossorigin'})){throw new Error("
+        "!__pcoreRemoveAttribute(owner.__id,'crossorigin')){throw new Error("
         "'crossOrigin update failed');}return;}"
         "imageSetAttr9(owner,'crossorigin',value,'crossOrigin');}"
         "Object.defineProperty(PElement.prototype,'alt',{get:function(){return imageAttr9(this,'alt');},"
@@ -6776,7 +6781,7 @@ static const char P_BROWSER_SCRIPT_BOOTSTRAP_PART1[] =
         "function sourceSetAttr9(owner,attr,value,name){var request;"
         "if(!source9(owner)){return;}request={id:owner.__id,name:attr,value:String(value),"
         "imageKind:2,imageName:attr,imageRemoved:0};"
-        "if(!__pcoreSetAttribute(request)){"
+        "if(!__pcoreSetAttributeRequest(request)){"
         "throw new Error(name+' update failed');}if(typeof imageRefreshPicture9==='function'){"
         "imageRefreshPicture9(owner);}}"
         "Object.defineProperty(PElement.prototype,'srcset',{get:function(){return image9(this)?"
@@ -6827,24 +6832,24 @@ static const char P_BROWSER_SCRIPT_BOOTSTRAP_PART1[] =
         "if(image9(this)&&(n==='src'||n==='srcset'||n==='sizes')){"
         "before=imageSource9(this);request={id:this.__id,name:n,value:String(value),"
         "imageKind:1,imageName:n,imageRemoved:0};"
-        "if(!__pcoreSetAttribute(request)){throw new Error('setAttribute failed');}"
+        "if(!__pcoreSetAttributeRequest(request)){throw new Error('setAttribute failed');}"
         "after=imageSource9(this);if(after!==before){imageInvalidate9(this,before);}"
         "return;}"
         "if(source9(this)&&(n==='media'||n==='type'||n==='srcset'||n==='sizes')){"
         "request={id:this.__id,name:n,value:String(value),imageKind:2,"
-        "imageName:n,imageRemoved:0};if(!__pcoreSetAttribute(request)){"
+        "imageName:n,imageRemoved:0};if(!__pcoreSetAttributeRequest(request)){"
         "throw new Error('setAttribute failed');}imageRefreshPicture9(this);return;}"
         "imageSetAttribute9.call(this,name,value);};"
         "PElement.prototype.removeAttribute=function(name){var n=String(name).toLowerCase();"
         "var before;var after;var request;"
         "if(image9(this)&&(n==='src'||n==='srcset'||n==='sizes')){"
         "before=imageSource9(this);request={id:this.__id,name:n,imageKind:1,"
-        "imageName:n,imageRemoved:1};if(!__pcoreRemoveAttribute(request)){"
+        "imageName:n,imageRemoved:1};if(!__pcoreRemoveAttributeRequest(request)){"
         "throw new Error('removeAttribute failed');}after=imageSource9(this);"
         "if(after!==before){imageInvalidate9(this,before);}return;}"
         "if(source9(this)&&(n==='media'||n==='type'||n==='srcset'||n==='sizes')){"
         "request={id:this.__id,name:n,imageKind:2,imageName:n,imageRemoved:1};"
-        "if(!__pcoreRemoveAttribute(request)){throw new Error('removeAttribute failed');}"
+        "if(!__pcoreRemoveAttributeRequest(request)){throw new Error('removeAttribute failed');}"
         "imageRefreshPicture9(this);return;}imageRemoveAttribute9.call(this,name);};"
         "PElement.prototype.contains=function(other){var n=other;var i=0;"
         "if(!other||typeof other.__id!=='string'){return false;}while(n&&i<64){"
@@ -7088,13 +7093,14 @@ static const char P_BROWSER_SCRIPT_BOOTSTRAP_PART1[] =
         "placeholderState9(owner);}"
         "if(name==='default'){return arg===null&&defaultState9(owner);}"
         "return false;}"
-        "function matchSimple9(owner,selector,level,scope){var s=trim9(selector);var pos=0;var start;var end;var token;var body;var eq;var name;var value;var op;var actual;var quote;var c;var pseudo;var arg;var depth;"
+        "function matchSimple9(owner,selector,level,scope){var s=trim9(selector);var pos=0;var start;var end;var token;var body;var eq;var name;var value;var op;var actual;var quote;var c;var pseudo;var arg;var depth;var attrs=Object.create(null);"
+        "function attr(n){if(!Object.prototype.hasOwnProperty.call(attrs,n)){attrs[n]=owner.getAttribute(n);}return attrs[n];}"
         "if(!owner||s===''){return false;}if(level===undefined){level=0;}if(level!==level||level<0||level>8){return false;}if(s==='*'){return true;}"
         "start=0;while(pos<s.length&&s.charAt(pos)!=='#'&&s.charAt(pos)!=='.'&&s.charAt(pos)!=='['&&s.charAt(pos)!==':'){pos++;}"
         "if(pos>0){token=s.substring(0,pos);if(token==='*'){if(pos!==1){return false;}}else if(owner.localName!==token.toLowerCase()){return false;}}"
         "while(pos<s.length){if(s.charAt(pos)==='#'){start=++pos;while(pos<s.length&&s.charAt(pos)!=='#'&&s.charAt(pos)!=='.'&&s.charAt(pos)!=='['&&s.charAt(pos)!==':'){pos++;}"
-        "if(start===pos||owner.id!==s.substring(start,pos)){return false;}}else if(s.charAt(pos)==='.'){start=++pos;while(pos<s.length&&s.charAt(pos)!=='#'&&s.charAt(pos)!=='.'&&s.charAt(pos)!=='['&&s.charAt(pos)!==':'){pos++;}"
-        "token=s.substring(start,pos);if(token===''||!owner.classList.contains(token)){return false;}}else if(s.charAt(pos)===':'){"
+        "if(start===pos||attr('id')!==s.substring(start,pos)){return false;}}else if(s.charAt(pos)==='.'){start=++pos;while(pos<s.length&&s.charAt(pos)!=='#'&&s.charAt(pos)!=='.'&&s.charAt(pos)!=='['&&s.charAt(pos)!==':'){pos++;}"
+        "token=s.substring(start,pos);actual=attr('class');if(token===''||actual===null||(' '+actual.replace(/\\s+/g,' ')+' ').indexOf(' '+token+' ')<0){return false;}}else if(s.charAt(pos)===':'){"
         "if(s.charAt(pos+1)===':'){return false;}start=++pos;while(pos<s.length&&s.charAt(pos)!=='#'&&s.charAt(pos)!=='.'&&s.charAt(pos)!=='['&&s.charAt(pos)!==':'&&s.charAt(pos)!=='('){pos++;}"
         "pseudo=s.substring(start,pos).toLowerCase();if(pseudo===''){return false;}arg=null;if(s.charAt(pos)==='('){end=pos+1;depth=1;quote='';"
         "while(end<s.length){c=s.charAt(end);if(quote!==''){if(c===quote){quote='';}}else if(c==='\\\"'||c==='\\''){quote=c;}"
@@ -7104,12 +7110,12 @@ static const char P_BROWSER_SCRIPT_BOOTSTRAP_PART1[] =
         "end=pos+1;quote='';while(end<s.length){c=s.charAt(end);if(quote!==''){if(c===quote){quote='';}}"
         "else if(c==='\\\"'||c==='\\''){quote=c;}else if(c===']'){break;}end++;}"
         "if(end>=s.length||quote!==''){return false;}body=trim9(s.substring(pos+1,end));eq=body.indexOf('=');"
-        "if(eq<0){if(body===''||!owner.hasAttribute(body)){return false;}}else{name=trim9(body.substring(0,eq));op='=';"
+        "if(eq<0){if(body===''||attr(body)===null){return false;}}else{name=trim9(body.substring(0,eq));op='=';"
         "if(name.charAt(name.length-1)==='^'||name.charAt(name.length-1)==='$'||name.charAt(name.length-1)==='*'||"
         "name.charAt(name.length-1)==='~'||name.charAt(name.length-1)==='|'){op=name.charAt(name.length-1)+'=';name=trim9(name.substring(0,name.length-1));}"
         "value=trim9(body.substring(eq+1));if(value.charAt(0)==='\\\"'||value.charAt(0)==='\\''){quote=value.charAt(0);"
         "if(value.charAt(value.length-1)!==quote){return false;}value=value.substring(1,value.length-1);}"
-        "if(name===''){return false;}actual=owner.getAttribute(name);if(actual===null){return false;}"
+        "if(name===''){return false;}actual=attr(name);if(actual===null){return false;}"
         "if(op==='='){if(actual!==value){return false;}}else if(value===''){return false;}"
         "else if(op==='^='){if(actual.substring(0,value.length)!==value){return false;}}"
         "else if(op==='$='){if(actual.substring(actual.length-value.length)!==value){return false;}}"
@@ -7310,7 +7316,7 @@ static const char P_BROWSER_SCRIPT_BOOTSTRAP_PART1[] =
         "var XML_NS10='http://www.w3.org/XML/1998/namespace';"
         "var XMLNS_NS10='http://www.w3.org/2000/xmlns/';"
         "function r(o,k,i){var v;if(!o||typeof g.__pcoreGetNodeRelation!=='function'){return null;}"
-        "try{v=g.__pcoreGetNodeRelation({id:o.__id,relation:k,index:i===undefined?0:i});}"
+        "try{v=g.__pcoreGetNodeRelation(o.__id,k,i===undefined?0:i);}"
         "catch(e){return null;}return v;}"
         "function ns(o){var a=[],n=Number(r(o,11,0)),i,v;"
         "if(!(n>=0&&n===Math.floor(n))){n=0;}for(i=0;i<n;i++){v=r(o,12,i);"
@@ -7436,7 +7442,7 @@ static const char P_BROWSER_SCRIPT_BOOTSTRAP_PART1[] =
         "var P=g.__pcorePElement;var S=g.Symbol;var doc=g.document;"
         "var oldRemoveChild11;"
         "function r(o,k,i){var v;if(!o||typeof g.__pcoreGetNodeRelation!=='function'){return null;}"
-        "try{v=g.__pcoreGetNodeRelation({id:o.__id,relation:k,index:i===undefined?0:i});}"
+        "try{v=g.__pcoreGetNodeRelation(o.__id,k,i===undefined?0:i);}"
         "catch(e){return null;}return v;}"
         "function num(o,k,i){var v=r(o,k,i),n=Number(v);return n===n&&n>=0&&n===Math.floor(n)?n:0;}"
         "function wrap(id){if(typeof id!=='string'||id===''){return null;}return doc.getElementById(id);}"
@@ -8507,7 +8513,7 @@ static const char P_BROWSER_SCRIPT_BOOTSTRAP_PART1[] =
         "function lookupNamespace12(o,v){var s=v===null||v===undefined?'':String(v);"
         "if(s==='xml'){return XML_NS;}return s===''?namespace12(o):null;}"
         "function relation(o,k,i){var v;if(!o||typeof g.__pcoreGetNodeRelation!=='function'){return null;}"
-        "try{v=g.__pcoreGetNodeRelation({id:o.__id,relation:k,index:i===undefined?0:i});}"
+        "try{v=g.__pcoreGetNodeRelation(o.__id,k,i===undefined?0:i);}"
         "catch(e){return null;}return v;}"
         "function isDoctype(o){return o===doc.doctype;}"
         "function known(o){return o===doc||isDoctype(o)||!!(o&&typeof o.nodeType==='number'&&"
@@ -8679,7 +8685,7 @@ static const char P_BROWSER_SCRIPT_BOOTSTRAP_PART1[] =
         "g.__pcoreFocusAppliedScroll(r.x,r.y);}}"
         "function focusScrollable(id,relation){var value;"
         "if(typeof g.__pcoreGetNodeRelation!=='function'){return 0;}"
-        "try{value=g.__pcoreGetNodeRelation({id:id,relation:relation,index:0});}"
+        "try{value=g.__pcoreGetNodeRelation(id,relation,0);}"
         "catch(focusRelationError){return 0;}return value===1?1:0;}"
         "P.prototype.focus=function(options){var prevent=0;var nested=0;"
         "var result;var n;var depth=0;"
@@ -10312,78 +10318,85 @@ static int p_browser_script_dom_has_element(void *pw,
             out_capacity, out_len);
 }
 
+static const char *p_browser_script_typed_string(
+        const PScriptTypedValue *args, int count, int index)
+{
+    if (index >= count || args[index].type != PSCRIPT_TYPED_STRING ||
+            args[index].string == NULL || args[index].length < 0 ||
+            memchr(args[index].string, '\0', (size_t) args[index].length) != NULL) {
+        return NULL;
+    }
+    /* Duktape's borrowed lstring has a trailing NUL; Core uses C strings. */
+    return args[index].string;
+}
+
+static int p_browser_script_typed_capacity(PScriptTypedResult *result, int length)
+{
+    char *buffer;
+
+    if (length < 0 || length > PBROWSER_SCRIPT_TEXT_MAX_BYTES) {
+        return 1;
+    }
+    if (length >= result->capacity) {
+        buffer = result->reserve(result->buffer_pw, length + 1);
+        if (buffer == NULL) {
+            return 1;
+        }
+        result->buffer = buffer;
+        result->capacity = length + 1;
+    }
+    return 0;
+}
+
+static int p_browser_script_typed_text(PScriptTypedResult *result, int length)
+{
+    if (length < 0 || length >= result->capacity ||
+            length > PBROWSER_SCRIPT_TEXT_MAX_BYTES) {
+        return 1;
+    }
+    result->buffer[length] = '\0';
+    result->value.type = PSCRIPT_TYPED_STRING;
+    result->value.string = result->buffer;
+    result->value.length = length;
+    return 0;
+}
+
 static int p_browser_script_dom_get_text(void *pw,
-        const char *args_json, int args_len, char *out_json,
-        int out_capacity, int *out_len)
+        const PScriptTypedValue *args, int count, PScriptTypedResult *out)
 {
     p_browser_script_dom_read_binding *binding;
-    HANDLE root;
-    HANDLE object;
     const char *id;
     const char *op;
-    char *text;
-    int allocated_len;
     int text_len;
     int result;
+    int title;
 
     binding = (p_browser_script_dom_read_binding *) pw;
-    object = NULL;
-    root = p_browser_script_args_object(args_json, args_len, &object);
-    id = (object != NULL) ? PJson_GetString(object, "id") : NULL;
-    op = (object != NULL) ? PJson_GetString(object, "op") : NULL;
-    text = NULL;
+    id = p_browser_script_typed_string(args, count, 0);
+    op = p_browser_script_typed_string(args, count, 1);
+    title = op != NULL && strcmp(op, "documentTitle") == 0;
     text_len = 0;
-    if (binding == NULL || root == NULL) {
-        PJson_Free(root);
+    if (binding == NULL || (title ? binding->get_document_title == NULL :
+            (id == NULL || binding->callbacks.get_text == NULL))) {
         return 1;
     }
-    if (op != NULL && strcmp(op, "documentTitle") == 0) {
-        if (binding->get_document_title == NULL ||
-                binding->get_document_title(binding->callbacks.pw, NULL, 0,
-                &text_len) != 0) {
-            PJson_Free(root);
+    result = title ? binding->get_document_title(binding->callbacks.pw,
+            out->buffer, out->capacity, &text_len) :
+            binding->callbacks.get_text(binding->callbacks.pw, id,
+            out->buffer, out->capacity, &text_len);
+    if (result != 0 || text_len < 0 || text_len > PBROWSER_SCRIPT_TEXT_MAX_BYTES) {
+        return 1;
+    }
+    if (text_len >= out->capacity) {
+        if (p_browser_script_typed_capacity(out, text_len)) {
             return 1;
         }
-    } else {
-        if (id == NULL || binding->callbacks.get_text == NULL ||
-                binding->callbacks.get_text(binding->callbacks.pw, id, NULL,
-                0, &text_len) != 0) {
-            PJson_Free(root);
-            return 1;
-        }
+        result = title ? binding->get_document_title(binding->callbacks.pw,
+                out->buffer, out->capacity, &text_len) :
+                binding->callbacks.get_text(binding->callbacks.pw, id,
+                out->buffer, out->capacity, &text_len);
     }
-    if (text_len < 0 || text_len > PBROWSER_SCRIPT_TEXT_MAX_BYTES) {
-        PJson_Free(root);
-        return 1;
-    }
-    allocated_len = text_len;
-    text = (char *) malloc((size_t) allocated_len + 1);
-    if (text == NULL) {
-        free(text);
-        PJson_Free(root);
-        return 1;
-    }
-    if (op != NULL && strcmp(op, "documentTitle") == 0) {
-        result = binding->get_document_title == NULL ? 1 :
-                binding->get_document_title(binding->callbacks.pw, text,
-                allocated_len + 1, &text_len);
-    } else {
-        result = binding->callbacks.get_text == NULL ? 1 :
-                binding->callbacks.get_text(binding->callbacks.pw, id, text,
-                allocated_len + 1, &text_len);
-    }
-    if (result != 0 || text_len < 0 || text_len > allocated_len ||
-            text_len > PBROWSER_SCRIPT_TEXT_MAX_BYTES) {
-        free(text);
-        PJson_Free(root);
-        return 1;
-    }
-    text[text_len] = '\0';
-    result = p_browser_script_write_string(text, out_json,
-            out_capacity, out_len);
-    free(text);
-    PJson_Free(root);
-    return result;
+    return result != 0 ? 1 : p_browser_script_typed_text(out, text_len);
 }
 
 static int p_browser_script_relation_is_count(unsigned int relation)
@@ -10422,42 +10435,31 @@ static int p_browser_script_relation_is_count(unsigned int relation)
 }
 
 static int p_browser_script_dom_get_relation(void *pw,
-        const char *args_json, int args_len, char *out_json,
-        int out_capacity, int *out_len)
+        const PScriptTypedValue *args, int count, PScriptTypedResult *out)
 {
     p_browser_script_dom_relation_binding *binding;
-    HANDLE root;
-    HANDLE object;
     const char *id;
     int relation_value;
     int index_value;
     int result;
     int number;
-    char *value;
     int value_len;
-    int allocated_len;
 
     binding = (p_browser_script_dom_relation_binding *) pw;
-    object = NULL;
-    root = p_browser_script_args_object(args_json, args_len, &object);
-    id = (object != NULL) ? PJson_GetString(object, "id") : NULL;
-    relation_value = (object != NULL) ?
-            PJson_GetInt(object, "relation") : 0;
-    index_value = (object != NULL) ? PJson_GetInt(object, "index") : 0;
-    value = NULL;
+    id = p_browser_script_typed_string(args, count, 0);
+    relation_value = count > 1 && args[1].type == PSCRIPT_TYPED_INT ? args[1].integer : 0;
+    index_value = count > 2 && args[2].type == PSCRIPT_TYPED_INT ? args[2].integer : 0;
     value_len = 0;
     number = 0;
-    if (binding == NULL || root == NULL || id == NULL || id[0] == '\0' ||
+    if (binding == NULL || id == NULL || id[0] == '\0' ||
             relation_value <= 0 || index_value < 0 ||
             binding->callbacks.get_relation == NULL) {
-        PJson_Free(root);
         return 1;
     }
     if (p_browser_script_relation_is_count((unsigned int) relation_value)) {
         result = binding->callbacks.get_relation(binding->callbacks.pw, id,
                 (unsigned int) relation_value, (unsigned int) index_value,
                 NULL, 0, NULL, &number);
-        PJson_Free(root);
         if (result < 0) {
             return 1;
         }
@@ -10467,42 +10469,30 @@ static int p_browser_script_dom_get_relation(void *pw,
         if (number < 0) {
             number = 0;
         }
-        return p_browser_script_write_int(number, out_json, out_capacity,
-                out_len);
+        out->value.type = PSCRIPT_TYPED_INT;
+        out->value.integer = number;
+        return 0;
     }
     result = binding->callbacks.get_relation(binding->callbacks.pw, id,
             (unsigned int) relation_value, (unsigned int) index_value,
-            NULL, 0, &value_len, NULL);
+            out->buffer, out->capacity, &value_len, NULL);
     if (result == 2) {
-        PJson_Free(root);
-        return p_browser_script_write_null(out_json, out_capacity, out_len);
+        out->value.type = PSCRIPT_TYPED_NULL;
+        return 0;
     }
     if (result != 0 || value_len < 0 ||
             value_len > PBROWSER_SCRIPT_TEXT_MAX_BYTES) {
-        PJson_Free(root);
         return 1;
     }
-    allocated_len = value_len;
-    value = (char *) malloc((size_t) allocated_len + 1);
-    if (value == NULL) {
-        PJson_Free(root);
-        return 1;
+    if (value_len >= out->capacity) {
+        if (p_browser_script_typed_capacity(out, value_len)) {
+            return 1;
+        }
+        result = binding->callbacks.get_relation(binding->callbacks.pw, id,
+                (unsigned int) relation_value, (unsigned int) index_value,
+                out->buffer, out->capacity, &value_len, NULL);
     }
-    result = binding->callbacks.get_relation(binding->callbacks.pw, id,
-            (unsigned int) relation_value, (unsigned int) index_value, value,
-            allocated_len + 1, &value_len, NULL);
-    if (result != 0 || value_len < 0 || value_len > allocated_len ||
-            value_len > PBROWSER_SCRIPT_TEXT_MAX_BYTES) {
-        free(value);
-        PJson_Free(root);
-        return 1;
-    }
-    value[value_len] = '\0';
-    result = p_browser_script_write_string(value, out_json, out_capacity,
-            out_len);
-    free(value);
-    PJson_Free(root);
-    return result;
+    return result != 0 ? 1 : p_browser_script_typed_text(out, value_len);
 }
 
 static int p_browser_script_dom_set_text(void *pw,
@@ -12276,64 +12266,40 @@ static int p_browser_script_navigation(void *pw,
 }
 
 static int p_browser_script_dom_get_attribute(void *pw,
-        const char *args_json, int args_len, char *out_json,
-        int out_capacity, int *out_len)
+        const PScriptTypedValue *args, int count, PScriptTypedResult *out)
 {
     p_browser_script_dom_attribute_binding *binding;
-    HANDLE root;
-    HANDLE object;
     const char *id;
     const char *name;
-    char *value;
-    int allocated_len;
     int value_len;
     int status;
-    int result;
 
     binding = (p_browser_script_dom_attribute_binding *) pw;
-    object = NULL;
-    root = p_browser_script_args_object(args_json, args_len, &object);
-    id = (object != NULL) ? PJson_GetString(object, "id") : NULL;
-    name = (object != NULL) ? PJson_GetString(object, "name") : NULL;
-    value = NULL;
+    id = p_browser_script_typed_string(args, count, 0);
+    name = p_browser_script_typed_string(args, count, 1);
     value_len = 0;
-    if (binding == NULL || root == NULL || id == NULL || name == NULL ||
+    if (binding == NULL || id == NULL || name == NULL ||
             binding->callbacks.get_attribute == NULL) {
-        PJson_Free(root);
         return 1;
     }
     status = binding->callbacks.get_attribute(binding->callbacks.pw, id,
-            name, NULL, 0, &value_len);
+            name, out->buffer, out->capacity, &value_len);
     if (status == 1) {
-        PJson_Free(root);
-        return p_browser_script_write_null(out_json, out_capacity,
-                out_len);
+        out->value.type = PSCRIPT_TYPED_NULL;
+        return 0;
     }
     if (status != 0 || value_len < 0 ||
             value_len > PBROWSER_SCRIPT_TEXT_MAX_BYTES) {
-        PJson_Free(root);
         return 1;
     }
-    allocated_len = value_len;
-    value = (char *) malloc((size_t) allocated_len + 1);
-    if (value == NULL) {
-        PJson_Free(root);
-        return 1;
+    if (value_len >= out->capacity) {
+        if (p_browser_script_typed_capacity(out, value_len)) {
+            return 1;
+        }
+        status = binding->callbacks.get_attribute(binding->callbacks.pw, id,
+                name, out->buffer, out->capacity, &value_len);
     }
-    status = binding->callbacks.get_attribute(binding->callbacks.pw, id,
-            name, value, allocated_len + 1, &value_len);
-    if (status != 0 || value_len < 0 || value_len > allocated_len ||
-            value_len > PBROWSER_SCRIPT_TEXT_MAX_BYTES) {
-        free(value);
-        PJson_Free(root);
-        return 1;
-    }
-    value[value_len] = '\0';
-    result = p_browser_script_write_string(value, out_json,
-            out_capacity, out_len);
-    free(value);
-    PJson_Free(root);
-    return result;
+    return status != 0 ? 1 : p_browser_script_typed_text(out, value_len);
 }
 
 static int p_browser_script_image_source_attribute_valid(
@@ -12385,12 +12351,9 @@ static void p_browser_script_dom_notify_image_source(
 }
 
 static int p_browser_script_dom_set_attribute(void *pw,
-        const char *args_json, int args_len, char *out_json,
-        int out_capacity, int *out_len)
+        const PScriptTypedValue *args, int count, PScriptTypedResult *out)
 {
     p_browser_script_dom_attribute_binding *binding;
-    HANDLE root;
-    HANDLE object;
     const char *id;
     const char *name;
     const char *value;
@@ -12399,22 +12362,17 @@ static int p_browser_script_dom_set_attribute(void *pw,
     int changed;
 
     binding = (p_browser_script_dom_attribute_binding *) pw;
-    object = NULL;
-    root = p_browser_script_args_object(args_json, args_len, &object);
-    id = (object != NULL) ? PJson_GetString(object, "id") : NULL;
-    name = (object != NULL) ? PJson_GetString(object, "name") : NULL;
-    value = (object != NULL) ? PJson_GetString(object, "value") : NULL;
-    image_attribute = (object != NULL) ?
-            PJson_GetString(object, "imageName") : NULL;
-    image_kind = (object != NULL) ? PJson_GetInt(object, "imageKind") : 0;
+    id = p_browser_script_typed_string(args, count, 0);
+    name = p_browser_script_typed_string(args, count, 1);
+    value = p_browser_script_typed_string(args, count, 2);
+    image_attribute = p_browser_script_typed_string(args, count, 3);
+    image_kind = count > 4 && args[4].type == PSCRIPT_TYPED_INT ? args[4].integer : 0;
     if (binding == NULL || binding->callbacks.set_attribute == NULL) {
-        PJson_Free(root);
         return 1;
     }
-    if (root == NULL || id == NULL || name == NULL || value == NULL) {
-        PJson_Free(root);
-        return p_browser_script_write_bool(0, out_json, out_capacity,
-                out_len);
+    out->value.type = PSCRIPT_TYPED_BOOL;
+    if (id == NULL || name == NULL || value == NULL) {
+        return 0;
     }
     changed = binding->callbacks.set_attribute(binding->callbacks.pw, id,
             name, value);
@@ -12422,21 +12380,17 @@ static int p_browser_script_dom_set_attribute(void *pw,
         p_browser_script_dom_notify_image_source(binding, id,
                 (unsigned int) image_kind, image_attribute, name, 0);
     }
-    PJson_Free(root);
     if (changed < 0) {
         return 1;
     }
-    return p_browser_script_write_bool(changed > 0, out_json,
-            out_capacity, out_len);
+    out->value.integer = changed > 0;
+    return 0;
 }
 
 static int p_browser_script_dom_remove_attribute(void *pw,
-        const char *args_json, int args_len, char *out_json,
-        int out_capacity, int *out_len)
+        const PScriptTypedValue *args, int count, PScriptTypedResult *out)
 {
     p_browser_script_dom_attribute_binding *binding;
-    HANDLE root;
-    HANDLE object;
     const char *id;
     const char *name;
     const char *image_attribute;
@@ -12444,21 +12398,16 @@ static int p_browser_script_dom_remove_attribute(void *pw,
     int changed;
 
     binding = (p_browser_script_dom_attribute_binding *) pw;
-    object = NULL;
-    root = p_browser_script_args_object(args_json, args_len, &object);
-    id = (object != NULL) ? PJson_GetString(object, "id") : NULL;
-    name = (object != NULL) ? PJson_GetString(object, "name") : NULL;
-    image_attribute = (object != NULL) ?
-            PJson_GetString(object, "imageName") : NULL;
-    image_kind = (object != NULL) ? PJson_GetInt(object, "imageKind") : 0;
+    id = p_browser_script_typed_string(args, count, 0);
+    name = p_browser_script_typed_string(args, count, 1);
+    image_attribute = p_browser_script_typed_string(args, count, 2);
+    image_kind = count > 3 && args[3].type == PSCRIPT_TYPED_INT ? args[3].integer : 0;
     if (binding == NULL || binding->callbacks.remove_attribute == NULL) {
-        PJson_Free(root);
         return 1;
     }
-    if (root == NULL || id == NULL || name == NULL) {
-        PJson_Free(root);
-        return p_browser_script_write_bool(0, out_json, out_capacity,
-                out_len);
+    out->value.type = PSCRIPT_TYPED_BOOL;
+    if (id == NULL || name == NULL) {
+        return 0;
     }
     changed = binding->callbacks.remove_attribute(binding->callbacks.pw,
             id, name);
@@ -12466,12 +12415,11 @@ static int p_browser_script_dom_remove_attribute(void *pw,
         p_browser_script_dom_notify_image_source(binding, id,
                 (unsigned int) image_kind, image_attribute, name, 1);
     }
-    PJson_Free(root);
     if (changed < 0) {
         return 1;
     }
-    return p_browser_script_write_bool(changed > 0, out_json,
-            out_capacity, out_len);
+    out->value.integer = changed > 0;
+    return 0;
 }
 
 static int p_browser_script_event_add_listener(void *pw,
@@ -13323,8 +13271,8 @@ PBROWSER_API int PBrowser_ScriptSessionRegisterDomReadCallbacks(
         free(binding);
         return rc;
     }
-    rc = PScript_RegisterGlobalJsonFunction(session->runtime,
-            "__pcoreGetText", -1, p_browser_script_dom_get_text, binding);
+    rc = PScript_RegisterTypedNative(session->runtime, "__pcoreGetText", -1,
+            PSCRIPT_TYPED_NATIVE_VERSION, p_browser_script_dom_get_text, binding);
     if (rc != PSCRIPT_OK) {
         PScript_UnregisterGlobalJsonFunction(session->runtime,
                 "__pcoreHasElement", -1);
@@ -13369,8 +13317,8 @@ PBROWSER_API int PBrowser_ScriptSessionRegisterDomReadCallbacksEx(
         free(binding);
         return rc;
     }
-    rc = PScript_RegisterGlobalJsonFunction(session->runtime,
-            "__pcoreGetText", -1, p_browser_script_dom_get_text, binding);
+    rc = PScript_RegisterTypedNative(session->runtime, "__pcoreGetText", -1,
+            PSCRIPT_TYPED_NATIVE_VERSION, p_browser_script_dom_get_text, binding);
     if (rc != PSCRIPT_OK) {
         PScript_UnregisterGlobalJsonFunction(session->runtime,
                 "__pcoreHasElement", -1);
@@ -13764,9 +13712,8 @@ PBROWSER_API int PBrowser_ScriptSessionRegisterDomRelationCallbacks(
         return PSCRIPT_ERROR_FATAL;
     }
     memcpy(&binding->callbacks, callbacks, sizeof(binding->callbacks));
-    rc = PScript_RegisterGlobalJsonFunction(session->runtime,
-            "__pcoreGetNodeRelation", -1, p_browser_script_dom_get_relation,
-            binding);
+    rc = PScript_RegisterTypedNative(session->runtime, "__pcoreGetNodeRelation", -1,
+            PSCRIPT_TYPED_NATIVE_VERSION, p_browser_script_dom_get_relation, binding);
     if (rc != PSCRIPT_OK) {
         free(binding);
         return rc;
@@ -19279,25 +19226,22 @@ PBROWSER_API int PBrowser_ScriptSessionRegisterDomAttributeCallbacks(
     }
     memset(binding, 0, sizeof(*binding));
     memcpy(&binding->callbacks, callbacks, sizeof(binding->callbacks));
-    rc = PScript_RegisterGlobalJsonFunction(session->runtime,
-            "__pcoreGetAttribute", -1, p_browser_script_dom_get_attribute,
-            binding);
+    rc = PScript_RegisterTypedNative(session->runtime, "__pcoreGetAttribute", -1,
+            PSCRIPT_TYPED_NATIVE_VERSION, p_browser_script_dom_get_attribute, binding);
     if (rc != PSCRIPT_OK) {
         free(binding);
         return rc;
     }
-    rc = PScript_RegisterGlobalJsonFunction(session->runtime,
-            "__pcoreSetAttribute", -1, p_browser_script_dom_set_attribute,
-            binding);
+    rc = PScript_RegisterTypedNative(session->runtime, "__pcoreSetAttribute", -1,
+            PSCRIPT_TYPED_NATIVE_VERSION, p_browser_script_dom_set_attribute, binding);
     if (rc != PSCRIPT_OK) {
         PScript_UnregisterGlobalJsonFunction(session->runtime,
                 "__pcoreGetAttribute", -1);
         free(binding);
         return rc;
     }
-    rc = PScript_RegisterGlobalJsonFunction(session->runtime,
-            "__pcoreRemoveAttribute", -1,
-            p_browser_script_dom_remove_attribute, binding);
+    rc = PScript_RegisterTypedNative(session->runtime, "__pcoreRemoveAttribute", -1,
+            PSCRIPT_TYPED_NATIVE_VERSION, p_browser_script_dom_remove_attribute, binding);
     if (rc != PSCRIPT_OK) {
         PScript_UnregisterGlobalJsonFunction(session->runtime,
                 "__pcoreGetAttribute", -1);
