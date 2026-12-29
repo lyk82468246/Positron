@@ -119,6 +119,10 @@ dom_exception _dom_document_initialise(dom_document *doc,
 	dom_exception err;
 	dom_string *name;
 
+	doc->id_index = NULL;
+	doc->id_index_mutating = 0;
+	doc->id_index_over_cap = false;
+
 	err = dom_string_create((const uint8_t *) "#document", 
 			SLEN("#document"), &name);
 	if (err != DOM_NO_ERR)
@@ -295,6 +299,7 @@ dom_exception _dom_document_initialise(dom_document *doc,
 bool _dom_document_finalise(dom_document *doc)
 {
 	/* Finalise base class, delete the tree in force */
+	_dom_document_destroy_id_index(doc);
 	_dom_node_finalise(&doc->base);
 
 	/* Now, the first_child and last_child should be null */
@@ -844,13 +849,161 @@ dom_exception _dom_document_get_elements_by_tag_name_ns(
  * the responsibility of the caller to unref the node once it has
  * finished with it.
  */
+#define DOM_ID_INDEX_SLOTS 8192U
+#define DOM_ID_INDEX_MAX 4096U
+
+struct dom_id_index_entry {
+	dom_string *id;
+	dom_element *element;
+};
+
+void _dom_document_destroy_id_index(dom_document *doc)
+{
+	unsigned int i;
+
+	if (doc == NULL || doc->id_index == NULL)
+		return;
+	for (i = 0; i < DOM_ID_INDEX_SLOTS; i++)
+		dom_string_unref(doc->id_index[i].id);
+	free(doc->id_index);
+	doc->id_index = NULL;
+}
+
+void _dom_document_invalidate_id_index(dom_document *doc)
+{
+	if (doc == NULL)
+		return;
+	_dom_document_destroy_id_index(doc);
+	doc->id_index_over_cap = false;
+}
+
+void _dom_document_id_index_enter(dom_document *doc)
+{
+	if (doc == NULL)
+		return;
+	_dom_document_invalidate_id_index(doc);
+	doc->id_index_mutating++;
+}
+
+void _dom_document_id_index_leave(dom_document *doc)
+{
+	if (doc == NULL)
+		return;
+	_dom_document_invalidate_id_index(doc);
+	assert(doc->id_index_mutating != 0);
+	doc->id_index_mutating--;
+}
+
+static unsigned int dom_id_index_slot(dom_string *id)
+{
+	const uint8_t *bytes;
+	size_t i, length;
+	uint32_t hash;
+
+	/* dom_string_isequal treats NULL as the empty string. */
+	if (id == NULL)
+		return (unsigned int) (2166136261UL & (DOM_ID_INDEX_SLOTS - 1));
+	bytes = (const uint8_t *) dom_string_data(id);
+	length = dom_string_byte_length(id);
+	hash = 2166136261UL;
+	for (i = 0; i < length; i++) {
+		hash ^= bytes[i];
+		hash *= 16777619UL;
+	}
+	return (unsigned int) (hash & (DOM_ID_INDEX_SLOTS - 1));
+}
+
+/* Exact baseline preorder, with no recursion or traversal-sized stack. */
+static void dom_id_index_build(dom_document *doc, dom_node_internal *root)
+{
+	dom_node_internal *node;
+	dom_string *id;
+	dom_exception err;
+	unsigned int slot, count;
+
+	doc->id_index = calloc(DOM_ID_INDEX_SLOTS, sizeof(*doc->id_index));
+	if (doc->id_index == NULL) {
+		doc->id_index_over_cap = true;
+		return;
+	}
+	count = 0;
+	node = root;
+	while (node != NULL) {
+		if (node->type == DOM_ELEMENT_NODE) {
+			id = NULL;
+			err = _dom_element_get_id((dom_element *) node, &id);
+			if (err != DOM_NO_ERR) {
+				dom_string_unref(id);
+				break;
+			}
+			if (id != NULL) {
+				slot = dom_id_index_slot(id);
+				while (doc->id_index[slot].id != NULL &&
+						!dom_string_isequal(doc->id_index[slot].id, id))
+					slot = (slot + 1) & (DOM_ID_INDEX_SLOTS - 1);
+				if (doc->id_index[slot].id == NULL) {
+					if (count == DOM_ID_INDEX_MAX) {
+						dom_string_unref(id);
+						break;
+					}
+					doc->id_index[slot].id = dom_string_ref(id);
+					doc->id_index[slot].element = (dom_element *) node;
+					count++;
+				}
+				dom_string_unref(id);
+			}
+		}
+		if (node->first_child != NULL) {
+			node = node->first_child;
+		} else {
+			while (node != NULL) {
+				if (node->next != NULL) {
+					node = node->next;
+					break;
+				} else if (node->parent != root) {
+					node = node->parent;
+				} else {
+					node = NULL;
+				}
+			}
+		}
+	}
+	if (node != NULL) {
+		_dom_document_destroy_id_index(doc);
+		doc->id_index_over_cap = true;
+	}
+}
+
 dom_exception _dom_document_get_element_by_id(dom_document *doc,
 		dom_string *id, dom_element **result)
 {
 	dom_node_internal *root;
 	dom_exception err;
+	unsigned int slot;
 
 	*result = NULL;
+
+	if (doc->id_index_mutating == 0 && !doc->id_index_over_cap &&
+			doc->id_index == NULL) {
+		err = dom_document_get_document_element(doc, (void *) &root);
+		if (err != DOM_NO_ERR)
+			return err;
+		if (root == NULL)
+			return DOM_NO_ERR;
+		dom_id_index_build(doc, root);
+		dom_node_unref(root);
+	}
+	if (doc->id_index_mutating == 0 && doc->id_index != NULL) {
+		slot = dom_id_index_slot(id);
+		while (doc->id_index[slot].id != NULL) {
+			if (dom_string_isequal(doc->id_index[slot].id, id)) {
+				*result = (dom_element *) dom_node_ref(doc->id_index[slot].element);
+				break;
+			}
+			slot = (slot + 1) & (DOM_ID_INDEX_SLOTS - 1);
+		}
+		return DOM_NO_ERR;
+	}
 
 	err = dom_document_get_document_element(doc, (void *) &root);
 	if (err != DOM_NO_ERR)
@@ -1531,6 +1684,7 @@ void _dom_document_try_destroy(dom_document *doc)
  */
 void _dom_document_set_id_name(dom_document *doc, dom_string *name)
 {
+	_dom_document_invalidate_id_index(doc);
 	if (doc->id_name != NULL)
 		dom_string_unref(doc->id_name);
 	doc->id_name = dom_string_ref(name);

@@ -223,7 +223,20 @@ dom_exception dom_attr_get_integer(dom_attr *a, uint32_t *value)
  *         DOM_ATTR_WRONG_TYPE_ERR if the attribute node is not a integer
  *                                 attribute
  */
+static dom_exception dom_attr_set_integer_mutating(dom_attr *a, uint32_t value);
+
 dom_exception dom_attr_set_integer(dom_attr *a, uint32_t value)
+{
+	dom_exception err;
+	dom_document *doc = dom_node_get_owner(a);
+
+	_dom_document_id_index_enter(doc);
+	err = dom_attr_set_integer_mutating(a, value);
+	_dom_document_id_index_leave(doc);
+	return err;
+}
+
+static dom_exception dom_attr_set_integer_mutating(dom_attr *a, uint32_t value)
 {
 	struct dom_document *doc;
 	struct dom_node_internal *ele;
@@ -285,7 +298,20 @@ dom_exception dom_attr_get_short(dom_attr *a, unsigned short *value)
  *         DOM_ATTR_WRONG_TYPE_ERR if the attribute node is not a short
  *                                 attribute
  */
+static dom_exception dom_attr_set_short_mutating(dom_attr *a, unsigned short value);
+
 dom_exception dom_attr_set_short(dom_attr *a, unsigned short value)
+{
+	dom_exception err;
+	dom_document *doc = dom_node_get_owner(a);
+
+	_dom_document_id_index_enter(doc);
+	err = dom_attr_set_short_mutating(a, value);
+	_dom_document_id_index_leave(doc);
+	return err;
+}
+
+static dom_exception dom_attr_set_short_mutating(dom_attr *a, unsigned short value)
 {
 	struct dom_document *doc;
 	struct dom_node_internal *ele;
@@ -347,7 +373,20 @@ dom_exception dom_attr_get_bool(dom_attr *a, bool *value)
  *         DOM_ATTR_WRONG_TYPE_ERR if the attribute node is not a bool
  *                                 attribute
  */
+static dom_exception dom_attr_set_bool_mutating(dom_attr *a, bool value);
+
 dom_exception dom_attr_set_bool(dom_attr *a, bool value)
+{
+	dom_exception err;
+	dom_document *doc = dom_node_get_owner(a);
+
+	_dom_document_id_index_enter(doc);
+	err = dom_attr_set_bool_mutating(a, value);
+	_dom_document_id_index_leave(doc);
+	return err;
+}
+
+static dom_exception dom_attr_set_bool_mutating(dom_attr *a, bool value)
 {
 	struct dom_document *doc;
 	struct dom_node_internal *ele;
@@ -531,7 +570,21 @@ dom_exception _dom_attr_get_value(struct dom_attr *attr,
  * \return DOM_NO_ERR                      on success,
  *         DOM_NO_MODIFICATION_ALLOWED_ERR if attribute is readonly.
  */
-dom_exception _dom_attr_set_value(struct dom_attr *attr,
+static dom_exception dom_attr_set_value_mutating(struct dom_attr *attr,
+		dom_string *value);
+
+dom_exception _dom_attr_set_value(struct dom_attr *attr, dom_string *value)
+{
+	dom_exception err;
+	dom_document *doc = dom_node_get_owner(attr);
+
+	_dom_document_id_index_enter(doc);
+	err = dom_attr_set_value_mutating(attr, value);
+	_dom_document_id_index_leave(doc);
+	return err;
+}
+
+static dom_exception dom_attr_set_value_mutating(struct dom_attr *attr,
 		dom_string *value)
 {
 	struct dom_node_internal *a = (struct dom_node_internal *) attr;
@@ -814,6 +867,7 @@ dom_exception _dom_attr_copy(dom_node_internal *n, dom_node_internal **copy)
  */
 void _dom_attr_set_isid(struct dom_attr *attr, bool is_id)
 {
+	_dom_document_invalidate_id_index(dom_node_get_owner(attr));
 	attr->is_id = is_id;
 }
 

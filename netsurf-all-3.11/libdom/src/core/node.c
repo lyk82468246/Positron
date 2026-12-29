@@ -223,6 +223,9 @@ void _dom_node_finalise(dom_node_internal *node)
 	struct dom_user_data *u, *v;
 	struct dom_node_internal *p;
 	struct dom_node_internal *n = NULL;
+	dom_document *doc = node->owner;
+
+	_dom_document_id_index_enter(doc);
 
 	/* Destroy user data */
 	for (u = node->user_data; u != NULL; u = v) {
@@ -278,6 +281,9 @@ void _dom_node_finalise(dom_node_internal *node)
 	 */
 	if (node->owner != NULL)
 		_dom_event_target_internal_finalise(&node->eti);
+
+	/* Pending deletion below can destroy the owner document. */
+	_dom_document_id_index_leave(doc);
 
 	/* Detach from the pending list, if we are in it,
 	 * this part of code should always be the end of this function. */
@@ -456,6 +462,7 @@ dom_exception _dom_node_set_node_value(dom_node_internal *node,
 	if (node->type == DOM_ATTRIBUTE_NODE)
 		return dom_attr_set_value((struct dom_attr *) node, value);
 
+	_dom_document_invalidate_id_index(node->owner);
 	if (node->value != NULL)
 		dom_string_unref(node->value);
 
@@ -722,7 +729,24 @@ dom_exception _dom_node_get_owner_document(dom_node_internal *node,
  * the responsibility of the caller to unref the node once it has
  * finished with it.
  */
+static dom_exception dom_node_insert_before_mutating(dom_node_internal *node,
+		dom_node_internal *new_child, dom_node_internal *ref_child,
+		dom_node_internal **result);
+
 dom_exception _dom_node_insert_before(dom_node_internal *node,
+		dom_node_internal *new_child, dom_node_internal *ref_child,
+		dom_node_internal **result)
+{
+	dom_exception err;
+	dom_document *doc = node->owner;
+
+	_dom_document_id_index_enter(doc);
+	err = dom_node_insert_before_mutating(node, new_child, ref_child, result);
+	_dom_document_id_index_leave(doc);
+	return err;
+}
+
+static dom_exception dom_node_insert_before_mutating(dom_node_internal *node,
 		dom_node_internal *new_child, dom_node_internal *ref_child,
 		dom_node_internal **result)
 {
@@ -865,7 +889,24 @@ dom_exception _dom_node_insert_before(dom_node_internal *node,
  * the responsibility of the caller to unref the node once it has
  * finished with it.
  */
+static dom_exception dom_node_replace_child_mutating(dom_node_internal *node,
+		dom_node_internal *new_child, dom_node_internal *old_child,
+		dom_node_internal **result);
+
 dom_exception _dom_node_replace_child(dom_node_internal *node,
+		dom_node_internal *new_child, dom_node_internal *old_child,
+		dom_node_internal **result)
+{
+	dom_exception err;
+	dom_document *doc = node->owner;
+
+	_dom_document_id_index_enter(doc);
+	err = dom_node_replace_child_mutating(node, new_child, old_child, result);
+	_dom_document_id_index_leave(doc);
+	return err;
+}
+
+static dom_exception dom_node_replace_child_mutating(dom_node_internal *node,
 		dom_node_internal *new_child, dom_node_internal *old_child,
 		dom_node_internal **result)
 {
@@ -963,7 +1004,22 @@ dom_exception _dom_node_replace_child(dom_node_internal *node,
  * the responsibility of the caller to unref the node once it has
  * finished with it.
  */
+static dom_exception dom_node_remove_child_mutating(dom_node_internal *node,
+		dom_node_internal *old_child, dom_node_internal **result);
+
 dom_exception _dom_node_remove_child(dom_node_internal *node,
+		dom_node_internal *old_child, dom_node_internal **result)
+{
+	dom_exception err;
+	dom_document *doc = node->owner;
+
+	_dom_document_id_index_enter(doc);
+	err = dom_node_remove_child_mutating(node, old_child, result);
+	_dom_document_id_index_leave(doc);
+	return err;
+}
+
+static dom_exception dom_node_remove_child_mutating(dom_node_internal *node,
 		dom_node_internal *old_child,
 		dom_node_internal **result)
 {
@@ -1162,7 +1218,20 @@ dom_exception _dom_node_clone_node(dom_node_internal *node, bool deep,
  * including Attr nodes into "normal" form, where only structure separates
  * Text nodes.
  */
+static dom_exception dom_node_normalize_mutating(dom_node_internal *node);
+
 dom_exception _dom_node_normalize(dom_node_internal *node)
+{
+	dom_exception err;
+	dom_document *doc = node->owner;
+
+	_dom_document_id_index_enter(doc);
+	err = dom_node_normalize_mutating(node);
+	_dom_document_id_index_leave(doc);
+	return err;
+}
+
+static dom_exception dom_node_normalize_mutating(dom_node_internal *node)
 {
 	dom_node_internal *n, *p;
 	dom_exception err;
@@ -1483,7 +1552,22 @@ dom_exception _dom_node_get_text_content(dom_node_internal *node,
  * Any child nodes ::node may have are removed and replaced with a single
  * Text node containing the new content.
  */
+static dom_exception dom_node_set_text_content_mutating(dom_node_internal *node,
+		dom_string *content);
+
 dom_exception _dom_node_set_text_content(dom_node_internal *node,
+		dom_string *content)
+{
+	dom_exception err;
+	dom_document *doc = node->owner;
+
+	_dom_document_id_index_enter(doc);
+	err = dom_node_set_text_content_mutating(node, content);
+	_dom_document_id_index_leave(doc);
+	return err;
+}
+
+static dom_exception dom_node_set_text_content_mutating(dom_node_internal *node,
 		dom_string *content)
 {
 	dom_node_internal *n, *p, *r;
@@ -2088,6 +2172,7 @@ dom_exception _dom_node_attach_range(dom_node_internal *first,
 	bool success = true;
 	dom_node_internal *n;
 
+	_dom_document_invalidate_id_index(parent->owner);
 	first->previous = previous;
 	last->next = next;
 
@@ -2135,6 +2220,7 @@ dom_exception _dom_node_detach_range(dom_node_internal *first,
 	dom_node_internal *n;
 	dom_exception err = DOM_NO_ERR;
 
+	_dom_document_invalidate_id_index(first->owner);
 	if (first->previous != NULL)
 		first->previous->next = last->next;
 	else
@@ -2182,6 +2268,7 @@ void _dom_node_replace(dom_node_internal *old,
 	dom_node_internal *first, *last;
 	dom_node_internal *n;
 
+	_dom_document_invalidate_id_index(old->owner);
 	if (replacement->type == DOM_DOCUMENT_FRAGMENT_NODE) {
 		first = replacement->first_child;
 		last = replacement->last_child;

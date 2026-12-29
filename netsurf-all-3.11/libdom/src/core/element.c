@@ -176,6 +176,7 @@ static void _dom_element_attr_list_node_unlink(dom_attr_list *n)
 	if (n == NULL)
 		return;
 
+	_dom_document_invalidate_id_index(dom_node_get_owner(n->attr));
 	list_del(&n->list);
 }
 
@@ -293,6 +294,7 @@ static void _dom_element_attr_list_node_destroy(dom_attr_list *n)
 
 	/* Need to destroy classes cache, when removing class attribute */
 	doc = a->owner;
+	_dom_document_invalidate_id_index(doc);
 	if (n->namespace == NULL &&
 			dom_string_isequal(n->name, doc->class_string)) {
 		_dom_element_destroy_classes((dom_element *)(a->parent));
@@ -622,6 +624,9 @@ dom_exception _dom_element_initialise(struct dom_document *doc,
  */
 void _dom_element_finalise(struct dom_element *ele)
 {
+	dom_document *doc = ele->base.owner;
+
+	_dom_document_id_index_enter(doc);
 	/* Destroy attributes attached to this node */
 	if (ele->attributes != NULL) {
 		_dom_element_attr_list_destroy(ele->attributes);
@@ -636,6 +641,7 @@ void _dom_element_finalise(struct dom_element *ele)
 	_dom_element_destroy_classes(ele);
 
 	/* Finalise base class */
+	_dom_document_id_index_leave(doc);
 	_dom_node_finalise(&ele->base);
 }
 
@@ -1641,7 +1647,22 @@ dom_exception _dom_element_get_attr(struct dom_element *element,
  * \param value      The value of the new attribute
  * \return DOM_NO_ERR on success, appropriate dom_exception on failure.
  */
+static dom_exception dom_element_set_attr_mutating(struct dom_element *element,
+		dom_string *namespace, dom_string *name, dom_string *value);
+
 dom_exception _dom_element_set_attr(struct dom_element *element,
+		dom_string *namespace, dom_string *name, dom_string *value)
+{
+	dom_exception err;
+	dom_document *doc = element->base.owner;
+
+	_dom_document_id_index_enter(doc);
+	err = dom_element_set_attr_mutating(element, namespace, name, value);
+	_dom_document_id_index_leave(doc);
+	return err;
+}
+
+static dom_exception dom_element_set_attr_mutating(struct dom_element *element,
 		dom_string *namespace, dom_string *name, dom_string *value)
 {
 	dom_attr_list *match;
@@ -1791,7 +1812,22 @@ dom_exception _dom_element_set_attr(struct dom_element *element,
  * \return DOM_NO_ERR                      on success,
  *         DOM_NO_MODIFICATION_ALLOWED_ERR if ::element is readonly.
  */
+static dom_exception dom_element_remove_attr_mutating(struct dom_element *element,
+		dom_string *namespace, dom_string *name);
+
 dom_exception _dom_element_remove_attr(struct dom_element *element,
+		dom_string *namespace, dom_string *name)
+{
+	dom_exception err;
+	dom_document *doc = element->base.owner;
+
+	_dom_document_id_index_enter(doc);
+	err = dom_element_remove_attr_mutating(element, namespace, name);
+	_dom_document_id_index_leave(doc);
+	return err;
+}
+
+static dom_exception dom_element_remove_attr_mutating(struct dom_element *element,
 		dom_string *namespace, dom_string *name)
 {
 	dom_attr_list *match;
@@ -1911,7 +1947,22 @@ dom_exception _dom_element_get_attr_node(struct dom_element *element,
  * the responsibility of the caller to unref the node once it has
  * finished with it.
  */
+static dom_exception dom_element_set_attr_node_mutating(struct dom_element *element,
+		dom_string *namespace, struct dom_attr *attr, struct dom_attr **result);
+
 dom_exception _dom_element_set_attr_node(struct dom_element *element,
+		dom_string *namespace, struct dom_attr *attr, struct dom_attr **result)
+{
+	dom_exception err;
+	dom_document *doc = element->base.owner;
+
+	_dom_document_id_index_enter(doc);
+	err = dom_element_set_attr_node_mutating(element, namespace, attr, result);
+	_dom_document_id_index_leave(doc);
+	return err;
+}
+
+static dom_exception dom_element_set_attr_node_mutating(struct dom_element *element,
 		dom_string *namespace, struct dom_attr *attr,
 		struct dom_attr **result)
 {
@@ -2070,7 +2121,22 @@ dom_exception _dom_element_set_attr_node(struct dom_element *element,
  * the responsibility of the caller to unref the node once it has
  * finished with it.
  */
+static dom_exception dom_element_remove_attr_node_mutating(struct dom_element *element,
+		dom_string *namespace, struct dom_attr *attr, struct dom_attr **result);
+
 dom_exception _dom_element_remove_attr_node(struct dom_element *element,
+		dom_string *namespace, struct dom_attr *attr, struct dom_attr **result)
+{
+	dom_exception err;
+	dom_document *doc = element->base.owner;
+
+	_dom_document_id_index_enter(doc);
+	err = dom_element_remove_attr_node_mutating(element, namespace, attr, result);
+	_dom_document_id_index_leave(doc);
+	return err;
+}
+
+static dom_exception dom_element_remove_attr_node_mutating(struct dom_element *element,
 		dom_string *namespace, struct dom_attr *attr,
 		struct dom_attr **result)
 {
@@ -2203,6 +2269,7 @@ dom_exception _dom_element_set_id_attr(struct dom_element *element,
 	
 	dom_attr_list *match;
 
+	_dom_document_invalidate_id_index(element->base.owner);
 	match = _dom_element_attr_list_find_by_name(element->attributes,
 			name, namespace);
 	if (match == NULL)

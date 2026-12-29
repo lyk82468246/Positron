@@ -34,6 +34,7 @@
 #include "events/document_event.h"
 
 struct dom_doc_nl;
+struct dom_id_index_entry;
 
 /**
  * DOM document
@@ -51,6 +52,9 @@ struct dom_document {
 			/**< The deletion pending list */
 
 	dom_string *id_name;		/**< The ID attribute's name */
+	struct dom_id_index_entry *id_index; /* Lazy; keys owned, nodes borrowed */
+	unsigned int id_index_mutating;
+	bool id_index_over_cap;
 
 	dom_string *class_string;	/**< The string "class". */
 
@@ -84,6 +88,12 @@ dom_exception _dom_document_initialise(dom_document *doc,
 
 /* Finalise the document */
 bool _dom_document_finalise(dom_document *doc);
+
+/* Private synchronous cache lifetime and nested mutation guards. */
+void _dom_document_invalidate_id_index(dom_document *doc);
+void _dom_document_destroy_id_index(dom_document *doc);
+void _dom_document_id_index_enter(dom_document *doc);
+void _dom_document_id_index_leave(dom_document *doc);
 
 /* Begin the virtual functions */
 dom_exception _dom_document_get_doctype(dom_document *doc,

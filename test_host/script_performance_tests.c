@@ -768,6 +768,181 @@ static int bc_build_padded_script(char *buf, int cap, const char *tag6,
     return pos;
 }
 
+/* Heap-backed fixtures also exercise lazy index construction on parser trees. */
+static HANDLE batch_e_document(int count)
+{
+    char *html;
+    HANDLE doc;
+    int capacity;
+    int length;
+    int n;
+    int i;
+
+    capacity = count * 96 + 1024;
+    html = (char *) malloc((size_t) capacity);
+    if (html == NULL) return NULL;
+    length = _snprintf(html, capacity - 1,
+            "<html><body><div id='root'><b id='dup' data-n='first'>first</b>"
+            "<b id='dup' data-n='second'>second</b><i id='a'>rename</i>"
+            "<div id='slot'></div><i id='\xe4\xb8\xad'>utf8</i>");
+    for (i = 0; length > 0 && i < count; i++) {
+        n = _snprintf(html + length, (size_t) (capacity - length - 1),
+                "<span id='e%d' data-n='%d'>text%d</span>", i, i, i);
+        if (n <= 0 || n >= capacity - length - 1) { length = -1; break; }
+        length += n;
+    }
+    doc = NULL;
+    if (length > 0) {
+        n = _snprintf(html + length, (size_t) (capacity - length - 1),
+                "</div></body></html>");
+        if (n > 0 && n < capacity - length - 1)
+            doc = PCore_ParseHTML(html, length + n);
+    }
+    free(html);
+    return doc;
+}
+
+static BOOL batch_e_text(HANDLE doc, const char *id, const char *expected)
+{
+    char out[64];
+    int bytes;
+
+    return PCore_NodeTextContentById(doc, id, out, sizeof(out), &bytes) == 0 &&
+            bytes == (int) strlen(expected) && strcmp(out, expected) == 0;
+}
+
+static BOOL batch_e_miss(HANDLE doc, const char *id)
+{
+    char out[64];
+    int bytes;
+
+    if (PCore_NodeExistsById(doc, id) != 0) return FALSE;
+    if (PCore_NodeAttributeById(doc, id, "id", out, sizeof(out), &bytes) != 1 ||
+            bytes != 0 || out[0] != '\0') return FALSE;
+    if (PCore_NodeTextContentById(doc, id, out, sizeof(out), &bytes) != 1 ||
+            bytes != 0 || out[0] != '\0') return FALSE;
+    return PCore_NodeRelationById(doc, id, PCORE_NODE_RELATION_PARENT_ELEMENT,
+            0, out, sizeof(out), &bytes, NULL) == 2 && bytes == 0 && out[0] == '\0';
+}
+
+static BOOL batch_e_contract(void (*progress)(const char *))
+{
+    static const char other_html[] = "<html><body><div id='root'>"
+            "<b id='dup'>other</b><i id='a'>independent</i></div></body></html>";
+    HANDLE doc;
+    HANDLE other;
+    HANDLE over;
+    char id[32];
+    char expected[32];
+    char out[64];
+    char detail[128];
+    int bytes;
+    int i;
+    int pass;
+    int stage;
+    BOOL ok;
+
+    doc = batch_e_document(420);
+    other = PCore_ParseHTML(other_html, sizeof(other_html) - 1);
+    over = NULL;
+    stage = 1;
+    ok = doc != NULL && other != NULL;
+    for (pass = 0; ok && pass < 3; pass++) {
+        for (i = 0; ok && i < 420; i++) {
+            _snprintf(id, sizeof(id), "e%d", i);
+            _snprintf(expected, sizeof(expected), "%d", i);
+            ok = PCore_NodeExistsById(doc, id) == 1 &&
+                    PCore_NodeAttributeById(doc, id, "data-n", out, sizeof(out),
+                    &bytes) == 0 && bytes == (int) strlen(expected) &&
+                    strcmp(out, expected) == 0;
+            _snprintf(expected, sizeof(expected), "text%d", i);
+            if (ok) ok = batch_e_text(doc, id, expected) &&
+                    PCore_NodeRelationById(doc, id, PCORE_NODE_RELATION_PARENT_ELEMENT,
+                    0, out, sizeof(out), &bytes, NULL) == 0 && bytes == 4 &&
+                    strcmp(out, "root") == 0 && batch_e_miss(doc, "missing");
+        }
+        if (ok) ok = batch_e_text(doc, "dup", "first") &&
+                batch_e_text(other, "dup", "other") &&
+                batch_e_text(doc, "\xe4\xb8\xad", "utf8") && batch_e_miss(doc, "E419");
+    }
+    if (ok) {
+        stage = 2;
+        /* Moving the current first duplicate changes document-order priority. */
+        ok = PCore_NodeInsertChildById(doc, "root", "dup", NULL) == 0 &&
+                batch_e_text(doc, "dup", "second") &&
+                PCore_NodeInsertChildById(doc, "root", "dup", NULL) == 0 &&
+                batch_e_text(doc, "dup", "first") &&
+                PCore_NodeRemoveChildById(doc, "root", "dup") == 0 &&
+                batch_e_text(doc, "dup", "second") && batch_e_text(other, "dup", "other");
+    }
+    if (ok) {
+        stage = 3;
+        ok = PCore_NodeSetAttributeById(doc, "a", "id", "b") == 0 &&
+                batch_e_miss(doc, "a") && batch_e_text(doc, "b", "rename") &&
+                PCore_NodeRemoveAttributeById(doc, "b", "id") == 0 &&
+                batch_e_miss(doc, "b") && batch_e_text(other, "a", "independent");
+    }
+    if (ok) {
+        stage = 4;
+        ok = batch_e_miss(doc, "inserted") &&
+                PCore_NodeSetInnerHTMLById(doc, "slot", "<em id='inserted'>new</em>") == 0 &&
+                batch_e_text(doc, "inserted", "new") && batch_e_miss(doc, "created") &&
+                PCore_NodeCreateElementChildAtById(doc, "slot", "i", "created", 0) == 0 &&
+                PCore_NodeExistsById(doc, "created") == 1 &&
+                PCore_NodeRelationById(doc, "created", PCORE_NODE_RELATION_PARENT_ELEMENT,
+                0, out, sizeof(out), &bytes, NULL) == 0 && strcmp(out, "slot") == 0;
+    }
+    if (ok) {
+        stage = 5;
+        /* Outside duplicate ID rejection occurs after fragment parsing. The
+         * temporary parser mutations must not poison the retained document. */
+        ok = PCore_NodeSetInnerHTMLById(doc, "slot",
+                "<b id='rolled'>rollback</b><i id='e419'>conflict</i>") == 3 &&
+                batch_e_miss(doc, "rolled") && batch_e_text(doc, "inserted", "new") &&
+                PCore_NodeExistsById(doc, "created") == 1 &&
+                batch_e_text(doc, "e419", "text419") &&
+                PCore_NodeSetInnerHTMLById(doc, "slot", "\xc0\xaf") == 3 &&
+                batch_e_text(doc, "inserted", "new") &&
+                PCore_NodeSetInnerHTMLById(doc, "slot", "") == 0 &&
+                batch_e_miss(doc, "inserted") && batch_e_miss(doc, "created");
+    }
+    PCore_FreeDocument(doc);
+    if (ok) {
+        stage = 6;
+        ok = batch_e_text(other, "dup", "other") && batch_e_miss(other, "e419") &&
+                PCore_NodeSetAttributeById(other, "a", "id", "b") == 0 &&
+                batch_e_text(other, "b", "independent") && batch_e_miss(other, "a");
+    }
+    if (ok) {
+        stage = 7;
+        over = batch_e_document(4100);
+        ok = over != NULL;
+        for (i = 0; ok && i < 8; i++) {
+            ok = batch_e_text(over, "e0", "text0") &&
+                    batch_e_text(over, "e4099", "text4099") &&
+                    batch_e_text(over, "dup", "first") && batch_e_miss(over, "e4100") &&
+                    batch_e_text(other, "dup", "other");
+        }
+    }
+    if (ok) {
+        stage = 8;
+        /* A mutation ends the disabled epoch and permits a small fresh index. */
+        ok = PCore_NodeRemoveChildById(over, "root", "dup") == 0 &&
+                batch_e_text(over, "dup", "second") &&
+                PCore_NodeSetInnerHTMLById(over, "root", "<i id='recovered'>small</i>") == 0 &&
+                batch_e_text(over, "recovered", "small") && batch_e_miss(over, "e4099");
+    }
+    PCore_FreeDocument(over);
+    if (ok) ok = batch_e_text(other, "dup", "other");
+    PCore_FreeDocument(other);
+    if (progress != NULL) {
+        _snprintf(detail, sizeof(detail) - 1, "Batch E ID index stage=%d ok=%d", stage, ok);
+        detail[sizeof(detail) - 1] = '\0';
+        progress(detail);
+    }
+    return ok;
+}
+
 BOOL test1388_script_bytecode_cache_contract(void (*progress)(const char *),
         char *error, int error_capacity)
 {
@@ -819,6 +994,10 @@ BOOL test1388_script_bytecode_cache_contract(void (*progress)(const char *),
     if (ok) {
         phase = "batch-d-simple-query";
         ok = batch_d_contract(progress);
+    }
+    if (ok) {
+        phase = "batch-e-id-index";
+        ok = batch_e_contract(progress);
     }
 
     /* 1. Exact source match: identical length, identical 16-byte head and tail,

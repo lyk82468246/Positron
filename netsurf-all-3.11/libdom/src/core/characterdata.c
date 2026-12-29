@@ -121,7 +121,22 @@ dom_exception _dom_characterdata_get_data(struct dom_characterdata *cdata,
  * should unref it after the call (as the caller should have already claimed
  * a reference on the string). The node's existing content will be unrefed.
  */
+static dom_exception dom_characterdata_set_data_mutating(
+		struct dom_characterdata *cdata, dom_string *data);
+
 dom_exception _dom_characterdata_set_data(struct dom_characterdata *cdata,
+		dom_string *data)
+{
+	dom_exception err;
+	dom_document *doc = dom_node_get_owner(cdata);
+
+	_dom_document_id_index_enter(doc);
+	err = dom_characterdata_set_data_mutating(cdata, data);
+	_dom_document_id_index_leave(doc);
+	return err;
+}
+
+static dom_exception dom_characterdata_set_data_mutating(struct dom_characterdata *cdata,
 		dom_string *data)
 {
 	struct dom_node_internal *c = (struct dom_node_internal *) cdata;
@@ -225,7 +240,22 @@ dom_exception _dom_characterdata_substring_data(
  * \return DOM_NO_ERR                      on success,
  *         DOM_NO_MODIFICATION_ALLOWED_ERR if \p cdata is readonly.
  */
+static dom_exception dom_characterdata_append_data_mutating(
+		struct dom_characterdata *cdata, dom_string *data);
+
 dom_exception _dom_characterdata_append_data(struct dom_characterdata *cdata,
+		dom_string *data)
+{
+	dom_exception err;
+	dom_document *doc = dom_node_get_owner(cdata);
+
+	_dom_document_id_index_enter(doc);
+	err = dom_characterdata_append_data_mutating(cdata, data);
+	_dom_document_id_index_leave(doc);
+	return err;
+}
+
+static dom_exception dom_characterdata_append_data_mutating(struct dom_characterdata *cdata,
 		dom_string *data)
 {
 	struct dom_node_internal *c = (struct dom_node_internal *) cdata;
@@ -274,7 +304,22 @@ dom_exception _dom_characterdata_append_data(struct dom_characterdata *cdata,
  *                                         \p cdata,
  *         DOM_NO_MODIFICATION_ALLOWED_ERR if \p cdata is readonly.
  */
+static dom_exception dom_characterdata_insert_data_mutating(
+		struct dom_characterdata *cdata, uint32_t offset, dom_string *data);
+
 dom_exception _dom_characterdata_insert_data(struct dom_characterdata *cdata,
+		uint32_t offset, dom_string *data)
+{
+	dom_exception err;
+	dom_document *doc = dom_node_get_owner(cdata);
+
+	_dom_document_id_index_enter(doc);
+	err = dom_characterdata_insert_data_mutating(cdata, offset, data);
+	_dom_document_id_index_leave(doc);
+	return err;
+}
+
+static dom_exception dom_characterdata_insert_data_mutating(struct dom_characterdata *cdata,
 		uint32_t offset, dom_string *data)
 {
 	struct dom_node_internal *c = (struct dom_node_internal *) cdata;
@@ -336,7 +381,22 @@ dom_exception _dom_characterdata_insert_data(struct dom_characterdata *cdata,
  *                                         \p cdata or \p count is negative,
  *         DOM_NO_MODIFICATION_ALLOWED_ERR if \p cdata is readonly.
  */
+static dom_exception dom_characterdata_delete_data_mutating(
+		struct dom_characterdata *cdata, uint32_t offset, uint32_t count);
+
 dom_exception _dom_characterdata_delete_data(struct dom_characterdata *cdata,
+		uint32_t offset, uint32_t count)
+{
+	dom_exception err;
+	dom_document *doc = dom_node_get_owner(cdata);
+
+	_dom_document_id_index_enter(doc);
+	err = dom_characterdata_delete_data_mutating(cdata, offset, count);
+	_dom_document_id_index_leave(doc);
+	return err;
+}
+
+static dom_exception dom_characterdata_delete_data_mutating(struct dom_characterdata *cdata,
 		uint32_t offset, uint32_t count)
 {
 	struct dom_node_internal *c = (struct dom_node_internal *) cdata;
@@ -405,7 +465,23 @@ dom_exception _dom_characterdata_delete_data(struct dom_characterdata *cdata,
  *                                         \p cdata or \p count is negative,
  *         DOM_NO_MODIFICATION_ALLOWED_ERR if \p cdata is readonly.
  */
+static dom_exception dom_characterdata_replace_data_mutating(
+		struct dom_characterdata *cdata, uint32_t offset, uint32_t count,
+		dom_string *data);
+
 dom_exception _dom_characterdata_replace_data(struct dom_characterdata *cdata,
+		uint32_t offset, uint32_t count, dom_string *data)
+{
+	dom_exception err;
+	dom_document *doc = dom_node_get_owner(cdata);
+
+	_dom_document_id_index_enter(doc);
+	err = dom_characterdata_replace_data_mutating(cdata, offset, count, data);
+	_dom_document_id_index_leave(doc);
+	return err;
+}
+
+static dom_exception dom_characterdata_replace_data_mutating(struct dom_characterdata *cdata,
 		uint32_t offset, uint32_t count,
 		dom_string *data)
 {
