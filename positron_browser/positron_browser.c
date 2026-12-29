@@ -2264,8 +2264,7 @@ static const char P_BROWSER_SCRIPT_BOOTSTRAP_PART1[] =
         "{get:function(){return g.document||null;},enumerable:true});"
         "Object.defineProperty(PElement.prototype,'isConnected',{get:function(){"
         "return !this.__pcoreDetached11&&typeof __pcoreHasElement==='function'&&"
-        "!!__pcoreHasElement({"
-        "id:this.__id});},enumerable:true});"
+        "!!__pcoreHasElement(this.__id);},enumerable:true});"
         "PElement.prototype.click=function(){"
         "if(!__pcoreClick({id:this.__id})){throw new Error('click failed');}};"
         "function pRectZero(){return {x:0,y:0,top:0,left:0,right:0,bottom:0,width:0,height:0};}"
@@ -2484,7 +2483,8 @@ static const char P_BROWSER_SCRIPT_BOOTSTRAP_PART1[] =
         "owner.close(value===undefined?'':value);return owner.open?0:1;};"
         "Object.defineProperty(PElement.prototype,'textContent',{"
         "get:function(){return __pcoreGetText(this.__id);},"
-        "set:function(v){if(!__pcoreSetText({id:this.__id,text:String(v)}))"
+        "set:function(v){var s=String(v);if(!(typeof __pcoreSetTextPlain==='function'?"
+        "__pcoreSetTextPlain(this.__id,s):__pcoreSetText({id:this.__id,text:s})))"
         "{throw new Error('textContent update failed');}"
         "if(typeof g.__pcoreInvalidateDomCaches==='function'){"
         "g.__pcoreInvalidateDomCaches(this.__id);}}});"
@@ -2493,7 +2493,8 @@ static const char P_BROWSER_SCRIPT_BOOTSTRAP_PART1[] =
         "set:function(v){var s=String(v);var ok;"
         "if(this.isContentEditable&&typeof __pcoreSetContentEditableText==='function')"
         "{ok=__pcoreSetContentEditableText({id:this.__id,text:s});}"
-        "else{ok=__pcoreSetText({id:this.__id,text:s});}"
+        "else{ok=typeof __pcoreSetTextPlain==='function'?__pcoreSetTextPlain(this.__id,s):"
+        "__pcoreSetText({id:this.__id,text:s});}"
         "if(!ok){throw new Error('innerText update failed');}"
         "if(typeof g.__pcoreInvalidateDomCaches==='function'){"
         "g.__pcoreInvalidateDomCaches(this.__id);}}});"
@@ -2518,13 +2519,13 @@ static const char P_BROWSER_SCRIPT_BOOTSTRAP_PART1[] =
         "return String(this.textContent||'');}v=this.getAttribute('value');"
         "if(v!==null){return v;}return (t==='input'&&(this.type==='radio'||"
         "this.type==='checkbox'))?'on':'';}"
-        "return __pcoreGetValue({id:this.__id});},"
+        "return __pcoreGetValue(this.__id);},"
         "set:function(v){if(this.localName==='option'){"
         "if(!__pcoreSetAttribute(this.__id,'value',String(v)))"
         "{throw new Error('value update failed');}return;}"
         "if(this.__pcoreCreatedElement804&&!this.__attached804){"
         "this.__value804=String(v);this.__valueDirty804=1;return;}"
-        "if(!__pcoreSetValue({id:this.__id,value:String(v)}))"
+        "if(!__pcoreSetValue(this.__id,String(v)))"
         "{throw new Error('value update failed');}}});"
         "Object.defineProperty(PElement.prototype,'label',{"
         "get:function(){var t=this.localName;var v;if(t!=='option'&&t!=='optgroup'){return undefined;}"
@@ -2662,11 +2663,10 @@ static const char P_BROWSER_SCRIPT_BOOTSTRAP_PART1[] =
         "Object.defineProperty(PElement.prototype,'checked',{"
         "get:function(){if(this.__pcoreCreatedElement804&&!this.__attached804){"
         "return this.__checked804?true:false;}"
-        "return __pcoreGetChecked({id:this.__id});},"
+        "return __pcoreGetChecked(this.__id);},"
         "set:function(v){if(this.__pcoreCreatedElement804&&!this.__attached804){"
         "this.__checked804=v?1:0;this.__checkedDirty804=1;return;}"
-        "if(!__pcoreSetChecked({id:this.__id,"
-        "checked:v?1:0})){throw new Error('checked update failed');}}});"
+        "if(!__pcoreSetChecked(this.__id,!!v)){throw new Error('checked update failed');}}});"
         "function PBooleanAttribute(o,name,v){"
         "if(o&&o.__pcoreCreatedElement804&&!o.__attached804){"
         "if(v){o.setAttribute(name,'');}else{o.removeAttribute(name);}return;}"
@@ -5573,12 +5573,12 @@ static const char P_BROWSER_SCRIPT_BOOTSTRAP_PART1[] =
         "var pdocumentBodyToken='__positron_document_body__';"
         "var pdocumentStructuralCache=Object.create(null);"
         "function pdocumentStructural(id){if(typeof __pcoreHasElement!=='function'||"
-        "!__pcoreHasElement({id:id})){return null;}"
+        "!__pcoreHasElement(id)){return null;}"
         "if(!pdocumentStructuralCache[id]){pdocumentStructuralCache[id]=new PElement(id);}"
         "return pdocumentStructuralCache[id];}"
         "var pdocument={getElementById:function(id){id=String(id);"
         "return typeof __pcoreHasElement==='function'&&"
-        "__pcoreHasElement({id:id})?new PElement(id):null;},"
+        "__pcoreHasElement(id)?new PElement(id):null;},"
         "addEventListener:pdocumentAddEventListener,"
         "removeEventListener:pdocumentRemoveEventListener,"
         "hasFocus:function(){return pwindowFocused;}};"
@@ -10325,32 +10325,29 @@ static int p_browser_script_request_focus(void *pw,
             out_json, out_capacity, out_len);
 }
 
+static const char *p_browser_script_typed_string(
+        const PScriptTypedValue *args, int count, int index);
+
 static int p_browser_script_dom_has_element(void *pw,
-        const char *args_json, int args_len, char *out_json,
-        int out_capacity, int *out_len)
+        const PScriptTypedValue *args, int count, PScriptTypedResult *out)
 {
     p_browser_script_dom_read_binding *binding;
-    HANDLE root;
-    HANDLE object;
     const char *id;
     int exists;
 
     binding = (p_browser_script_dom_read_binding *) pw;
-    object = NULL;
-    root = p_browser_script_args_object(args_json, args_len, &object);
-    id = (object != NULL) ? PJson_GetString(object, "id") : NULL;
-    if (binding == NULL || root == NULL || id == NULL ||
+    id = p_browser_script_typed_string(args, count, 0);
+    if (binding == NULL || id == NULL ||
             binding->callbacks.has_element == NULL) {
-        PJson_Free(root);
         return 1;
     }
     exists = binding->callbacks.has_element(binding->callbacks.pw, id);
-    PJson_Free(root);
     if (exists < 0) {
         return 1;
     }
-    return p_browser_script_write_bool(exists > 0, out_json,
-            out_capacity, out_len);
+    out->value.type = PSCRIPT_TYPED_BOOL;
+    out->value.integer = exists > 0;
+    return 0;
 }
 
 static const char *p_browser_script_typed_string(
@@ -10908,6 +10905,51 @@ static int p_browser_script_dom_set_text(void *pw,
             out_capacity, out_len);
 }
 
+static int p_browser_script_dom_set_text_plain(void *pw,
+        const PScriptTypedValue *args, int count, PScriptTypedResult *out)
+{
+    p_browser_script_dom_write_binding *binding;
+    const char *id;
+    const char *text;
+    int changed;
+
+    binding = (p_browser_script_dom_write_binding *) pw;
+    id = p_browser_script_typed_string(args, count, 0);
+    text = p_browser_script_typed_string(args, count, 1);
+    if (binding == NULL || binding->set_text == NULL || id == NULL ||
+            id[0] == '\0' || text == NULL ||
+            strlen(id) >= PBROWSER_SCRIPT_ACTIVE_ELEMENT_ID_MAX) {
+        return 1;
+    }
+    /* As in the JSON plain-text branch, the Core callback owns text limits. */
+    changed = binding->set_text(binding->pw, id, text);
+    if (changed < 0) {
+        return 1;
+    }
+    out->value.type = PSCRIPT_TYPED_BOOL;
+    out->value.integer = changed > 0;
+    return 0;
+}
+
+static int p_browser_script_register_dom_text(HANDLE runtime,
+        p_browser_script_dom_write_binding *binding)
+{
+    int rc;
+
+    rc = PScript_RegisterGlobalJsonFunction(runtime, "__pcoreSetText", -1,
+            p_browser_script_dom_set_text, binding);
+    if (rc != PSCRIPT_OK) {
+        return rc;
+    }
+    rc = PScript_RegisterTypedNative(runtime, "__pcoreSetTextPlain", -1,
+            PSCRIPT_TYPED_NATIVE_VERSION, p_browser_script_dom_set_text_plain,
+            binding);
+    if (rc != PSCRIPT_OK) {
+        PScript_UnregisterGlobalJsonFunction(runtime, "__pcoreSetText", -1);
+    }
+    return rc;
+}
+
 static int p_browser_script_dom_remove_child(void *pw,
         const char *args_json, int args_len, char *out_json,
         int out_capacity, int *out_len)
@@ -11423,141 +11465,111 @@ static int p_browser_script_content_editable_selection_set(void *pw,
 }
 
 static int p_browser_script_dom_get_value(void *pw,
-        const char *args_json, int args_len, char *out_json,
-        int out_capacity, int *out_len)
+        const PScriptTypedValue *args, int count, PScriptTypedResult *out)
 {
     p_browser_script_dom_value_binding *binding;
-    HANDLE root;
-    HANDLE object;
     const char *id;
-    char *value;
-    int allocated_len;
     int value_len;
     int result;
 
     binding = (p_browser_script_dom_value_binding *) pw;
-    object = NULL;
-    root = p_browser_script_args_object(args_json, args_len, &object);
-    id = (object != NULL) ? PJson_GetString(object, "id") : NULL;
-    value = NULL;
+    id = p_browser_script_typed_string(args, count, 0);
     value_len = 0;
-    if (binding == NULL || root == NULL || id == NULL ||
+    if (binding == NULL || id == NULL ||
             binding->callbacks.get_value == NULL) {
-        PJson_Free(root);
         return 1;
     }
-    if (binding->callbacks.get_value(binding->callbacks.pw, id, NULL, 0,
-            &value_len) != 0 || value_len < 0 ||
+    /* Script supplies its 256-byte stack buffer; reserve only for long values.
+     * Each dispatch reads live state, never a cached form value. */
+    result = binding->callbacks.get_value(binding->callbacks.pw, id,
+            out->buffer, out->capacity, &value_len);
+    if (result != 0 || value_len < 0 ||
             value_len > PBROWSER_SCRIPT_TEXT_MAX_BYTES) {
-        PJson_Free(root);
         return 1;
     }
-    allocated_len = value_len;
-    value = (char *) malloc((size_t) allocated_len + 1);
-    if (value == NULL || binding->callbacks.get_value(binding->callbacks.pw,
-            id, value, allocated_len + 1, &value_len) != 0 ||
-            value_len < 0 || value_len > allocated_len ||
-            value_len > PBROWSER_SCRIPT_TEXT_MAX_BYTES) {
-        free(value);
-        PJson_Free(root);
-        return 1;
+    if (value_len >= out->capacity) {
+        if (p_browser_script_typed_capacity(out, value_len)) {
+            return 1;
+        }
+        result = binding->callbacks.get_value(binding->callbacks.pw, id,
+                out->buffer, out->capacity, &value_len);
     }
-    value[value_len] = '\0';
-    result = p_browser_script_write_string(value, out_json,
-            out_capacity, out_len);
-    free(value);
-    PJson_Free(root);
-    return result;
+    return result != 0 ? 1 : p_browser_script_typed_text(out, value_len);
 }
 
 static int p_browser_script_dom_set_value(void *pw,
-        const char *args_json, int args_len, char *out_json,
-        int out_capacity, int *out_len)
+        const PScriptTypedValue *args, int count, PScriptTypedResult *out)
 {
     p_browser_script_dom_value_binding *binding;
-    HANDLE root;
-    HANDLE object;
     const char *id;
     const char *value;
     int changed;
 
     binding = (p_browser_script_dom_value_binding *) pw;
-    object = NULL;
-    root = p_browser_script_args_object(args_json, args_len, &object);
-    id = (object != NULL) ? PJson_GetString(object, "id") : NULL;
-    value = (object != NULL) ? PJson_GetString(object, "value") : NULL;
-    if (binding == NULL || root == NULL || id == NULL || value == NULL ||
+    id = p_browser_script_typed_string(args, count, 0);
+    value = p_browser_script_typed_string(args, count, 1);
+    if (binding == NULL || id == NULL || value == NULL ||
             binding->callbacks.set_value == NULL) {
-        PJson_Free(root);
         return 1;
     }
     changed = binding->callbacks.set_value(binding->callbacks.pw, id,
             value);
-    PJson_Free(root);
     if (changed < 0) {
         return 1;
     }
-    return p_browser_script_write_bool(changed > 0, out_json,
-            out_capacity, out_len);
+    out->value.type = PSCRIPT_TYPED_BOOL;
+    out->value.integer = changed > 0;
+    return 0;
 }
 
 static int p_browser_script_dom_get_checked(void *pw,
-        const char *args_json, int args_len, char *out_json,
-        int out_capacity, int *out_len)
+        const PScriptTypedValue *args, int count, PScriptTypedResult *out)
 {
     p_browser_script_dom_checked_binding *binding;
-    HANDLE root;
-    HANDLE object;
     const char *id;
     int checked;
     int result;
 
     binding = (p_browser_script_dom_checked_binding *) pw;
-    object = NULL;
-    root = p_browser_script_args_object(args_json, args_len, &object);
-    id = (object != NULL) ? PJson_GetString(object, "id") : NULL;
+    id = p_browser_script_typed_string(args, count, 0);
     checked = 0;
-    result = binding != NULL && root != NULL && id != NULL &&
+    result = binding != NULL && id != NULL &&
             binding->callbacks.get_checked != NULL &&
             binding->callbacks.get_checked(binding->callbacks.pw, id,
             &checked) == 0;
-    PJson_Free(root);
     if (!result) {
         return 1;
     }
-    return p_browser_script_write_bool(checked != 0, out_json,
-            out_capacity, out_len);
+    out->value.type = PSCRIPT_TYPED_BOOL;
+    out->value.integer = checked != 0;
+    return 0;
 }
 
 static int p_browser_script_dom_set_checked(void *pw,
-        const char *args_json, int args_len, char *out_json,
-        int out_capacity, int *out_len)
+        const PScriptTypedValue *args, int count, PScriptTypedResult *out)
 {
     p_browser_script_dom_checked_binding *binding;
-    HANDLE root;
-    HANDLE object;
     const char *id;
     int checked;
     int changed;
 
     binding = (p_browser_script_dom_checked_binding *) pw;
-    object = NULL;
-    root = p_browser_script_args_object(args_json, args_len, &object);
-    id = (object != NULL) ? PJson_GetString(object, "id") : NULL;
-    checked = (object != NULL) ? PJson_GetInt(object, "checked") : 0;
-    if (binding == NULL || root == NULL || id == NULL ||
+    id = p_browser_script_typed_string(args, count, 0);
+    /* Legacy missing/non-numeric checked fields defaulted to false. */
+    checked = count > 1 && (args[1].type == PSCRIPT_TYPED_BOOL ||
+            args[1].type == PSCRIPT_TYPED_INT) ? args[1].integer != 0 : 0;
+    if (binding == NULL || id == NULL ||
             binding->callbacks.set_checked == NULL) {
-        PJson_Free(root);
         return 1;
     }
     changed = binding->callbacks.set_checked(binding->callbacks.pw, id,
             checked ? 1 : 0);
-    PJson_Free(root);
     if (changed < 0) {
         return 1;
     }
-    return p_browser_script_write_bool(changed > 0, out_json,
-            out_capacity, out_len);
+    out->value.type = PSCRIPT_TYPED_BOOL;
+    out->value.integer = changed > 0;
+    return 0;
 }
 
 static int p_browser_script_form_get_string_obj(
@@ -12899,6 +12911,8 @@ PBROWSER_API void PBrowser_ScriptSessionDestroy(HANDLE hSession)
     }
     if (session->dom_write != NULL) {
         PScript_UnregisterGlobalJsonFunction(session->runtime,
+                "__pcoreSetTextPlain", -1);
+        PScript_UnregisterGlobalJsonFunction(session->runtime,
                 "__pcoreSetText", -1);
         free(session->dom_write);
         session->dom_write = NULL;
@@ -13455,8 +13469,9 @@ PBROWSER_API int PBrowser_ScriptSessionRegisterDomReadCallbacks(
     }
     memcpy(&binding->callbacks, callbacks, sizeof(binding->callbacks));
     binding->get_document_title = NULL;
-    rc = PScript_RegisterGlobalJsonFunction(session->runtime,
-            "__pcoreHasElement", -1, p_browser_script_dom_has_element,
+    rc = PScript_RegisterTypedNative(session->runtime,
+            "__pcoreHasElement", -1, PSCRIPT_TYPED_NATIVE_VERSION,
+            p_browser_script_dom_has_element,
             binding);
     if (rc != PSCRIPT_OK) {
         free(binding);
@@ -13501,8 +13516,9 @@ PBROWSER_API int PBrowser_ScriptSessionRegisterDomReadCallbacksEx(
     binding->callbacks.size = sizeof(binding->callbacks);
     binding->callbacks.pw = callbacks->pw;
     binding->get_document_title = callbacks->get_document_title;
-    rc = PScript_RegisterGlobalJsonFunction(session->runtime,
-            "__pcoreHasElement", -1, p_browser_script_dom_has_element,
+    rc = PScript_RegisterTypedNative(session->runtime,
+            "__pcoreHasElement", -1, PSCRIPT_TYPED_NATIVE_VERSION,
+            p_browser_script_dom_has_element,
             binding);
     if (rc != PSCRIPT_OK) {
         free(binding);
@@ -14000,8 +14016,7 @@ PBROWSER_API int PBrowser_ScriptSessionRegisterDomWriteCallbacks(
     memset(binding, 0, sizeof(*binding));
     binding->pw = callbacks->pw;
     binding->set_text = callbacks->set_text;
-    rc = PScript_RegisterGlobalJsonFunction(session->runtime,
-            "__pcoreSetText", -1, p_browser_script_dom_set_text, binding);
+    rc = p_browser_script_register_dom_text(session->runtime, binding);
     if (rc != PSCRIPT_OK) {
         free(binding);
         return rc;
@@ -14036,8 +14051,7 @@ PBROWSER_API int PBrowser_ScriptSessionRegisterDomWriteCallbacksEx(
     binding->pw = callbacks->pw;
     binding->set_text = callbacks->set_text;
     binding->set_child_text = callbacks->set_child_text;
-    rc = PScript_RegisterGlobalJsonFunction(session->runtime,
-            "__pcoreSetText", -1, p_browser_script_dom_set_text, binding);
+    rc = p_browser_script_register_dom_text(session->runtime, binding);
     if (rc != PSCRIPT_OK) {
         free(binding);
         return rc;
@@ -14073,8 +14087,7 @@ PBROWSER_API int PBrowser_ScriptSessionRegisterDomWriteCallbacksEx2(
     binding->set_text = callbacks->set_text;
     binding->set_child_text = callbacks->set_child_text;
     binding->set_character_data_child = callbacks->set_character_data_child;
-    rc = PScript_RegisterGlobalJsonFunction(session->runtime,
-            "__pcoreSetText", -1, p_browser_script_dom_set_text, binding);
+    rc = p_browser_script_register_dom_text(session->runtime, binding);
     if (rc != PSCRIPT_OK) {
         free(binding);
         return rc;
@@ -14112,8 +14125,7 @@ PBROWSER_API int PBrowser_ScriptSessionRegisterDomWriteCallbacksEx3(
     binding->set_child_text = callbacks->set_child_text;
     binding->set_character_data_child = callbacks->set_character_data_child;
     binding->split_text_child = callbacks->split_text_child;
-    rc = PScript_RegisterGlobalJsonFunction(session->runtime,
-            "__pcoreSetText", -1, p_browser_script_dom_set_text, binding);
+    rc = p_browser_script_register_dom_text(session->runtime, binding);
     if (rc != PSCRIPT_OK) {
         free(binding);
         return rc;
@@ -14153,8 +14165,7 @@ PBROWSER_API int PBrowser_ScriptSessionRegisterDomWriteCallbacksEx4(
     binding->set_character_data_child = callbacks->set_character_data_child;
     binding->split_text_child = callbacks->split_text_child;
     binding->replace_whole_text_child = callbacks->replace_whole_text_child;
-    rc = PScript_RegisterGlobalJsonFunction(session->runtime,
-            "__pcoreSetText", -1, p_browser_script_dom_set_text, binding);
+    rc = p_browser_script_register_dom_text(session->runtime, binding);
     if (rc != PSCRIPT_OK) {
         free(binding);
         return rc;
@@ -14196,8 +14207,7 @@ PBROWSER_API int PBrowser_ScriptSessionRegisterDomWriteCallbacksEx5(
     binding->split_text_child = callbacks->split_text_child;
     binding->replace_whole_text_child = callbacks->replace_whole_text_child;
     binding->normalize_child_text = callbacks->normalize_child_text;
-    rc = PScript_RegisterGlobalJsonFunction(session->runtime,
-            "__pcoreSetText", -1, p_browser_script_dom_set_text, binding);
+    rc = p_browser_script_register_dom_text(session->runtime, binding);
     if (rc != PSCRIPT_OK) {
         free(binding);
         return rc;
@@ -14242,8 +14252,7 @@ PBROWSER_API int PBrowser_ScriptSessionRegisterDomWriteCallbacksEx6(
     binding->normalize_child_text = callbacks->normalize_child_text;
     binding->insert_text_child = callbacks->insert_text_child;
     binding->insert_text_child_list = NULL;
-    rc = PScript_RegisterGlobalJsonFunction(session->runtime,
-            "__pcoreSetText", -1, p_browser_script_dom_set_text, binding);
+    rc = p_browser_script_register_dom_text(session->runtime, binding);
     if (rc != PSCRIPT_OK) {
         free(binding);
         return rc;
@@ -14289,8 +14298,7 @@ PBROWSER_API int PBrowser_ScriptSessionRegisterDomWriteCallbacksEx7(
     binding->normalize_child_text = callbacks->normalize_child_text;
     binding->insert_text_child = callbacks->insert_text_child;
     binding->insert_text_child_list = callbacks->insert_text_child_list;
-    rc = PScript_RegisterGlobalJsonFunction(session->runtime,
-            "__pcoreSetText", -1, p_browser_script_dom_set_text, binding);
+    rc = p_browser_script_register_dom_text(session->runtime, binding);
     if (rc != PSCRIPT_OK) {
         free(binding);
         return rc;
@@ -14338,8 +14346,7 @@ PBROWSER_API int PBrowser_ScriptSessionRegisterDomWriteCallbacksEx8(
     binding->insert_text_child = callbacks->insert_text_child;
     binding->insert_text_child_list = callbacks->insert_text_child_list;
     binding->set_inner_html = callbacks->set_inner_html;
-    rc = PScript_RegisterGlobalJsonFunction(session->runtime,
-            "__pcoreSetText", -1, p_browser_script_dom_set_text, binding);
+    rc = p_browser_script_register_dom_text(session->runtime, binding);
     if (rc != PSCRIPT_OK) {
         free(binding);
         return rc;
@@ -14389,8 +14396,7 @@ PBROWSER_API int PBrowser_ScriptSessionRegisterDomWriteCallbacksEx9(
     binding->insert_text_child_list = callbacks->insert_text_child_list;
     binding->set_inner_html = callbacks->set_inner_html;
     binding->insert_adjacent_html = callbacks->insert_adjacent_html;
-    rc = PScript_RegisterGlobalJsonFunction(session->runtime,
-            "__pcoreSetText", -1, p_browser_script_dom_set_text, binding);
+    rc = p_browser_script_register_dom_text(session->runtime, binding);
     if (rc != PSCRIPT_OK) {
         free(binding);
         return rc;
@@ -14442,8 +14448,7 @@ PBROWSER_API int PBrowser_ScriptSessionRegisterDomWriteCallbacksEx10(
     binding->set_inner_html = callbacks->set_inner_html;
     binding->insert_adjacent_html = callbacks->insert_adjacent_html;
     binding->set_outer_html = callbacks->set_outer_html;
-    rc = PScript_RegisterGlobalJsonFunction(session->runtime,
-            "__pcoreSetText", -1, p_browser_script_dom_set_text, binding);
+    rc = p_browser_script_register_dom_text(session->runtime, binding);
     if (rc != PSCRIPT_OK) {
         free(binding);
         return rc;
@@ -14497,8 +14502,7 @@ PBROWSER_API int PBrowser_ScriptSessionRegisterDomWriteCallbacksEx11(
     binding->insert_adjacent_html = callbacks->insert_adjacent_html;
     binding->set_outer_html = callbacks->set_outer_html;
     binding->create_element_child_at = callbacks->create_element_child_at;
-    rc = PScript_RegisterGlobalJsonFunction(session->runtime,
-            "__pcoreSetText", -1, p_browser_script_dom_set_text, binding);
+    rc = p_browser_script_register_dom_text(session->runtime, binding);
     if (rc != PSCRIPT_OK) {
         free(binding);
         return rc;
@@ -14554,8 +14558,7 @@ PBROWSER_API int PBrowser_ScriptSessionRegisterDomWriteCallbacksEx12(
     binding->set_outer_html = callbacks->set_outer_html;
     binding->create_element_child_at = callbacks->create_element_child_at;
     binding->create_comment_child_at = callbacks->create_comment_child_at;
-    rc = PScript_RegisterGlobalJsonFunction(session->runtime,
-            "__pcoreSetText", -1, p_browser_script_dom_set_text, binding);
+    rc = p_browser_script_register_dom_text(session->runtime, binding);
     if (rc != PSCRIPT_OK) {
         free(binding);
         return rc;
@@ -14613,8 +14616,7 @@ PBROWSER_API int PBrowser_ScriptSessionRegisterDomWriteCallbacksEx13(
     binding->create_element_child_at = callbacks->create_element_child_at;
     binding->create_comment_child_at = callbacks->create_comment_child_at;
     binding->set_document_title = callbacks->set_document_title;
-    rc = PScript_RegisterGlobalJsonFunction(session->runtime,
-            "__pcoreSetText", -1, p_browser_script_dom_set_text, binding);
+    rc = p_browser_script_register_dom_text(session->runtime, binding);
     if (rc != PSCRIPT_OK) {
         free(binding);
         return rc;
@@ -14674,8 +14676,7 @@ PBROWSER_API int PBrowser_ScriptSessionRegisterDomWriteCallbacksEx14(
     binding->create_comment_child_at = callbacks->create_comment_child_at;
     binding->set_document_title = callbacks->set_document_title;
     binding->create_cdata_child_at = callbacks->create_cdata_child_at;
-    rc = PScript_RegisterGlobalJsonFunction(session->runtime,
-            "__pcoreSetText", -1, p_browser_script_dom_set_text, binding);
+    rc = p_browser_script_register_dom_text(session->runtime, binding);
     if (rc != PSCRIPT_OK) {
         free(binding);
         return rc;
@@ -14689,6 +14690,7 @@ PBROWSER_API int PBrowser_ScriptSessionUnregisterDomWriteCallbacks(
 {
     p_browser_script_session *session;
     int rc;
+    int second_rc;
 
     session = p_script_session(hSession);
     if (!p_script_session_valid(session)) {
@@ -14699,9 +14701,11 @@ PBROWSER_API int PBrowser_ScriptSessionUnregisterDomWriteCallbacks(
     }
     rc = PScript_UnregisterGlobalJsonFunction(session->runtime,
             "__pcoreSetText", -1);
+    second_rc = PScript_UnregisterGlobalJsonFunction(session->runtime,
+            "__pcoreSetTextPlain", -1);
     free(session->dom_write);
     session->dom_write = NULL;
-    return rc;
+    return rc != PSCRIPT_OK ? rc : second_rc;
 }
 
 PBROWSER_API int PBrowser_ScriptSessionRegisterDocumentWriteCallbacks(
@@ -15841,15 +15845,17 @@ PBROWSER_API int PBrowser_ScriptSessionRegisterDomValueCallbacks(
         return PSCRIPT_ERROR_FATAL;
     }
     memcpy(&binding->callbacks, callbacks, sizeof(binding->callbacks));
-    rc = PScript_RegisterGlobalJsonFunction(session->runtime,
-            "__pcoreGetValue", -1, p_browser_script_dom_get_value,
+    rc = PScript_RegisterTypedNative(session->runtime,
+            "__pcoreGetValue", -1, PSCRIPT_TYPED_NATIVE_VERSION,
+            p_browser_script_dom_get_value,
             binding);
     if (rc != PSCRIPT_OK) {
         free(binding);
         return rc;
     }
-    rc = PScript_RegisterGlobalJsonFunction(session->runtime,
-            "__pcoreSetValue", -1, p_browser_script_dom_set_value,
+    rc = PScript_RegisterTypedNative(session->runtime,
+            "__pcoreSetValue", -1, PSCRIPT_TYPED_NATIVE_VERSION,
+            p_browser_script_dom_set_value,
             binding);
     if (rc != PSCRIPT_OK) {
         PScript_UnregisterGlobalJsonFunction(session->runtime,
@@ -15907,15 +15913,17 @@ PBROWSER_API int PBrowser_ScriptSessionRegisterDomCheckedCallbacks(
         return PSCRIPT_ERROR_FATAL;
     }
     memcpy(&binding->callbacks, callbacks, sizeof(binding->callbacks));
-    rc = PScript_RegisterGlobalJsonFunction(session->runtime,
-            "__pcoreGetChecked", -1, p_browser_script_dom_get_checked,
+    rc = PScript_RegisterTypedNative(session->runtime,
+            "__pcoreGetChecked", -1, PSCRIPT_TYPED_NATIVE_VERSION,
+            p_browser_script_dom_get_checked,
             binding);
     if (rc != PSCRIPT_OK) {
         free(binding);
         return rc;
     }
-    rc = PScript_RegisterGlobalJsonFunction(session->runtime,
-            "__pcoreSetChecked", -1, p_browser_script_dom_set_checked,
+    rc = PScript_RegisterTypedNative(session->runtime,
+            "__pcoreSetChecked", -1, PSCRIPT_TYPED_NATIVE_VERSION,
+            p_browser_script_dom_set_checked,
             binding);
     if (rc != PSCRIPT_OK) {
         PScript_UnregisterGlobalJsonFunction(session->runtime,

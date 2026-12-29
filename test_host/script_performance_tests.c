@@ -1281,6 +1281,335 @@ static BOOL batch_f_contract(void (*progress)(const char *))
     return ok;
 }
 
+typedef struct batch_g_fixture {
+    batch_b_dom_fixture dom;
+    int values;
+    int first_capacity;
+    int value_mode;
+    int setter_mode;
+    int text_sets;
+} batch_g_fixture;
+
+static int batch_g_has(void *pw, const char *id)
+{
+    if (strcmp(id, "callback-error") == 0) return -1;
+    return batch_b_has(pw, id);
+}
+
+static int batch_g_value(void *pw, const char *id, char *out, int cap, int *len)
+{
+    batch_g_fixture *f;
+
+    f = (batch_g_fixture *) pw;
+    if (f->values++ == 0) f->first_capacity = cap;
+    if (f->value_mode == 1) return -1;
+    if (f->value_mode == 2) { *len = -1; return 0; }
+    if (f->value_mode == 3) { *len = 65536; return 0; }
+    if (f->value_mode == 4) { *len = cap == 256 ? 300 : 302; return 0; }
+    if (f->value_mode == 5) { *len = 300; return cap == 256 ? 0 : -1; }
+    return PCore_NodeValueById(f->dom.doc, id, out, cap, len);
+}
+
+static int batch_g_set_value(void *pw, const char *id, const char *value)
+{
+    batch_g_fixture *f;
+
+    f = (batch_g_fixture *) pw;
+    if (f->setter_mode) return f->setter_mode == 1 ? 0 : -1;
+    return PCore_NodeSetValueById(f->dom.doc, id, value) == 0 ? 1 : -1;
+}
+
+static int batch_g_checked(void *pw, const char *id, int *checked)
+{
+    batch_g_fixture *f;
+
+    f = (batch_g_fixture *) pw;
+    if (f->setter_mode == 2) return -1;
+    return PCore_NodeCheckedById(f->dom.doc, id, checked);
+}
+
+static int batch_g_set_checked(void *pw, const char *id, int checked)
+{
+    batch_g_fixture *f;
+
+    f = (batch_g_fixture *) pw;
+    if (f->setter_mode) return f->setter_mode == 1 ? 0 : -1;
+    return PCore_NodeSetCheckedById(f->dom.doc, id, checked) == 0 ? 1 : -1;
+}
+
+static int batch_g_set_text(void *pw, const char *id, const char *text)
+{
+    batch_g_fixture *f;
+
+    f = (batch_g_fixture *) pw;
+    f->text_sets++;
+    if (f->setter_mode) return f->setter_mode == 1 ? 0 : -1;
+    return PCore_NodeSetTextContentById(f->dom.doc, id, text) == 0 ? 1 : -1;
+}
+
+static void batch_g_write_callbacks(PBrowserScriptDomWriteCallbacksEx11 *write,
+        batch_g_fixture *f)
+{
+    memset(write, 0, sizeof(*write)); write->size = sizeof(*write); write->pw = f;
+    write->set_text = batch_g_set_text;
+    write->set_child_text = batch_d_unused_child;
+    write->set_character_data_child = batch_d_unused_data;
+    write->split_text_child = batch_d_unused_split;
+    write->replace_whole_text_child = batch_d_unused_child;
+    write->normalize_child_text = batch_d_unused_normalize;
+    write->insert_text_child = batch_d_unused_child;
+    write->insert_text_child_list = batch_d_unused_list;
+    write->set_inner_html = batch_d_inner_html;
+    write->insert_adjacent_html = batch_d_unused_child;
+    write->set_outer_html = batch_d_unused_text;
+    write->create_element_child_at = batch_d_create;
+}
+
+static BOOL batch_g_registration_contract(PBrowserScriptDomReadCallbacks *read,
+        PBrowserScriptDomWriteCallbacksEx11 *write,
+        PBrowserScriptDomValueCallbacks *value,
+        PBrowserScriptDomCheckedCallbacks *checked)
+{
+    HANDLE session;
+    char name[32];
+    int i;
+    int rc;
+    BOOL ok;
+
+    session = PBrowser_ScriptSessionCreate(10000);
+    ok = session != NULL;
+    rc = PSCRIPT_OK;
+    for (i = 0; ok && i <= (int) PSCRIPT_MAX_NATIVE_FUNCTIONS; i++) {
+        sprintf(name, "batchGSlot%d", i);
+        rc = PBrowser_ScriptSessionRegisterJsonFunction(session, name, batch_b_json, NULL);
+        if (rc != PSCRIPT_OK) break;
+    }
+    ok = ok && rc == PSCRIPT_ERROR_NATIVE_LIMIT && i >= 2;
+    if (ok) {
+        sprintf(name, "batchGSlot%d", i - 1);
+        ok = PBrowser_ScriptSessionUnregisterJsonFunction(session, name) == PSCRIPT_OK;
+    }
+    /* One free slot forces the second binding to fail. Each registration must
+     * roll back its first binding and free its candidate callback table. */
+    if (ok) ok =
+            PBrowser_ScriptSessionRegisterDomWriteCallbacksEx11(session, write) == PSCRIPT_ERROR_NATIVE_LIMIT &&
+            PBrowser_ScriptSessionRegisterDomReadCallbacks(session, read) == PSCRIPT_ERROR_NATIVE_LIMIT &&
+            PBrowser_ScriptSessionRegisterDomValueCallbacks(session, value) == PSCRIPT_ERROR_NATIVE_LIMIT &&
+            PBrowser_ScriptSessionRegisterDomCheckedCallbacks(session, checked) == PSCRIPT_ERROR_NATIVE_LIMIT &&
+            PBrowser_ScriptSessionEvaluate(session,
+            "if(typeof __pcoreSetText!=='undefined'||typeof __pcoreSetTextPlain!=='undefined'||"
+            "typeof __pcoreHasElement!=='undefined'||typeof __pcoreGetText!=='undefined'||"
+            "typeof __pcoreGetValue!=='undefined'||typeof __pcoreSetValue!=='undefined'||"
+            "typeof __pcoreGetChecked!=='undefined'||typeof __pcoreSetChecked!=='undefined')"
+            "{throw Error('Batch G registration rollback');}true;", -1) == PSCRIPT_OK &&
+            PBrowser_ScriptSessionRegisterJsonFunction(session, "recoveredSlot", batch_b_json, NULL) == PSCRIPT_OK &&
+            PBrowser_ScriptSessionUnregisterJsonFunction(session, "recoveredSlot") == PSCRIPT_OK;
+    if (ok) {
+        sprintf(name, "batchGSlot%d", i - 2);
+        ok = PBrowser_ScriptSessionUnregisterJsonFunction(session, name) == PSCRIPT_OK &&
+                PBrowser_ScriptSessionRegisterDomWriteCallbacksEx11(session, write) == PSCRIPT_OK &&
+                PBrowser_ScriptSessionUnregisterDomWriteCallbacks(session) == PSCRIPT_OK &&
+                PBrowser_ScriptSessionRegisterDomReadCallbacks(session, read) == PSCRIPT_OK &&
+                PBrowser_ScriptSessionUnregisterDomReadCallbacks(session) == PSCRIPT_OK &&
+                PBrowser_ScriptSessionRegisterDomValueCallbacks(session, value) == PSCRIPT_OK &&
+                PBrowser_ScriptSessionUnregisterDomValueCallbacks(session) == PSCRIPT_OK &&
+                PBrowser_ScriptSessionRegisterDomCheckedCallbacks(session, checked) == PSCRIPT_OK &&
+                PBrowser_ScriptSessionUnregisterDomCheckedCallbacks(session) == PSCRIPT_OK;
+    }
+    PBrowser_ScriptSessionDestroy(session);
+    return ok;
+}
+
+static BOOL batch_g_contract(void (*progress)(const char *))
+{
+    static const char html[] = "<html><head></head><body><input id='v' value='short'>"
+            "<input id='check' type='checkbox' checked><textarea id='empty'></textarea>"
+            "<div id='text'><span id='old'>old</span></div><div id='structure'></div>"
+            "</body></html>";
+    static const char setup[] =
+            "var assertion=0;function ck(v,why){assertion++;if(!v){throw Error('Batch G '+assertion+' '+(why||''));}}"
+            "function bad(fn){var caught=false;try{fn();}catch(e){caught=true;}ck(caught);}"
+            "var v=document.getElementById('v'),c=document.getElementById('check');"
+            "ck(__pcoreHasElement('v')===true&&__pcoreHasElement('absent')===false);"
+            "ck(__pcoreHasElement('')===false);ck(document.getElementById('absent')===null);"
+            "ck(v.isConnected);bad(function(){__pcoreHasElement();});"
+            "bad(function(){__pcoreHasElement(null);});bad(function(){__pcoreHasElement(1);});"
+            "bad(function(){__pcoreHasElement('callback-error');});"
+            "bad(function(){__pcoreHasElement('v\\x00other');});true;";
+    batch_g_fixture f;
+    PBrowserScriptDomReadCallbacks read;
+    PBrowserScriptDomWriteCallbacksEx11 write;
+    PBrowserScriptDomValueCallbacks value;
+    PBrowserScriptDomCheckedCallbacks checked;
+    HANDLE session;
+    char text[900];
+    char detail[256];
+    int stage;
+    int i;
+    BOOL ok;
+
+    memset(&f, 0, sizeof(f));
+    f.dom.doc = PCore_ParseHTML(html, sizeof(html) - 1);
+    session = f.dom.doc != NULL ? batch_f_session(&f.dom, 1) : NULL;
+    memset(&read, 0, sizeof(read)); read.size = sizeof(read); read.pw = &f.dom;
+    read.has_element = batch_g_has; read.get_text = batch_b_text;
+    batch_g_write_callbacks(&write, &f);
+    memset(&value, 0, sizeof(value)); value.size = sizeof(value); value.pw = &f;
+    value.get_value = batch_g_value; value.set_value = batch_g_set_value;
+    memset(&checked, 0, sizeof(checked)); checked.size = sizeof(checked); checked.pw = &f;
+    checked.get_checked = batch_g_checked; checked.set_checked = batch_g_set_checked;
+    stage = 1;
+    ok = session != NULL &&
+            PBrowser_ScriptSessionUnregisterDomReadCallbacks(session) == PSCRIPT_OK &&
+            PBrowser_ScriptSessionRegisterDomReadCallbacks(session, &read) == PSCRIPT_OK &&
+            PBrowser_ScriptSessionUnregisterDomWriteCallbacks(session) == PSCRIPT_OK &&
+            PBrowser_ScriptSessionRegisterDomWriteCallbacksEx11(session, &write) == PSCRIPT_OK &&
+            PBrowser_ScriptSessionRegisterDomValueCallbacks(session, &value) == PSCRIPT_OK &&
+            PBrowser_ScriptSessionRegisterDomCheckedCallbacks(session, &checked) == PSCRIPT_OK &&
+            PBrowser_ScriptSessionEvaluate(session, setup, -1) == PSCRIPT_OK;
+    if (ok) {
+        stage = 2; f.values = 0;
+        ok = PBrowser_ScriptSessionEvaluate(session, "ck(v.value==='short');true;", -1) == PSCRIPT_OK &&
+                f.values == 1 && f.first_capacity == 256;
+    }
+    for (i = 0; i < 897; i += 3) memcpy(text + i, "\xe4\xb8\xad", 3);
+    text[897] = '\0';
+    if (ok) {
+        stage = 3; f.values = 0;
+        ok = PCore_NodeSetValueById(f.dom.doc, "v", text) == 0 &&
+                PBrowser_ScriptSessionEvaluate(session,
+                "var longValue=new Array(300).join('\\u4e2d');ck(v.value===longValue);true;", -1) == PSCRIPT_OK &&
+                f.values == 2 && f.first_capacity == 256;
+    }
+    if (ok) {
+        stage = 4; f.values = 0;
+        ok = PCore_NodeSetValueById(f.dom.doc, "v", "live") == 0 &&
+                PBrowser_ScriptSessionEvaluate(session, "ck(v.value==='live');true;", -1) == PSCRIPT_OK &&
+                f.values == 1;
+        f.values = 0;
+        if (ok) ok = PBrowser_ScriptSessionEvaluate(session,
+                "ck(document.getElementById('empty').value==='');true;", -1) == PSCRIPT_OK && f.values == 1;
+    }
+    if (ok) {
+        stage = 5;
+        ok = PBrowser_ScriptSessionEvaluate(session,
+                "ck(__pcoreSetValue('v','round')===true&&v.value==='round');"
+                "v.value=longValue;ck(v.value===longValue);v.value='';ck(v.value==='');"
+                "[255,256,257].forEach(function(n){var s=new Array(n+1).join('x');v.value=s;ck(v.value===s);});"
+                "ck(c.checked===true);ck(__pcoreSetChecked('check',false)===true&&c.checked===false);"
+                "c.checked=1;ck(c.checked===true);c.checked=0;ck(c.checked===false);"
+                "ck(__pcoreSetChecked('check',-2)===true&&__pcoreGetChecked('check')===true);"
+                "ck(__pcoreSetChecked('check')===true&&c.checked===false);true;", -1) == PSCRIPT_OK;
+    }
+    if (ok) {
+        stage = 6;
+        ok = PBrowser_ScriptSessionEvaluate(session,
+                "['absent',''].forEach(function(id){bad(function(){__pcoreGetValue(id);});"
+                "bad(function(){__pcoreSetValue(id,'x');});bad(function(){__pcoreGetChecked(id);});"
+                "bad(function(){__pcoreSetChecked(id,true);});bad(function(){__pcoreSetTextPlain(id,'x');});});"
+                "bad(function(){__pcoreGetValue();});bad(function(){__pcoreGetValue(null);});"
+                "bad(function(){__pcoreSetValue('v');});bad(function(){__pcoreSetValue('v',null);});"
+                "bad(function(){__pcoreGetChecked();});bad(function(){__pcoreSetChecked(null,true);});"
+                "bad(function(){__pcoreSetTextPlain('text');});bad(function(){__pcoreSetTextPlain(1,'x');});"
+                "bad(function(){__pcoreGetValue('v\\x00bad');});"
+                "bad(function(){__pcoreSetValue('v','x\\x00bad');});"
+                "bad(function(){__pcoreSetTextPlain('text','x\\x00bad');});true;", -1) == PSCRIPT_OK;
+    }
+    for (i = 1; ok && i <= 5; i++) {
+        stage = 7; f.value_mode = i; f.values = 0;
+        ok = PBrowser_ScriptSessionEvaluate(session,
+                "bad(function(){__pcoreGetValue('v');});true;", -1) == PSCRIPT_OK &&
+                f.values == (i >= 4 ? 2 : 1);
+    }
+    f.value_mode = 0;
+    if (ok) {
+        stage = 8; f.setter_mode = 1;
+        ok = PBrowser_ScriptSessionEvaluate(session,
+                "ck(__pcoreSetValue('v','ignored')===false);"
+                "ck(__pcoreSetChecked('check',true)===false);"
+                "ck(__pcoreSetTextPlain('text','ignored')===false);"
+                "bad(function(){v.value='ignored';});bad(function(){c.checked=true;});"
+                "bad(function(){document.getElementById('text').textContent='ignored';});true;", -1) == PSCRIPT_OK;
+        f.setter_mode = 2;
+        if (ok) ok = PBrowser_ScriptSessionEvaluate(session,
+                "bad(function(){__pcoreSetValue('v','x');});bad(function(){__pcoreGetChecked('check');});"
+                "bad(function(){__pcoreSetChecked('check',true);});"
+                "bad(function(){__pcoreSetTextPlain('text','x');});true;", -1) == PSCRIPT_OK;
+    }
+    f.setter_mode = 0;
+    if (ok) {
+        stage = 9; f.text_sets = 0;
+        ok = PBrowser_ScriptSessionEvaluate(session,
+                "var t=document.getElementById('text'),old=t.children,nodes=t.childNodes;"
+                "ck(t.textContent==='old'&&old.length===1&&nodes.length===1);"
+                "var jsonText=__pcoreSetText;__pcoreSetText=function(){throw Error('JSON plain path');};"
+                "t.textContent='plain';__pcoreSetText=jsonText;"
+                "ck(t.textContent==='plain'&&t.children.length===0&&t.childNodes.length===1);"
+                "ck(t.children!==old&&t.childNodes!==nodes&&t.childNodes[0].textContent==='plain');"
+                "ck(document.getElementById('old')===null);"
+                "var typedText=__pcoreSetTextPlain;__pcoreSetTextPlain=undefined;t.textContent='fallback';"
+                "__pcoreSetTextPlain=typedText;ck(t.textContent==='fallback');"
+                "t.innerText='inner';ck(t.textContent==='inner');t.textContent='';ck(t.textContent==='');true;",
+                -1) == PSCRIPT_OK && f.text_sets == 4;
+    }
+    if (ok) {
+        stage = 10;
+        /* The original plain branch has only an ID bound; text is bounded by
+         * Script's aggregate transport budget, not the structural text limits. */
+        ok = PBrowser_ScriptSessionEvaluate(session,
+                "var maxText=new Array(65536).join('x');t.textContent=maxText;ck(t.textContent===maxText);"
+                "bad(function(){__pcoreSetTextPlain(new Array(1025).join('i'),'x');});"
+                "bad(function(){__pcoreSetTextPlain('text',new Array(393217).join('x'));});"
+                "ck(t.textContent===maxText);t.textContent='after-limit';true;", -1) == PSCRIPT_OK;
+    }
+    if (ok) {
+        stage = 11;
+        ok = PBrowser_ScriptSessionEvaluate(session,
+                "var p=document.getElementById('structure');p.innerHTML='<i id=\"struct-old\"></i>';"
+                "ck(p.children.length===1&&p.children[0].id==='struct-old','innerHTML');"
+                "var made=document.createElement('b');made.id='made';ck(p.appendChild(made)===made,'append identity');"
+                "ck(p.children.length===2&&document.getElementById('made')===made,'append children');"
+                "var removable=p.children[0];ck(p.removeChild(removable)===removable&&p.children.length===1,"
+                "'remove existing child identity');"
+                "ck(__pcoreSetText({op:'createElement',parentId:'structure',tagName:'em',elementId:'json-made',index:1})===true,'JSON create');"
+                "ck(__pcoreInvalidateDomCaches('structure'),'invalidate');ck(p.children.length===2,'JSON children');"
+                "ck(__pcoreSetText({id:'text',text:'json-plain'})===true&&t.textContent==='json-plain','JSON plain');"
+                "p.innerHTML='';ck(p.children.length===0,'clear innerHTML');true;", -1) == PSCRIPT_OK;
+    }
+    if (ok) {
+        stage = 12;
+        ok = PBrowser_ScriptSessionRegisterDomWriteCallbacksEx11(session, &write) == PSCRIPT_ERROR_GLOBAL &&
+                PBrowser_ScriptSessionUnregisterDomWriteCallbacks(session) == PSCRIPT_OK &&
+                PBrowser_ScriptSessionUnregisterDomValueCallbacks(session) == PSCRIPT_OK &&
+                PBrowser_ScriptSessionUnregisterDomCheckedCallbacks(session) == PSCRIPT_OK &&
+                PBrowser_ScriptSessionUnregisterDomReadCallbacks(session) == PSCRIPT_OK &&
+                PBrowser_ScriptSessionEvaluate(session,
+                "ck(typeof __pcoreSetText==='undefined'&&typeof __pcoreSetTextPlain==='undefined');"
+                "ck(typeof __pcoreHasElement==='undefined'&&typeof __pcoreGetText==='undefined');"
+                "ck(typeof __pcoreGetValue==='undefined'&&typeof __pcoreSetValue==='undefined');"
+                "ck(typeof __pcoreGetChecked==='undefined'&&typeof __pcoreSetChecked==='undefined');true;", -1) == PSCRIPT_OK &&
+                PBrowser_ScriptSessionRegisterDomWriteCallbacksEx11(session, &write) == PSCRIPT_OK &&
+                PBrowser_ScriptSessionRegisterDomValueCallbacks(session, &value) == PSCRIPT_OK &&
+                PBrowser_ScriptSessionRegisterDomCheckedCallbacks(session, &checked) == PSCRIPT_OK &&
+                PBrowser_ScriptSessionRegisterDomReadCallbacks(session, &read) == PSCRIPT_OK &&
+                PBrowser_ScriptSessionEvaluate(session,
+                "v.value='registered';ck(v.value==='registered');c.checked=true;ck(c.checked);"
+                "t.textContent='registered';ck(t.textContent==='registered');true;", -1) == PSCRIPT_OK;
+    }
+    if (ok) {
+        stage = 13;
+        ok = batch_g_registration_contract(&read, &write, &value, &checked);
+    }
+    if (progress != NULL) {
+        _snprintf(detail, sizeof(detail) - 1, "Batch G scalar stage=%d ok=%d values=%d first-cap=%d: %.120s",
+                stage, ok, f.values, f.first_capacity,
+                session != NULL ? PBrowser_ScriptSessionGetError(session) : "no session");
+        detail[sizeof(detail) - 1] = '\0'; progress(detail);
+    }
+    PBrowser_ScriptSessionDestroy(session); PCore_FreeDocument(f.dom.doc);
+    return ok;
+}
+
 BOOL test1388_script_bytecode_cache_contract(void (*progress)(const char *),
         char *error, int error_capacity)
 {
@@ -1340,6 +1669,10 @@ BOOL test1388_script_bytecode_cache_contract(void (*progress)(const char *),
     if (ok) {
         phase = "batch-f-child-ids";
         ok = batch_f_contract(progress);
+    }
+    if (ok) {
+        phase = "batch-g-scalar-transport";
+        ok = batch_g_contract(progress);
     }
 
     /* 1. Exact source match: identical length, identical 16-byte head and tail,
