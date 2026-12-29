@@ -1021,6 +1021,18 @@ PCORE_API int PCore_FormControlRemoveAttributeByIndex(HANDLE hDoc,
 PCORE_API int PCore_NodeRelationById(HANDLE hDoc, const char *element_id,
         unsigned int relation, unsigned int index, char *out_value,
         int value_capacity, int *out_bytes, int *out_number);
+/* One forward child pass using the relationship identity projection (including
+ * duplicate IDs). Packed records: four little-endian length bytes, then raw
+ * UTF-8 bytes, without a terminator. max_children <= 0 defaults to 256; larger
+ * values clamp to 256. out_cap must be 0..65536, with a buffer when positive.
+ * Returns 0 complete, 1 truncated, 2 absent/unsupported parent, -1 error.
+ * Outputs are initialized before validation. On truncation out_bytes describes
+ * the packed prefix; out_count counts observed eligible children, stopping at
+ * max_children+1 (so it may exceed the packed record count). Never consume a
+ * truncated prefix as complete. All three output pointers are required. */
+PCORE_API int PCore_NodeChildElementIdsById(HANDLE hDoc, const char *element_id,
+        int max_children, char *out_buf, int out_cap, int *out_bytes,
+        int *out_count, int *out_truncated);
 /* Version 1 bounded single-compound query. Root is excluded when nonempty;
  * otherwise includes the document element. Output is newline-separated canonical
  * relationship IDs, NUL terminated (out_bytes excludes NUL). No partial output.

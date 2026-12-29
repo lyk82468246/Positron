@@ -10178,6 +10178,96 @@ static int pcore_relation_layout_rect(dom_document *doc,
     return 0;
 }
 
+PCORE_API int PCore_NodeChildElementIdsById(HANDLE hDoc, const char *element_id,
+        int max_children, char *out_buf, int out_cap, int *out_bytes,
+        int *out_count, int *out_truncated)
+{
+    dom_element *parent;
+    dom_node *child;
+    dom_node *next;
+    dom_node_type type;
+    char stack_id[256];
+    char *identity;
+    char *heap;
+    char *grown;
+    int capacity;
+    int length;
+    int copied;
+    int bytes;
+    int count;
+    int truncated;
+    int rc;
+    int projection;
+
+    if (out_bytes != NULL) *out_bytes = 0;
+    if (out_count != NULL) *out_count = 0;
+    if (out_truncated != NULL) *out_truncated = 0;
+    if (hDoc == NULL || out_bytes == NULL || out_count == NULL ||
+            out_truncated == NULL || out_cap < 0 || out_cap > 65536 ||
+            (out_buf == NULL && out_cap > 0)) return -1;
+    if (element_id == NULL || element_id[0] == '\0') return 2;
+    if (max_children <= 0 || max_children > 256) max_children = 256;
+    parent = pcore_element_by_id((dom_document *) hDoc, element_id);
+    if (parent == NULL) return 2;
+    child = NULL;
+    heap = NULL;
+    capacity = sizeof(stack_id);
+    bytes = 0; count = 0; truncated = 0; rc = 0;
+    if (dom_node_get_first_child((dom_node *) parent, &child) != DOM_NO_ERR)
+        rc = -1;
+    while (rc == 0 && child != NULL) {
+        if (dom_node_get_node_type(child, &type) != DOM_NO_ERR) {
+            rc = -1; break;
+        }
+        if (type == DOM_ELEMENT_NODE) {
+            length = 0;
+            identity = heap != NULL ? heap : stack_id;
+            projection = pcore_relation_copy_element_id(child,
+                    truncated ? NULL : identity,
+                    truncated ? 0 : capacity, &length);
+            if (projection == 1) { rc = -1; break; }
+            if (projection == 0) {
+                count++;
+                if (count > max_children) { truncated = 1; break; }
+                if (length < 0) { rc = -1; break; }
+                if (length > out_cap - bytes - 4) truncated = 1;
+                if (!truncated) {
+                    if (length >= capacity) {
+                        grown = (char *) realloc(heap, (size_t) length + 1);
+                        if (grown == NULL) { rc = -1; break; }
+                        heap = grown; capacity = length + 1;
+                        identity = heap;
+                        copied = 0;
+                        if (pcore_relation_copy_element_id(child, identity,
+                                capacity, &copied) != 0 || copied != length) {
+                            rc = -1; break;
+                        }
+                    }
+                    out_buf[bytes++] = (char) (length & 255);
+                    out_buf[bytes++] = (char) ((length >> 8) & 255);
+                    out_buf[bytes++] = (char) ((length >> 16) & 255);
+                    out_buf[bytes++] = (char) ((length >> 24) & 255);
+                    if (length > 0) memcpy(out_buf + bytes, identity, (size_t) length);
+                    bytes += length;
+                }
+            }
+        }
+        next = NULL;
+        if (dom_node_get_next_sibling(child, &next) != DOM_NO_ERR) {
+            if (next != NULL) dom_node_unref(next);
+            rc = -1; break;
+        }
+        dom_node_unref(child);
+        child = next;
+    }
+    if (child != NULL) dom_node_unref(child);
+    dom_node_unref(parent);
+    free(heap);
+    if (rc != 0) return rc;
+    *out_bytes = bytes; *out_count = count; *out_truncated = truncated;
+    return truncated ? 1 : 0;
+}
+
 PCORE_API int PCore_NodeRelationById(HANDLE hDoc, const char *element_id,
         unsigned int relation, unsigned int index, char *out_value,
         int value_capacity, int *out_bytes, int *out_number)

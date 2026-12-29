@@ -28,7 +28,7 @@ extern "C" {
 #  define PBROWSER_API __declspec(dllimport)
 #endif
 
-#define PBROWSER_ABI_VERSION 0x00010009UL
+#define PBROWSER_ABI_VERSION 0x0001000aUL
 
 #define PBROWSER_HISTORY_MAX 16
 #define PBROWSER_HISTORY_URL_MAX 2048
@@ -603,6 +603,16 @@ typedef struct PBrowserDomQueryCallbacks {
 } PBrowserDomQueryCallbacks;
 PBROWSER_API int PBrowser_ScriptSessionRegisterDomQueryCallback(
         HANDLE hSession, const PBrowserDomQueryCallbacks *callbacks);
+
+/* Optional synchronous child-ID adapter; same packed records, bounds, outputs
+ * and statuses as PCore_NodeChildElementIdsById. pw remains caller-owned until
+ * session destruction. Nonzero status selects the unchanged legacy walker.
+ * Registration is additive and does not change any existing callback table. */
+typedef int (*PBrowserDomChildIdsFn)(void *pw, const char *parent_id,
+        int max_children, char *out_buf, int out_cap, int *out_bytes,
+        int *out_count, int *out_truncated);
+PBROWSER_API int PBrowser_ScriptSessionRegisterDomChildIdsCallback(
+        HANDLE hSession, PBrowserDomChildIdsFn fn, void *user_data);
 
 /* Relationship constants mirror positron_core.h without requiring public
  * browser consumers to include the core header. The three structural tokens

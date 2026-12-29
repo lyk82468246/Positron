@@ -1907,6 +1907,17 @@ static int app_script_query_simple(void *pw, const char *root_id,
             root_id, selector, first_only, out_ids, out_capacity, out_bytes);
 }
 
+static int app_script_child_ids(void *pw, const char *parent_id,
+        int max_children, char *out_buf, int out_cap, int *out_bytes,
+        int *out_count, int *out_truncated)
+{
+    AppScriptContext *context;
+
+    context = (AppScriptContext *) pw;
+    return PCore_NodeChildElementIdsById(context->document, parent_id,
+            max_children, out_buf, out_cap, out_bytes, out_count, out_truncated);
+}
+
 static int app_script_register_callbacks(AppScriptContext *context)
 {
     PBrowserScriptDomReadCallbacksEx dom_read;
@@ -2133,6 +2144,8 @@ static int app_script_register_callbacks(AppScriptContext *context)
             context->session, &relation) != PSCRIPT_OK ||
             PBrowser_ScriptSessionRegisterDomQueryCallback(context->session,
             &query) != PSCRIPT_OK ||
+            PBrowser_ScriptSessionRegisterDomChildIdsCallback(context->session,
+            app_script_child_ids, context) != PSCRIPT_OK ||
             PBrowser_ScriptSessionRegisterDomWriteCallbacksEx13(context->session,
             &write) != PSCRIPT_OK ||
             PBrowser_ScriptSessionRegisterContentEditableCallbacks(

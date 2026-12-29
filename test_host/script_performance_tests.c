@@ -145,6 +145,9 @@ typedef struct batch_b_dom_fixture {
     int fail;
     int queries;
     int query_fail;
+    int child_ids;
+    int child_relations;
+    int child_mode;
 } batch_b_dom_fixture;
 
 static int batch_b_has(void *pw, const char *id)
@@ -194,6 +197,8 @@ static int batch_b_relation(void *pw, const char *id, unsigned int kind,
     int rc;
     f = (batch_b_dom_fixture *) pw;
     f->relations++;
+    if (kind == PCORE_NODE_RELATION_CHILD_COUNT ||
+            kind == PCORE_NODE_RELATION_FIRST_CHILD) f->child_relations++;
     rc = PCore_NodeRelationById(f->doc, id, kind, index, out, cap, len, number);
     return rc == 1 ? -1 : rc;
 }
@@ -943,6 +948,339 @@ static BOOL batch_e_contract(void (*progress)(const char *))
     return ok;
 }
 
+static int batch_f_child_ids(void *pw, const char *parent, int max_children,
+        char *out, int cap, int *bytes, int *count, int *truncated)
+{
+    batch_b_dom_fixture *f;
+
+    f = (batch_b_dom_fixture *) pw;
+    f->child_ids++;
+    if (f->child_mode != 0) {
+        *bytes = 0; *count = 0; *truncated = 0;
+        if (f->child_mode == 1) return -1;
+        if (cap < 7) return -1;
+        memset(out, 0, 7);
+        out[0] = f->child_mode == 2 ? 0 : (f->child_mode == 4 ? 127 : 3);
+        out[4] = 'a'; out[6] = 'b';
+        *count = f->child_mode == 5 ? 0 : 1;
+        *bytes = f->child_mode == 2 ? 4 : 7;
+        return 0;
+    }
+    return PCore_NodeChildElementIdsById(f->doc, parent, max_children,
+            out, cap, bytes, count, truncated);
+}
+
+static HANDLE batch_f_session(batch_b_dom_fixture *f, int registered)
+{
+    HANDLE session;
+    PBrowserScriptDomReadCallbacks read;
+    PBrowserScriptDomAttributeCallbacks attr;
+    PBrowserScriptDomRelationCallbacks relation;
+    PBrowserScriptDomMutationCallbacks mutation;
+    PBrowserScriptDomWriteCallbacksEx11 write;
+    int rc;
+
+    session = PBrowser_ScriptSessionCreate(10000);
+    if (session == NULL) return NULL;
+    memset(&read, 0, sizeof(read)); read.size = sizeof(read); read.pw = f;
+    read.has_element = batch_b_has; read.get_text = batch_b_text;
+    memset(&attr, 0, sizeof(attr)); attr.size = sizeof(attr); attr.pw = f;
+    attr.get_attribute = batch_b_attribute; attr.set_attribute = batch_b_set;
+    attr.remove_attribute = batch_b_remove;
+    memset(&relation, 0, sizeof(relation)); relation.size = sizeof(relation);
+    relation.pw = f; relation.get_relation = batch_b_relation;
+    memset(&mutation, 0, sizeof(mutation)); mutation.size = sizeof(mutation);
+    mutation.pw = f; mutation.remove_child = batch_d_remove;
+    memset(&write, 0, sizeof(write)); write.size = sizeof(write); write.pw = f;
+    write.set_text = batch_d_unused_text;
+    write.set_child_text = batch_d_unused_child;
+    write.set_character_data_child = batch_d_unused_data;
+    write.split_text_child = batch_d_unused_split;
+    write.replace_whole_text_child = batch_d_unused_child;
+    write.normalize_child_text = batch_d_unused_normalize;
+    write.insert_text_child = batch_d_unused_child;
+    write.insert_text_child_list = batch_d_unused_list;
+    write.set_inner_html = batch_d_inner_html;
+    write.insert_adjacent_html = batch_d_unused_child;
+    write.set_outer_html = batch_d_unused_text;
+    write.create_element_child_at = batch_d_create;
+    rc = PBrowser_ScriptSessionRegisterDomReadCallbacks(session, &read);
+    if (rc == PSCRIPT_OK) rc = PBrowser_ScriptSessionRegisterDomAttributeCallbacks(session, &attr);
+    if (rc == PSCRIPT_OK) rc = PBrowser_ScriptSessionRegisterDomRelationCallbacks(session, &relation);
+    if (rc == PSCRIPT_OK) rc = PBrowser_ScriptSessionRegisterDomMutationCallbacks(session, &mutation);
+    if (rc == PSCRIPT_OK) rc = PBrowser_ScriptSessionRegisterDomWriteCallbacksEx11(session, &write);
+    if (rc == PSCRIPT_OK && registered)
+        rc = PBrowser_ScriptSessionRegisterDomChildIdsCallback(session, batch_f_child_ids, f);
+    if (rc == PSCRIPT_OK) rc = PBrowser_ScriptSessionEvaluateBootstrap(session);
+    if (rc != PSCRIPT_OK) { PBrowser_ScriptSessionDestroy(session); return NULL; }
+    return session;
+}
+
+static BOOL batch_f_large_contract(void (*progress)(const char *))
+{
+    batch_b_dom_fixture f;
+    HANDLE session;
+    char *html;
+    char *packed;
+    char detail[200];
+    int bytes;
+    int count;
+    int truncated;
+    int pass;
+    BOOL ok;
+
+    html = (char *) malloc(70000); packed = (char *) malloc(65536);
+    ok = html != NULL && packed != NULL;
+    for (pass = 0; ok && pass < 2; pass++) {
+        const char *src = pass == 0 ?
+                "<html><body><div id='large'><i id='first'></i></div></body></html>" :
+                "<html><body><div id='large'><i id='first'></i><i id='second'></i></div></body></html>";
+        memset(&f, 0, sizeof(f));
+        bytes = 0; count = 0; truncated = 0;
+        f.doc = PCore_ParseHTML(src, (int) strlen(src));
+        memset(html, 'a', pass == 0 ? 65532 : 33000);
+        html[pass == 0 ? 65532 : 33000] = '\0';
+        ok = f.doc != NULL && PCore_NodeSetAttributeById(f.doc, "first", "id", html) == 0;
+        if (ok && pass == 1) {
+            memset(html, 'b', 33000); html[33000] = '\0';
+            ok = PCore_NodeSetAttributeById(f.doc, "second", "id", html) == 0;
+        }
+        session = f.doc != NULL ? batch_f_session(&f, 1) : NULL;
+        ok = ok && session != NULL;
+        if (ok && pass == 0) ok =
+                PCore_NodeChildElementIdsById(f.doc, "large", 256, packed, 65536,
+                &bytes, &count, &truncated) == 0 && bytes == 65536 && count == 1 && truncated == 0 &&
+                (unsigned char) packed[0] == 252 && (unsigned char) packed[1] == 255 &&
+                PBrowser_ScriptSessionEvaluate(session,
+                "var raw=__pcoreListChildIds('large');if(typeof raw!=='string'||raw.length!==65532){throw Error('Batch F 64KiB');}true;",
+                -1) == PSCRIPT_OK && f.child_ids == 2 && f.child_relations == 0;
+        if (ok && pass == 1) ok =
+                PCore_NodeChildElementIdsById(f.doc, "large", 256, packed, 65536,
+                &bytes, &count, &truncated) == 1 && truncated == 1 && count == 2 &&
+                PBrowser_ScriptSessionEvaluate(session,
+                "if(__pcoreListChildIds('large')!==undefined){throw Error('Batch F over64KiB');}"
+                "var p=document.getElementById('large'),a=p.children;"
+                "if(a.length!==2||a[0].id.length!==33000||a[1].id.length!==33000){throw Error('Batch F long fallback');}"
+                "__pcoreListChildIds=undefined;p.__children9=null;var b=p.children;"
+                "if(a[0]!==b[0]||a[1]!==b[1]){throw Error('Batch F long parity');}true;", -1) == PSCRIPT_OK &&
+                f.child_ids == 4 && f.child_relations == 10;
+        if (!ok && progress != NULL) {
+            _snprintf(detail, sizeof(detail) - 1,
+                    "Batch F large pass=%d doc=%d session=%d bytes=%d count=%d truncated=%d calls=%d legacy=%d: %.70s",
+                    pass, f.doc != NULL, session != NULL, bytes, count, truncated,
+                    f.child_ids, f.child_relations,
+                    session != NULL ? PBrowser_ScriptSessionGetError(session) : "no session");
+            detail[sizeof(detail) - 1] = '\0'; progress(detail);
+        }
+        PBrowser_ScriptSessionDestroy(session); PCore_FreeDocument(f.doc);
+    }
+    free(html); free(packed);
+    return ok;
+}
+
+static BOOL batch_f_contract(void (*progress)(const char *))
+{
+    static const char special[] = "</div><div id='special'>"
+            "<span id='\xe4\xb8\xad'></span><i id='a|b'></i><i id='c,d'></i>"
+            "<i id='e:f'></i><i id='g h'></i><i id='line&#10;break'></i>"
+            "<i id='quote&quot;&apos;'></i><i id='dup'></i><b id='dup'></b>"
+            "</div><div id='empty'></div><div id='mut'><i id='m0' class='cls'></i>"
+            "<i id='m1' class='cls'></i></div><div id='over'>";
+    static const char setup[] =
+            "var assertion=0;function ck(v){if(!v){throw Error('Batch F '+(++assertion));}assertion++;}"
+            "var nativeIds=typeof __pcoreListChildIds==='function'?__pcoreListChildIds:undefined;"
+            "var wide=document.getElementById('wide');var sp=document.getElementById('special');"
+            "function parity(p){p.__children9=null;var a=p.children;"
+            "__pcoreListChildIds=undefined;p.__children9=null;var b=p.children;"
+            "__pcoreListChildIds=nativeIds;ck(a.length===b.length);"
+            "for(var i=0;i<a.length;i++){ck(a[i]===b[i]);}"
+            "p.__children9=null;return a;}true;";
+    batch_b_dom_fixture f;
+    HANDLE session;
+    HANDLE legacy;
+    char *html;
+    char *packed;
+    char detail[200];
+    char id[32];
+    char value[64];
+    int length;
+    int i;
+    int bytes;
+    int count;
+    int truncated;
+    int pos;
+    int n;
+    int stage;
+    BOOL ok;
+
+    memset(&f, 0, sizeof(f));
+    session = NULL; legacy = NULL;
+    html = (char *) malloc(32768); packed = (char *) malloc(65536);
+    stage = 1;
+    ok = html != NULL && packed != NULL;
+    if (ok) {
+        length = sprintf(html, "<html><body><div id='wide'>");
+        for (i = 0; i < 180; i++) {
+            length += sprintf(html + length, "text<!--comment--><em></em><span id='w%d' class='cls'></span>", i);
+        }
+        memcpy(html + length, special, sizeof(special) - 1); length += sizeof(special) - 1;
+        for (i = 0; i < 270; i++) length += sprintf(html + length, "<i id='o%d'></i>", i);
+        length += sprintf(html + length, "</div></body></html>");
+        f.doc = PCore_ParseHTML(html, length);
+        ok = f.doc != NULL;
+    }
+    free(html);
+    if (ok) {
+        stage = 2;
+        ok = PCore_NodeChildElementIdsById(f.doc, "wide", 256, packed, 65536,
+                &bytes, &count, &truncated) == 0 && count == 180 && truncated == 0;
+        pos = 0;
+        for (i = 0; ok && i < count; i++) {
+            n = sprintf(id, "w%d", i);
+            ok = bytes - pos >= n + 4 && (unsigned char) packed[pos] == n &&
+                    packed[pos + 1] == 0 && packed[pos + 2] == 0 && packed[pos + 3] == 0 &&
+                    memcmp(packed + pos + 4, id, n) == 0 &&
+                    PCore_NodeRelationById(f.doc, "wide", PCORE_NODE_RELATION_FIRST_CHILD,
+                    i, value, sizeof(value), NULL, NULL) == 0 && strcmp(value, id) == 0;
+            pos += n + 4;
+        }
+        if (ok) ok = pos == bytes &&
+                PCore_NodeChildElementIdsById(f.doc, "wide", 256, packed, 6,
+                &bytes, &count, &truncated) == 1 && truncated == 1 && count == 180 && bytes == 6 &&
+                PCore_NodeChildElementIdsById(f.doc, "over", 256, packed, 65536,
+                &bytes, &count, &truncated) == 1 && truncated == 1 && count == 257 &&
+                PCore_NodeChildElementIdsById(f.doc, "missing", 256, packed, 512,
+                &bytes, &count, &truncated) == 2 && bytes == 0 && count == 0 && truncated == 0 &&
+                PCore_NodeChildElementIdsById(f.doc, "empty", 0, NULL, 0,
+                &bytes, &count, &truncated) == 0 && bytes == 0 && count == 0;
+        if (ok) ok = PCore_NodeChildElementIdsById(NULL, "wide", 256, packed, 512,
+                &bytes, &count, &truncated) < 0 && bytes == 0 && count == 0 && truncated == 0 &&
+                PCore_NodeChildElementIdsById(f.doc, NULL, 256, packed, 512,
+                &bytes, &count, &truncated) == 2 &&
+                PCore_NodeChildElementIdsById(f.doc, "", 256, packed, 512,
+                &bytes, &count, &truncated) == 2 &&
+                PCore_NodeChildElementIdsById(f.doc, "wide", 256, NULL, 512,
+                &bytes, &count, &truncated) < 0 &&
+                PCore_NodeChildElementIdsById(f.doc, "wide", 256, packed, -1,
+                &bytes, &count, &truncated) < 0 &&
+                PCore_NodeChildElementIdsById(f.doc, "wide", 256, packed, 65537,
+                &bytes, &count, &truncated) < 0 &&
+                PCore_NodeChildElementIdsById(f.doc, "wide", 256, packed, 512,
+                NULL, &count, &truncated) < 0 && count == 0 && truncated == 0 &&
+                PCore_NodeChildElementIdsById(f.doc, "wide", 256, packed, 512,
+                &bytes, NULL, &truncated) < 0 && bytes == 0 && truncated == 0 &&
+                PCore_NodeChildElementIdsById(f.doc, "wide", 256, packed, 512,
+                &bytes, &count, NULL) < 0 && bytes == 0 && count == 0 &&
+                PCore_NodeChildElementIdsById(f.doc, "wide", 1, packed, 65536,
+                &bytes, &count, &truncated) == 1 && count == 2 && truncated == 1 &&
+                PCore_NodeChildElementIdsById(f.doc, "wide", 999, packed, 65536,
+                &bytes, &count, &truncated) == 0 && count == 180 && truncated == 0 &&
+                PCore_NodeChildElementIdsById(f.doc, "wide", -1, packed, 65536,
+                &bytes, &count, &truncated) == 0 && count == 180;
+    }
+    if (ok) {
+        stage = 3;
+        session = batch_f_session(&f, 1); legacy = batch_f_session(&f, 0);
+        ok = session != NULL && legacy != NULL &&
+                PBrowser_ScriptSessionRegisterDomChildIdsCallback(NULL, batch_f_child_ids, &f) == PSCRIPT_ERROR_ARGUMENT &&
+                PBrowser_ScriptSessionRegisterDomChildIdsCallback(legacy, NULL, &f) == PSCRIPT_ERROR_ARGUMENT &&
+                PBrowser_ScriptSessionRegisterDomChildIdsCallback(session, batch_f_child_ids, &f) == PSCRIPT_ERROR_GLOBAL &&
+                PBrowser_ScriptSessionEvaluate(session, setup, -1) == PSCRIPT_OK &&
+                PBrowser_ScriptSessionEvaluate(legacy, setup, -1) == PSCRIPT_OK;
+    }
+    f.child_ids = 0; f.child_relations = 0;
+    if (ok) {
+        stage = 4;
+        ok = PBrowser_ScriptSessionEvaluate(session,
+                "var a=wide.children;ck(a.length===180);for(var i=0;i<180;i++){ck(a[i].id==='w'+i);}"
+                "ck(wide.children===a);true;", -1) == PSCRIPT_OK &&
+                f.child_ids == 2 && f.child_relations == 0;
+    }
+    f.child_ids = 0; f.child_relations = 0;
+    if (ok) ok = PBrowser_ScriptSessionEvaluate(session,
+            "var a=sp.children;var ids=['\\u4e2d','a|b','c,d','e:f','g h','line\\nbreak','quote\"\\\'','dup','dup'];"
+            "ck(a.length===ids.length);for(var i=0;i<a.length;i++){ck(a[i].id===ids[i]);}"
+            "ck(a[7]===a[8]);true;", -1) == PSCRIPT_OK && f.child_ids == 1 && f.child_relations == 0;
+    if (ok) {
+        stage = 5;
+        ok = PBrowser_ScriptSessionEvaluate(session,
+                "parity(wide);parity(sp);ck(__pcoreListChildIds('empty')==='');"
+                "ck(__pcoreListChildIds('missing')===undefined);"
+                "ck(__pcoreListChildIds(1)===undefined&&__pcoreListChildIds()===undefined);"
+                "ck(__pcoreListChildIds('wide','extra')===undefined);"
+                "ck(__pcoreListChildIds('wide\\x00bad')===undefined);"
+                "var p=document.getElementById('mut');"
+                "var a=p.querySelectorAll('#mut > .cls'),b=p.querySelectorAll('#mut i');"
+                "ck(a.length===2&&b.length===2&&a[0]===b[0]&&a[1]===b[1]);"
+                "__pcoreListChildIds=undefined;p.__children9=null;"
+                "var c=p.querySelectorAll('#mut > .cls'),d=p.querySelectorAll('#mut i');"
+                "__pcoreListChildIds=nativeIds;ck(c.length===2&&d.length===2&&a[0]===c[0]&&a[1]===d[1]);true;", -1) == PSCRIPT_OK;
+    }
+    if (ok) {
+        PBrowser_ScriptSessionDestroy(session); session = batch_f_session(&f, 1);
+        ok = session != NULL && PBrowser_ScriptSessionEvaluate(session, setup, -1) == PSCRIPT_OK;
+    }
+    f.child_ids = 0; f.child_relations = 0;
+    if (ok) {
+        stage = 6;
+        ok = PBrowser_ScriptSessionEvaluate(session,
+                "var over=document.getElementById('over');var a=over.children;ck(a.length===270);"
+                "for(var i=0;i<a.length;i++){ck(a[i].id==='o'+i);}ck(over.children===a);true;", -1) == PSCRIPT_OK &&
+                f.child_ids == 1 && f.child_relations == 271;
+    }
+    f.child_ids = 0; f.child_relations = 0;
+    if (ok) ok = PBrowser_ScriptSessionEvaluate(legacy,
+            "ck(typeof __pcoreListChildIds==='undefined');ck(wide.children.length===180);parity(sp);true;", -1) == PSCRIPT_OK &&
+            f.child_ids == 0 && f.child_relations == 201;
+    if (ok) {
+        PBrowser_ScriptSessionDestroy(legacy); legacy = batch_f_session(&f, 0);
+        f.child_ids = 0; f.child_relations = 0;
+        ok = legacy != NULL && PBrowser_ScriptSessionEvaluate(legacy,
+                "var p=document.getElementById('over'),a=p.children;"
+                "if(a.length!==270){throw Error('Batch F unregistered');}"
+                "for(var i=0;i<270;i++){if(a[i].id!=='o'+i){throw Error('Batch F unregistered order');}}true;",
+                -1) == PSCRIPT_OK && f.child_ids == 0 && f.child_relations == 271;
+    }
+    if (ok) {
+        PBrowser_ScriptSessionDestroy(session); session = batch_f_session(&f, 1);
+        ok = session != NULL && PBrowser_ScriptSessionEvaluate(session, setup, -1) == PSCRIPT_OK;
+    }
+    for (i = 1; ok && i <= 5; i++) {
+        f.child_mode = i; f.child_relations = 0;
+        ok = PBrowser_ScriptSessionEvaluate(session,
+                "sp.__children9=null;ck(sp.children.length===9);true;", -1) == PSCRIPT_OK && f.child_relations == 10;
+    }
+    f.child_mode = 0;
+    if (ok) {
+        stage = 7;
+        ok = PBrowser_ScriptSessionEvaluate(session,
+                "var m=document.getElementById('mut');ck(m.children.length===2);"
+                "m.innerHTML='<i id=\"m2\"></i><i id=\"m3\"></i>';"
+                "ck(m.children.length===2&&m.children[0].id==='m2');"
+                "m.removeChild(document.getElementById('m2'));ck(m.children.length===1);"
+                "document.getElementById('m3').id='renamed';ck(m.children[0].id==='renamed');true;", -1) == PSCRIPT_OK;
+        if (ok) ok = PCore_NodeCreateElementChildAtById(f.doc, "mut", "span", "inserted", 0) == 0 &&
+                PBrowser_ScriptSessionEvaluate(session,
+                "ck(__pcoreInvalidateDomCaches('mut'));ck(m.children.length===2&&m.children[0].id==='inserted');true;", -1) == PSCRIPT_OK &&
+                PCore_NodeInsertChildById(f.doc, "mut", "inserted", NULL) == 0 &&
+                PBrowser_ScriptSessionEvaluate(session,
+                "ck(__pcoreInvalidateDomCaches('mut'));ck(m.children[0].id==='renamed'&&m.children[1].id==='inserted');parity(m);true;", -1) == PSCRIPT_OK;
+    }
+    if (progress != NULL) {
+        _snprintf(detail, sizeof(detail) - 1, "Batch F child IDs stage=%d ok=%d calls=%d legacy=%d: %.100s",
+                stage, ok, f.child_ids, f.child_relations,
+                session != NULL ? PBrowser_ScriptSessionGetError(session) : "no session");
+        detail[sizeof(detail) - 1] = '\0'; progress(detail);
+    }
+    PBrowser_ScriptSessionDestroy(session); PBrowser_ScriptSessionDestroy(legacy);
+    PCore_FreeDocument(f.doc); free(packed);
+    if (ok) {
+        ok = batch_f_large_contract(progress);
+        if (!ok && progress != NULL) progress("Batch F large-buffer contract failed");
+    }
+    return ok;
+}
+
 BOOL test1388_script_bytecode_cache_contract(void (*progress)(const char *),
         char *error, int error_capacity)
 {
@@ -998,6 +1336,10 @@ BOOL test1388_script_bytecode_cache_contract(void (*progress)(const char *),
     if (ok) {
         phase = "batch-e-id-index";
         ok = batch_e_contract(progress);
+    }
+    if (ok) {
+        phase = "batch-f-child-ids";
+        ok = batch_f_contract(progress);
     }
 
     /* 1. Exact source match: identical length, identical 16-byte head and tail,

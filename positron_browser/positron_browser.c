@@ -6485,8 +6485,13 @@ static const char P_BROWSER_SCRIPT_BOOTSTRAP_PART1[] =
         "value:Array.prototype[S.iterator],writable:false,configurable:false});}"
         "if(typeof g.__pcoreDecorateCollection13==='function'){return g.__pcoreDecorateCollection13(a,"
         "named?'HTMLCollection':'NodeList',!!named);}return a;}"
-        "function children9(owner){var a;var n;var i;var id;"
-        "if(owner.__children9){return owner.__children9;}a=[];n=relation9(owner,"
+        "function children9(owner){var a;var n;var i;var id;var raw;"
+        "if(owner.__children9){return owner.__children9;}"
+        "id=owner.__id;if(typeof g.__pcoreListChildIds==='function'&&typeof id==='string'&&id!==''){"
+        "try{raw=g.__pcoreListChildIds(id);}catch(childIdsError){raw=undefined;}"
+        "if(typeof raw==='string'){a=[];if(raw.length){n=raw.split('\\x00');"
+        "for(i=0;i<n.length;i++){a.push(wrap9(n[i]));}}"
+        "owner.__children9=list9(a,true);return owner.__children9;}}a=[];n=relation9(owner,"
         "6,0);n=Number(n);if(!(n>=0&&n===Math.floor(n))){n=0;}"
         "for(i=0;i<n;i++){id=relation9(owner,2,i);if(typeof id==='string'&&id!==''){"
         "a.push(wrap9(id));}}owner.__children9=list9(a,true);return owner.__children9;}"
@@ -8868,6 +8873,11 @@ typedef struct p_browser_script_dom_query_binding {
     PBrowserDomQueryCallbacks callbacks;
 } p_browser_script_dom_query_binding;
 
+typedef struct p_browser_script_dom_child_ids_binding {
+    PBrowserDomChildIdsFn fn;
+    void *pw;
+} p_browser_script_dom_child_ids_binding;
+
 typedef struct p_browser_script_dom_write_binding {
     struct p_browser_script_session *session;
     void *pw;
@@ -9117,6 +9127,7 @@ typedef struct p_browser_script_session {
     p_browser_script_focus_request_binding *focus_request;
     p_browser_script_dom_relation_binding *dom_relation;
     p_browser_script_dom_query_binding *dom_query;
+    p_browser_script_dom_child_ids_binding *dom_child_ids;
     p_browser_script_dom_write_binding *dom_write;
     p_browser_script_dom_mutation_binding *dom_mutation;
     p_browser_script_content_editable_binding *content_editable;
@@ -10537,6 +10548,67 @@ static int p_browser_script_dom_query_simple(void *pw,
             bytes >= out->capacity || out->buffer[bytes] != '\0' ||
             memchr(out->buffer, '\0', (size_t) bytes) != NULL) return 0;
     return p_browser_script_typed_text(out, bytes);
+}
+
+static int p_browser_script_dom_list_child_ids(void *pw,
+        const PScriptTypedValue *args, int count, PScriptTypedResult *out)
+{
+    p_browser_script_dom_child_ids_binding *binding;
+    const char *parent;
+    char stack_ids[512];
+    char *packed;
+    char *heap;
+    unsigned long length;
+    int cap;
+    int bytes;
+    int children;
+    int truncated;
+    int rc;
+    int pos;
+    int written;
+    int i;
+
+    out->value.type = PSCRIPT_TYPED_UNDEFINED;
+    binding = (p_browser_script_dom_child_ids_binding *) pw;
+    parent = p_browser_script_typed_string(args, count, 0);
+    if (binding == NULL || binding->fn == NULL || count != 1 || parent == NULL ||
+            parent[0] == '\0' || args[0].length != (int) strlen(parent)) return 0;
+    heap = NULL; packed = stack_ids; cap = sizeof(stack_ids);
+    bytes = 0; children = 0; truncated = 0;
+    rc = binding->fn(binding->pw, parent, 256, packed, cap,
+            &bytes, &children, &truncated);
+    if (rc == 1 && truncated == 1 && children >= 0 && children <= 256 &&
+            bytes >= 0 && bytes <= cap) {
+        heap = (char *) malloc(65536);
+        if (heap == NULL) return 0;
+        packed = heap; cap = 65536;
+        bytes = 0; children = 0; truncated = 0;
+        rc = binding->fn(binding->pw, parent, 256, packed, cap,
+                &bytes, &children, &truncated);
+    }
+    if (rc != 0 || truncated != 0 || children < 0 || children > 256 ||
+            bytes < 4 * children || bytes > cap) {
+        free(heap); return 0;
+    }
+    written = bytes - 4 * children + (children > 0 ? children - 1 : 0);
+    if (p_browser_script_typed_capacity(out, written)) { free(heap); return 0; }
+    pos = 0; written = 0;
+    for (i = 0; i < children; i++) {
+        if (bytes - pos < 4) break;
+        length = (unsigned char) packed[pos];
+        length |= (unsigned long) (unsigned char) packed[pos + 1] << 8;
+        length |= (unsigned long) (unsigned char) packed[pos + 2] << 16;
+        length |= (unsigned long) (unsigned char) packed[pos + 3] << 24;
+        pos += 4;
+        if (length == 0 || length > (unsigned long) (bytes - pos) ||
+                memchr(packed + pos, '\0', (size_t) length) != NULL) break;
+        if (i > 0) out->buffer[written++] = '\0';
+        memcpy(out->buffer + written, packed + pos, (size_t) length);
+        written += (int) length; pos += (int) length;
+    }
+    free(heap);
+    if (i != children || pos != bytes) return 0;
+    return p_browser_script_typed_text(out, written);
 }
 
 static int p_browser_script_dom_get_relation(void *pw,
@@ -12717,6 +12789,7 @@ PBROWSER_API HANDLE PBrowser_ScriptSessionCreateEx(unsigned long budget_ms,
     session->focus_request = NULL;
     session->dom_relation = NULL;
     session->dom_query = NULL;
+    session->dom_child_ids = NULL;
     session->dom_write = NULL;
     session->dom_mutation = NULL;
     session->content_editable = NULL;
@@ -12811,6 +12884,12 @@ PBROWSER_API void PBrowser_ScriptSessionDestroy(HANDLE hSession)
                 "__pcoreQuerySimple", -1);
         free(session->dom_query);
         session->dom_query = NULL;
+    }
+    if (session->dom_child_ids != NULL) {
+        PScript_UnregisterGlobalJsonFunction(session->runtime,
+                "__pcoreListChildIds", -1);
+        free(session->dom_child_ids);
+        session->dom_child_ids = NULL;
     }
     if (session->dom_relation != NULL) {
         PScript_UnregisterGlobalJsonFunction(session->runtime,
@@ -13822,6 +13901,26 @@ PBROWSER_API int PBrowser_ScriptSessionRegisterDomQueryCallback(
             PSCRIPT_TYPED_NATIVE_VERSION, p_browser_script_dom_query_simple, binding);
     if (rc != PSCRIPT_OK) { free(binding); return rc; }
     session->dom_query = binding;
+    return PSCRIPT_OK;
+}
+
+PBROWSER_API int PBrowser_ScriptSessionRegisterDomChildIdsCallback(
+        HANDLE hSession, PBrowserDomChildIdsFn fn, void *user_data)
+{
+    p_browser_script_session *session;
+    p_browser_script_dom_child_ids_binding *binding;
+    int rc;
+
+    session = p_script_session(hSession);
+    if (!p_script_session_valid(session) || fn == NULL) return PSCRIPT_ERROR_ARGUMENT;
+    if (session->dom_child_ids != NULL) return PSCRIPT_ERROR_GLOBAL;
+    binding = (p_browser_script_dom_child_ids_binding *) malloc(sizeof(*binding));
+    if (binding == NULL) return PSCRIPT_ERROR_FATAL;
+    binding->fn = fn; binding->pw = user_data;
+    rc = PScript_RegisterTypedNative(session->runtime, "__pcoreListChildIds", -1,
+            PSCRIPT_TYPED_NATIVE_VERSION, p_browser_script_dom_list_child_ids, binding);
+    if (rc != PSCRIPT_OK) { free(binding); return rc; }
+    session->dom_child_ids = binding;
     return PSCRIPT_OK;
 }
 
