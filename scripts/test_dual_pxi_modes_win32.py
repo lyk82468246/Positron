@@ -237,6 +237,34 @@ def wait_ready(server, proc, approve):
         assert not prompts, prompts
 
 
+def verify_icon_dll(dll_path):
+    assert dll_path.is_file() and dll_path.stat().st_size > 512, 'Missing pure-resource icon DLL: ' + str(dll_path)
+    kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+    shell = ctypes.WinDLL('shell32', use_last_error=True)
+    kernel.LoadLibraryExW.argtypes = [wintypes.LPCWSTR, wintypes.HANDLE, wintypes.DWORD]
+    kernel.LoadLibraryExW.restype = wintypes.HMODULE
+    kernel.FindResourceW.argtypes = [wintypes.HMODULE, wintypes.LPCWSTR, wintypes.LPCWSTR]
+    kernel.FindResourceW.restype = wintypes.HANDLE
+    kernel.FreeLibrary.argtypes = [wintypes.HMODULE]
+    shell.ExtractIconExW.argtypes = [wintypes.LPCWSTR, ctypes.c_int,
+            ctypes.POINTER(wintypes.HICON), ctypes.POINTER(wintypes.HICON), wintypes.UINT]
+    shell.ExtractIconExW.restype = wintypes.UINT
+    USER.DestroyIcon.argtypes = [wintypes.HICON]
+    mod = kernel.LoadLibraryExW(str(dll_path), None, 2)  # LOAD_LIBRARY_AS_DATAFILE
+    assert mod, 'LoadLibraryExW(DATAFILE) failed: ' + str(ctypes.get_last_error())
+    try:
+        res = kernel.FindResourceW(mod, ctypes.cast(101, wintypes.LPCWSTR), ctypes.cast(14, wintypes.LPCWSTR))
+        assert res, 'RT_GROUP_ICON 101 missing from icon DLL'
+    finally:
+        kernel.FreeLibrary(mod)
+    big = wintypes.HICON()
+    small = wintypes.HICON()
+    count = shell.ExtractIconExW(str(dll_path), 0, ctypes.byref(big), ctypes.byref(small), 1)
+    assert count >= 1 and big.value and small.value, f'ExtractIconExW failed: count={count}'
+    USER.DestroyIcon(big)
+    USER.DestroyIcon(small)
+
+
 def run(configuration):
     folder = native.stage(configuration)
     server = ui.Server()
@@ -286,6 +314,8 @@ def run(configuration):
             exercise_standalone(server, primary, proc, duplicate_args, folder)
             native.close(proc)
             live.remove(proc)
+            if args[0] == '--install':
+                verify_icon_dll(folder / 'icons' / (STANDALONE + '.dll'))
             print('PASS standalone ' + args[0] + ': concurrent PID, chrome/title/icon, action/items/right/disabled, listener replacement, schema, popup ownership, duplicate activation')
         # Headless is the existing single-instance exemption for an installation
         # worker. It still uses the real native approval/Runtime/DB path and

@@ -563,6 +563,34 @@ static int app_spawn_installed_app(const char *id);
 static int app_handle_instance_app(HWND hwnd,const COPYDATASTRUCT *cds);
 static int app_tabs_select(int slot);
 static int app_tabs_new(void);
+#ifdef _WIN32_WCE
+static void app_set_class_icon(HWND hwnd, HICON big_icon, HICON small_icon)
+{
+    typedef DWORD (WINAPI *PFN_SetClassLongW)(HWND, int, LONG);
+    HMODULE coredll;
+    PFN_SetClassLongW fn;
+
+    (void) small_icon;
+    coredll = GetModuleHandleW(L"coredll.dll");
+    if (coredll == NULL) {
+        return;
+    }
+    fn = (PFN_SetClassLongW) GetProcAddressW(coredll, L"SetClassLongW");
+    if (fn == NULL) {
+        fn = (PFN_SetClassLongW) GetProcAddressW(coredll, L"SetClassLong");
+    }
+    if (fn != NULL) {
+        (void) fn(hwnd, GCL_HICON, (LONG) big_icon);
+    }
+}
+#else
+static void app_set_class_icon(HWND hwnd, HICON big_icon, HICON small_icon)
+{
+    (void) SetClassLongPtrW(hwnd, GCLP_HICON, (LONG_PTR) big_icon);
+    (void) SetClassLongPtrW(hwnd, GCLP_HICONSM, (LONG_PTR) small_icon);
+}
+#endif
+
 static void app_show_error(AppTextId message);
 static DWORD WINAPI app_uninstall_worker(void *parameter)
 {
@@ -610,8 +638,10 @@ static DWORD WINAPI app_uninstall_worker(void *parameter)
                 (void)PRuntime_ManifestClose(&manifest);
             }
             job->result=AppRuntimeRegistry_Revoke(registry,&expected,NULL,NULL);
-            if(job->result==PRUNTIME_OK && mode==PRUNTIME_LAUNCH_STANDALONE && name[0])
-                (void)AppRuntimeShortcut_Remove(name,job->row.id,NULL);
+            if(job->result==PRUNTIME_OK && mode==PRUNTIME_LAUNCH_STANDALONE) {
+                if(name[0]) (void)AppRuntimeShortcut_Remove(name,job->row.id,NULL);
+                else AppRuntimeShortcut_RemoveIconDll(job->row.id);
+            }
         }
     }
     free(registry);
@@ -12058,6 +12088,16 @@ static LRESULT CALLBACK app_window_proc(HWND hwnd, UINT message,
 #endif
         }
         return 0;
+#ifdef WM_GETICON
+    case WM_GETICON:
+        if (g_standalone_mode) {
+            if (wparam == ICON_SMALL && g_standalone_small_icon != NULL)
+                return (LRESULT) g_standalone_small_icon;
+            if (wparam == ICON_BIG && g_standalone_big_icon != NULL)
+                return (LRESULT) g_standalone_big_icon;
+        }
+        break;
+#endif
     case WM_CLOSE:
         if (g_tabs_enabled) {
             app_tabs_close_all(hwnd);
@@ -12081,6 +12121,9 @@ static LRESULT CALLBACK app_window_proc(HWND hwnd, UINT message,
          * command bar and DLL shutdown sequence. */
         SendMessageW(hwnd,WM_SETICON,ICON_SMALL,0);
         SendMessageW(hwnd,WM_SETICON,ICON_BIG,0);
+        if (g_standalone_big_icon != NULL || g_standalone_small_icon != NULL) {
+            app_set_class_icon(hwnd, NULL, NULL);
+        }
         AppRuntimeIcon_Destroy(&g_standalone_small_icon,&g_standalone_big_icon);
         KillTimer(hwnd, APP_SCRIPT_TIMER_ID);
         KillTimer(hwnd, APP_RUNTIME_TIMER_ID);
@@ -13924,6 +13967,8 @@ static int app_start_runtime(HWND hwnd, char *url, int capacity)
         void *icon_bytes;
         unsigned int icon_length;
         char icon_path[256];
+        WCHAR icon_dll_path[MAX_PATH];
+        int icon_dll_ready;
         if(AppRuntimeApp_LaunchMode(g_runtime_app)!=PRUNTIME_LAUNCH_STANDALONE ||
                 strcmp(info.id,g_standalone_id)) {
             g_runtime_tab_id=0; AppRuntimeApp_RequestClose(g_runtime_app); return 0;
@@ -13931,18 +13976,38 @@ static int app_start_runtime(HWND hwnd, char *url, int capacity)
         wcscpy(g_standalone_title,name);
         app_address_refresh(); app_tabs_update_menu();
         icon_bytes=NULL; icon_length=0;
+        icon_dll_path[0]=0; icon_dll_ready=0;
         if(!AppRuntimeApp_CopyIconPath(g_runtime_app,icon_path,sizeof(icon_path)) &&
                 AppRuntimeApp_ReadIconAlloc(g_runtime_app,&icon_bytes,&icon_length)==PRUNTIME_OK) {
             if(!AppRuntimeIcon_CreateFromMemory((const unsigned char *)icon_bytes,icon_length,icon_path,
                     &g_standalone_small_icon,&g_standalone_big_icon)) {
                 SendMessageW(hwnd,WM_SETICON,ICON_SMALL,(LPARAM)g_standalone_small_icon);
                 SendMessageW(hwnd,WM_SETICON,ICON_BIG,(LPARAM)g_standalone_big_icon);
+                app_set_class_icon(hwnd,g_standalone_big_icon,g_standalone_small_icon);
+            }
+            if(g_startup_runtime_kind!=APP_RUNTIME_DEVELOPMENT &&
+                    !AppRuntimeShortcut_IconDllPath(info.id,1,icon_dll_path)) {
+                if(action || GetFileAttributesW(icon_dll_path)==INVALID_FILE_ATTRIBUTES) {
+                    icon_dll_ready=!AppRuntimeIcon_WriteResourceDll(
+                            (const unsigned char *)icon_bytes,icon_length,icon_path,icon_dll_path);
+                } else {
+                    icon_dll_ready=1;
+                }
             }
             free(icon_bytes);
+        } else if(action && g_startup_runtime_kind!=APP_RUNTIME_DEVELOPMENT) {
+            AppRuntimeShortcut_RemoveIconDll(info.id);
         }
         if(action && (g_startup_runtime_kind==APP_RUNTIME_INSTALL_PXI ||
-                g_startup_runtime_kind==APP_RUNTIME_INSTALL_DIRECTORY))
-            (void)AppRuntimeShortcut_Write(name,info.id,NULL);
+                g_startup_runtime_kind==APP_RUNTIME_INSTALL_DIRECTORY)) {
+            (void)AppRuntimeShortcut_Write(name,info.id,NULL,
+                    icon_dll_ready ? icon_dll_path : NULL,
+                    icon_dll_ready ? APP_RUNTIME_ICON_RES_ID : IDI_PXI_ICON);
+        } else if(!action && g_startup_runtime_kind==APP_RUNTIME_INSTALLED) {
+            (void)AppRuntimeShortcut_RefreshIfOwned(name,info.id,NULL,
+                    icon_dll_ready ? icon_dll_path : NULL,
+                    icon_dll_ready ? APP_RUNTIME_ICON_RES_ID : IDI_PXI_ICON);
+        }
     } else if(!g_headless_mode && AppRuntimeApp_LaunchMode(g_runtime_app)==PRUNTIME_LAUNCH_STANDALONE) {
         g_runtime_tab_id=0; AppRuntimeApp_RequestClose(g_runtime_app); return 0;
     }
@@ -14573,7 +14638,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous,
     window_class.lpfnWndProc = app_window_proc;
     window_class.hInstance = g_instance;
     window_class.hIcon = LoadIconW(g_instance,
-            MAKEINTRESOURCEW(IDI_APP_ICON));
+            MAKEINTRESOURCEW(g_standalone_mode ? IDI_PXI_ICON : IDI_APP_ICON));
     window_class.hbrBackground = (HBRUSH) GetStockObject(WHITE_BRUSH);
     window_class.lpszClassName = L"PositronBrowserWindow";
     if (app_register_page_class() != 0) {
@@ -14616,14 +14681,20 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous,
     app_instance_publish_window(&g_instance_guard, hwnd);
     {
         HICON small_icon;
+        UINT default_icon_id;
 
+        default_icon_id = g_standalone_mode ? IDI_PXI_ICON : IDI_APP_ICON;
         small_icon = (HICON) LoadImageW(g_instance,
-                MAKEINTRESOURCEW(IDI_APP_ICON), IMAGE_ICON,
+                MAKEINTRESOURCEW(default_icon_id), IMAGE_ICON,
                 GetSystemMetrics(SM_CXSMICON),
                 GetSystemMetrics(SM_CYSMICON), 0);
         if (small_icon != NULL) {
             SendMessageW(hwnd, WM_SETICON, ICON_SMALL,
                     (LPARAM) small_icon);
+        }
+        if (window_class.hIcon != NULL) {
+            SendMessageW(hwnd, WM_SETICON, ICON_BIG,
+                    (LPARAM) window_class.hIcon);
         }
     }
     AppHostContext_SetWindow(&g_app, hwnd);

@@ -225,7 +225,7 @@ Browser 的默认页面 JS 预算维持 `1.5 MiB`，应用级/上限已借 `0x42
 
 #### Runtime. 纯资源应用与隔离存储
 
-**状态：v1 首次安装、资源更新、CAB 关联、卸载/恢复与安全回收已验收；Runtime API v2/v3（`network.http` 流式 SSE、`clipboard.write`、64 KiB SQL/HTML、v3 `browser`/`standalone` 双启动模式、自定义图标、`ui.softkeys` 声明式三壳软键菜单含 WM6 子工具栏分发修复、SDK v2/v3）、页面级键盘/指针手势覆写（`TEST 1402`）以及 [ChatBox](../positron_app/examples/chatbox/README.md)、[Positron 2048](../positron_app/examples/game2048/README.md) 两个 v3 独立窗口示例均已落地；PA690（简体中文 WM 6.5.3）Release `TEST 1398–1402`、ChatBox `.pxi` 安装/快捷方式以及 2048 `.pxi` 独立安装/图标/软键/汉堡卷帘菜单/虚拟方向键/划屏与方向键覆写均已实机验证通过，剩余 ChatBox 远端 HTTPS 对话与 CE 5.0 专项门。**
+**状态：v1 首次安装、资源更新、CAB 关联、卸载/恢复与安全回收已验收；Runtime API v2/v3（`network.http` 流式 SSE、`clipboard.write`、64 KiB SQL/HTML、v3 `browser`/`standalone` 双启动模式、纯资源 PXI 自定义窗口/任务管理器与宿主侧 `<exe_dir>\icons\<id>.dll` 纯资源图标 DLL 及默认 `-102` 快捷方式图标、`ui.softkeys` 声明式三壳软键菜单含 WM6 子工具栏分发修复、SDK v2/v3）、页面级键盘/指针手势覆写（`TEST 1402`）以及 [ChatBox](../positron_app/examples/chatbox/README.md)、[Positron 2048](../positron_app/examples/game2048/README.md) 两个 v3 独立窗口示例均已落地；PA690（简体中文 WM 6.5.3）Release `TEST 1398–1402`、ChatBox `.pxi` 安装/快捷方式、纯资源图标 DLL 生成与 `-101`/`-102` 快捷方式升级以及 2048 `.pxi` 独立安装/图标/软键/汉堡卷帘菜单/虚拟方向键/划屏与方向键覆写均已实机验证通过，剩余 ChatBox 远端 HTTPS 对话与 CE 5.0 专项门。**
 第三方只提供资源/manifest，使用 `app://` 和宿主外壳。稳定规则与分工见
 [运行时计划](../docs/RUNTIME_PLAN.md)，现有预算与 v2/v3 接线见[宿主](../positron_app/RUNTIME_HOST.md)，证据归 HANDOFF。
 
