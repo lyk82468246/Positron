@@ -420,6 +420,29 @@ void AppRuntimeHttp_Consume(AppRuntimeHttp *http)
     LeaveCriticalSection(&http->lock);
 }
 
+int AppRuntimeHttp_HasActiveWork(AppRuntimeHttp *http)
+{
+    unsigned int i;
+    int active;
+    if (!http) return 0;
+    active=0;
+    EnterCriticalSection(&http->lock);
+    if (http->head) active=1;
+    for (i=0;!active && i<APP_RUNTIME_HTTP_MAX_SLOTS;++i) {
+        AppHttpSlot *slot=&http->slots[i];
+        if (!slot->thread) continue;
+        if (WaitForSingleObject(slot->thread,0)==WAIT_OBJECT_0) {
+            CloseHandle(slot->thread);
+            if (slot->cancel) CloseHandle(slot->cancel);
+            memset(slot,0,sizeof(*slot));
+        } else {
+            active=1;
+        }
+    }
+    LeaveCriticalSection(&http->lock);
+    return active;
+}
+
 void AppRuntimeHttp_Destroy(AppRuntimeHttp *http)
 {
     unsigned int i;

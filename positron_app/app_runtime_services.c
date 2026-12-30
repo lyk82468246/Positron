@@ -72,7 +72,9 @@ int AppRuntimeServices_EmitSoftkeyCommand(AppRuntimeServices *s, const char *id)
     if (rc==PBROWSER_ERROR_NOT_FOUND) memset(&s->softkey_listener,0,sizeof(s->softkey_listener));
     if (rc!=PBROWSER_OK) return 0;
     delivered=0;
-    return PBrowser_ScriptSessionPumpServices(s->session,16,&delivered)==PBROWSER_OK;
+    rc=PBrowser_ScriptSessionPumpServices(s->session,16,&delivered);
+    if (delivered>0) s->needs_pump=1;
+    return rc==PBROWSER_OK;
 }
 
 static int app_runtime_clipboard(AppRuntimeServices *services,
@@ -146,22 +148,62 @@ static void app_runtime_services_debug(AppRuntimeServices *services,
 }
 #endif
 
+static void app_runtime_services_wake(AppRuntimeServices *services)
+{
+    if (services && services->wake_hwnd && services->wake_message) {
+        (void) PostMessageW(services->wake_hwnd, services->wake_message, 0, 0);
+    }
+}
+
+void AppRuntimeServices_SetWake(AppRuntimeServices *services, HWND hwnd, UINT message)
+{
+    if (!services) return;
+    services->wake_hwnd = hwnd;
+    services->wake_message = message;
+}
+
+int AppRuntimeServices_HasPendingWork(AppRuntimeServices *services)
+{
+    unsigned int i;
+
+    if (!services || !services->registered) return 0;
+    if (services->needs_pump) return 1;
+    if (services->page && AppRuntimePage_HasPending(services->page)) return 1;
+    if (services->http && AppRuntimeHttp_HasActiveWork(services->http)) return 1;
+    for (i = 0; i < 16; ++i) {
+        if (services->clipboard[i].pending || services->softkey_completions[i].pending) return 1;
+    }
+    return 0;
+}
+
 static int app_runtime_submit(void *parameter, const PBrowserServiceRequest *source)
 {
     AppRuntimeServices *services;
     PRuntimeServiceRequest request;
+    int rc;
 
     services = (AppRuntimeServices *) parameter;
     if (source == NULL || source->size < sizeof(*source) ||
             source->version != PBROWSER_SERVICE_VERSION ||
             source->tab_id != services->tab_id ||
             source->page_generation != services->generation) return 1;
-    if (!strcmp(source->method,"ui.softkeys")) return app_runtime_softkeys(services,source);
+    if (!strcmp(source->method,"ui.softkeys")) {
+        rc = app_runtime_softkeys(services,source);
+        if (!rc) { services->needs_pump = 1; app_runtime_services_wake(services); }
+        return rc;
+    }
     if (services->api_version>=PRUNTIME_API_VERSION_2) {
-        if (!strcmp(source->method,"http.request") || !strcmp(source->method,"http.stream"))
-            return (services->granted_permissions & PRUNTIME_PERMISSION_HTTP) ?
+        if (!strcmp(source->method,"http.request") || !strcmp(source->method,"http.stream")) {
+            rc = (services->granted_permissions & PRUNTIME_PERMISSION_HTTP) ?
                     AppRuntimeHttp_Submit(services->http,source) : 1;
-        if (!strcmp(source->method,"clipboard.write")) return app_runtime_clipboard(services,source);
+            if (!rc) { services->needs_pump = 1; app_runtime_services_wake(services); }
+            return rc;
+        }
+        if (!strcmp(source->method,"clipboard.write")) {
+            rc = app_runtime_clipboard(services,source);
+            if (!rc) { services->needs_pump = 1; app_runtime_services_wake(services); }
+            return rc;
+        }
     }
     if (strcmp(source->method,"storage.sql") || !(services->granted_permissions & PRUNTIME_PERMISSION_SQL)) return 1;
     memset(&request, 0, sizeof(request));
@@ -174,7 +216,9 @@ static int app_runtime_submit(void *parameter, const PBrowserServiceRequest *sou
     request.method = source->method;
     request.json = source->params_json;
     request.json_bytes = source->params_bytes;
-    return AppRuntimePage_Submit(services->page, &request) == PRUNTIME_OK ? 0 : 1;
+    rc = AppRuntimePage_Submit(services->page, &request) == PRUNTIME_OK ? 0 : 1;
+    if (!rc) { services->needs_pump = 1; app_runtime_services_wake(services); }
+    return rc;
 }
 
 static void app_runtime_cancel(void *parameter, const PBrowserServiceToken *token)
@@ -315,9 +359,10 @@ int AppRuntimeServices_Pump(AppRuntimeServices *services)
     const AppRuntimeHttpMessage *message;
     const char *json;
     char clipboard_json[192];
-    int rc;
+    int rc, had_work;
 
     if (!services->registered) return 0;
+    had_work = services->needs_pump;
     /* One bounded heap-owned copy per context, no allocation in idle ticks. */
     result = &services->result;
     for (drained = 0; services->page && drained < 4; ++drained) {
@@ -335,6 +380,7 @@ int AppRuntimeServices_Pump(AppRuntimeServices *services)
         } else rc = AppRuntimePage_Take(services->page, result);
         if (rc == PRUNTIME_NOT_FOUND) break;
         if (rc == PRUNTIME_OK) {
+            had_work = 1;
             if (result->tab_id != services->tab_id ||
                     result->page_generation != services->generation) rc = PRUNTIME_STATE;
             else {
@@ -359,6 +405,7 @@ int AppRuntimeServices_Pump(AppRuntimeServices *services)
     for (drained=0;drained<32;++drained) {
         message=AppRuntimeHttp_Peek(services->http);
         if (!message) break;
+        had_work = 1;
         token.bridge_id=message->bridge_id; token.request_id=message->request_id;
         rc=message->is_event ? PBrowser_ScriptSessionEmitServiceEvent(services->session,&token,
                 message->json_ptr,message->json_bytes) : PBrowser_ScriptSessionCompleteService(services->session,&token,
@@ -369,6 +416,7 @@ int AppRuntimeServices_Pump(AppRuntimeServices *services)
         if (rc!=PBROWSER_OK && rc!=PBROWSER_ERROR_NOT_FOUND) return 1;
     }
     for (i=0;i<16;++i) if (services->clipboard[i].pending) {
+        had_work = 1;
         _snprintf(clipboard_json,sizeof(clipboard_json)-1,
                 "{\"version\":1,\"error\":{\"native\":%lu,\"message\":\"Clipboard write failed\"}}",
                 (unsigned long)services->clipboard[i].native_error);
@@ -382,6 +430,7 @@ int AppRuntimeServices_Pump(AppRuntimeServices *services)
     }
     delivered = 0;
     for (i=0;i<16;++i) if (services->softkey_completions[i].pending) {
+        had_work = 1;
         json=services->softkey_completions[i].succeeded==2 ? "{\"replaced\":true}" : "{\"ok\":true}";
         rc=PBrowser_ScriptSessionCompleteService(services->session,&services->softkey_completions[i].token,
                 1,json,(unsigned long)strlen(json));
@@ -389,8 +438,13 @@ int AppRuntimeServices_Pump(AppRuntimeServices *services)
         services->softkey_completions[i].pending=0;
         if (rc!=PBROWSER_OK && rc!=PBROWSER_ERROR_NOT_FOUND) return 1;
     }
-    if (services->api_version>=PRUNTIME_API_VERSION_2 && !(services->granted_permissions & (PRUNTIME_PERMISSION_SQL | PRUNTIME_PERMISSION_HTTP | PRUNTIME_PERMISSION_CLIPBOARD)) && !app_runtime_softkeys_enabled(services)) return 0;
+    if (!had_work) return 0;
+    if (services->api_version>=PRUNTIME_API_VERSION_2 && !(services->granted_permissions & (PRUNTIME_PERMISSION_SQL | PRUNTIME_PERMISSION_HTTP | PRUNTIME_PERMISSION_CLIPBOARD)) && !app_runtime_softkeys_enabled(services)) {
+        services->needs_pump = 0;
+        return 0;
+    }
     rc = PBrowser_ScriptSessionPumpServices(services->session, services->api_version>=PRUNTIME_API_VERSION_2 ? 16 : 4, &delivered);
+    services->needs_pump = (rc == PBROWSER_OK && delivered > 0) ? 1 : 0;
 #ifdef _DEBUG
     if (rc != PBROWSER_OK) app_runtime_services_debug(services, "callback", rc);
 #endif

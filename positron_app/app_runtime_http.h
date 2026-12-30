@@ -18,5 +18,6 @@ void AppRuntimeHttp_Cancel(AppRuntimeHttp *http, unsigned long bridge, unsigned 
 /* UI only: borrowed head remains valid until Consume/Cancel/Destroy. */
 const AppRuntimeHttpMessage *AppRuntimeHttp_Peek(AppRuntimeHttp *http);
 void AppRuntimeHttp_Consume(AppRuntimeHttp *http);
+int AppRuntimeHttp_HasActiveWork(AppRuntimeHttp *http);
 void AppRuntimeHttp_Destroy(AppRuntimeHttp *http);
 #endif

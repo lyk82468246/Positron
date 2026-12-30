@@ -2976,6 +2976,12 @@ AppRuntimeServices *AppScript_RuntimeServices(AppScriptContext *context)
     return context && context->runtime_bound ? &context->runtime_services : NULL;
 }
 
+int AppScript_HasActiveRuntimeWork(AppScriptContext *context)
+{
+    return context != NULL && context->runtime_bound &&
+            AppRuntimeServices_HasPendingWork(&context->runtime_services);
+}
+
 void AppScript_RevokeSettings(AppScriptContext *context)
 {
     if (context == NULL || !context->settings_phase) return;

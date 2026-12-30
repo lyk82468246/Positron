@@ -48,6 +48,7 @@ int AppRuntimeApp_ReadAlloc(AppRuntimeApp *app, const char *base,
 AppRuntimePage *AppRuntimeApp_BeginPage(AppRuntimeApp *app,
         unsigned long tab_id, unsigned long generation);
 int AppRuntimePage_Ready(AppRuntimePage *page);
+int AppRuntimePage_HasPending(AppRuntimePage *page);
 int AppRuntimePage_Submit(AppRuntimePage *page, const PRuntimeServiceRequest *request);
 int AppRuntimePage_Take(AppRuntimePage *page, PRuntimeServiceResult *result);
 int AppRuntimePage_TakeEx(AppRuntimePage *page, PRuntimeServiceResultHeader *header,

@@ -97,6 +97,7 @@ static PositronAccelMode g_startup_accel_mode = POSITRON_ACCEL_MODE_AUTO;
 #define APP_WM_DOWNLOAD_SAVE    (WM_APP + 7)
 #define APP_WM_SETTINGS_WAKE    (WM_APP + 8)
 #define APP_WM_RUNTIME_WAKE     (WM_APP + 9)
+#define APP_WM_SCRIPT_WAKE      (WM_APP + 10)
 #define APP_CONTROLS_REFRESH_FORM_RESET 1
 #define APP_SCRIPT_TIMER_ID     7
 #define APP_LOADING_TIMER_ID    8
@@ -293,6 +294,33 @@ static LONG g_script_warmup_cancel;
 static char g_bootstrap_cache_path[APP_SETTINGS_PATH_MAX];
 static LONG g_bootstrap_cache_loaded;
 static LONG g_bootstrap_cache_saved;
+static int g_window_active = 1;
+static UINT g_script_timer_ms;
+
+static void app_script_timer_sync(HWND hwnd)
+{
+    UINT want_ms;
+
+    if (hwnd == NULL || g_tabs_closing || g_script == NULL) {
+        if (g_script_timer_ms != 0 && hwnd != NULL) {
+            KillTimer(hwnd, APP_SCRIPT_TIMER_ID);
+        }
+        g_script_timer_ms = 0;
+        return;
+    }
+    if (AppScript_HasActiveRuntimeWork(g_script)) {
+        want_ms = 16U;
+    } else if (g_window_active) {
+        want_ms = 250U;
+    } else {
+        want_ms = 1000U;
+    }
+    if (want_ms != g_script_timer_ms) {
+        if (SetTimer(hwnd, APP_SCRIPT_TIMER_ID, want_ms, NULL) != 0) {
+            g_script_timer_ms = want_ms;
+        }
+    }
+}
 
 static void app_instance_apply_policy(AppInstanceGuard *guard,
         int allow_multi, int settings_ready);
@@ -4723,6 +4751,7 @@ static int app_load_local_page(HWND hwnd, const char *url, int history_mode,
                 g_scroll_x, g_scroll_y);
     }
     app_update_history_buttons();
+    app_script_timer_sync(hwnd);
     app_restore_page_status();
     (void) app_scroll_to_position(g_page_window, restore_x, restore_y);
     if (history_mode != APP_HISTORY_TARGET &&
@@ -6279,6 +6308,11 @@ static void app_settings_tick(HWND hwnd)
             g_settings_bootstrapping = 0;
         return;
     }
+    if (g_standalone_mode && !g_settings_bootstrapping && !g_tabs_closing &&
+            !g_reclaim.thread && !g_uninstall.thread) {
+        KillTimer(hwnd, APP_SETTINGS_TIMER_ID);
+        return;
+    }
     (void) AppScript_SettingsStep(g_script);
     if (g_tab->visits_redraw_pending) app_visits_redraw(hwnd);
     app_downloads_progress(hwnd);
@@ -7701,12 +7735,15 @@ static int app_navigation_advance(HWND hwnd, AppNavigationRequest *request)
                 if (request->script_candidate != NULL) {
                     if (AppScript_BindRuntime(request->script_candidate,
                             request->runtime_app, request->owner_tab_id, request->generation)) return -1;
-                    if (g_standalone_mode) {
+                    {
                         AppRuntimeServices *services;
                         services=AppScript_RuntimeServices(request->script_candidate);
                         if (services) {
-                            services->softkeys_host=app_standalone_softkeys_apply;
-                            services->softkeys_pw=services;
+                            AppRuntimeServices_SetWake(services, hwnd, APP_WM_SCRIPT_WAKE);
+                            if (g_standalone_mode) {
+                                services->softkeys_host=app_standalone_softkeys_apply;
+                                services->softkeys_pw=services;
+                            }
                         }
                     }
                     request->commit_stage = APP_NAV_COMMIT_SCRIPT_INIT;
@@ -7955,6 +7992,7 @@ static int app_navigation_advance(HWND hwnd, AppNavigationRequest *request)
         request->document_candidate = NULL;
         request->stylesheet_candidate = NULL;
         request->script_candidate = NULL;
+        app_script_timer_sync(hwnd);
         if (request->method == PCORE_FORM_METHOD_GET) {
             app_history_bind_page();
         }
@@ -11695,7 +11733,7 @@ static LRESULT CALLBACK app_window_proc(HWND hwnd, UINT message,
         if (app_init_shell_dialog(hwnd) != 0) {
             return -1;
         }
-        SetTimer(hwnd, APP_SCRIPT_TIMER_ID, 250, NULL);
+        g_script_timer_ms = 0;
         return 0;
     case WM_INITMENUPOPUP:
         app_tabs_update_menu();
@@ -11735,6 +11773,7 @@ static LRESULT CALLBACK app_window_proc(HWND hwnd, UINT message,
         app_reposition_page(hwnd);
         return 0;
     case WM_ACTIVATE:
+        g_window_active = (LOWORD(wparam) != WA_INACTIVE) ? 1 : 0;
         if (LOWORD(wparam) == WA_INACTIVE) {
             g_back_hotkey_held = 0;
             app_page_pointer_cancel(g_page_window);
@@ -11745,6 +11784,7 @@ static LRESULT CALLBACK app_window_proc(HWND hwnd, UINT message,
             (void) AppScript_SetFocus(g_script,
                     LOWORD(wparam) != WA_INACTIVE ? 1 : 0);
         }
+        app_script_timer_sync(hwnd);
         return 0;
     case WM_SHOWWINDOW:
         if (g_script != NULL) {
@@ -12015,6 +12055,9 @@ static LRESULT CALLBACK app_window_proc(HWND hwnd, UINT message,
             SendMessageW(hwnd, WM_TIMER, APP_RUNTIME_TIMER_ID, 0);
         }
         return 0;
+    case APP_WM_SCRIPT_WAKE:
+        app_script_timer_sync(hwnd);
+        return 0;
     case WM_TIMER:
         if (wparam == APP_BACK_HINT_TIMER_ID) {
             KillTimer(hwnd, APP_BACK_HINT_TIMER_ID);
@@ -12051,8 +12094,6 @@ static LRESULT CALLBACK app_window_proc(HWND hwnd, UINT message,
                             return 0;
                         }
                         g_runtime_tab_id=g_app.tab_id;
-                        if(AppRuntimeApp_ApiVersion(g_runtime_app)>=PRUNTIME_API_VERSION_2)
-                            SetTimer(hwnd,APP_SCRIPT_TIMER_ID,16,NULL);
                         if (app_load_page_from(hwnd,url,APP_HISTORY_NEW,-1,APP_NAV_SOURCE_MENU)) return 0;
                         g_runtime_tab_id=0;
                     }
@@ -12123,6 +12164,7 @@ static LRESULT CALLBACK app_window_proc(HWND hwnd, UINT message,
 #else
             (void) AppScript_RunTaskCheckpoint(g_script, GetTickCount());
 #endif
+            app_script_timer_sync(hwnd);
         }
         return 0;
 #ifdef WM_GETICON
@@ -12163,6 +12205,7 @@ static LRESULT CALLBACK app_window_proc(HWND hwnd, UINT message,
         }
         AppRuntimeIcon_Destroy(&g_standalone_small_icon,&g_standalone_big_icon);
         KillTimer(hwnd, APP_SCRIPT_TIMER_ID);
+        g_script_timer_ms = 0;
         KillTimer(hwnd, APP_RUNTIME_TIMER_ID);
         KillTimer(hwnd, APP_LOADING_TIMER_ID);
         KillTimer(hwnd, APP_HEADLESS_TIMER_ID);
@@ -12625,6 +12668,7 @@ static int app_tabs_select(int slot)
             if (result != 0) app_navigation_finish(request, 0);
         }
     }
+    app_script_timer_sync(g_window);
     return 1;
 }
 
@@ -12734,6 +12778,7 @@ static void app_tabs_close_all(HWND hwnd)
     saved = g_tab;
     g_tabs_closing = 1;
     if (g_runtime_app != NULL) SetTimer(hwnd, APP_RUNTIME_TIMER_ID, 100, NULL);
+    if (g_settings_store != NULL) SetTimer(hwnd, APP_SETTINGS_TIMER_ID, 50, NULL);
     g_settings_bootstrapping = 0;
     for (i = 0; i < APP_TAB_MAX; ++i) {
         AppScript_RevokeSettings(g_tabs[i].host.script);
@@ -14098,10 +14143,16 @@ static int app_start_runtime(HWND hwnd, char *url, int capacity)
     } else if(!g_headless_mode && AppRuntimeApp_LaunchMode(g_runtime_app)==PRUNTIME_LAUNCH_STANDALONE) {
         g_runtime_tab_id=0; AppRuntimeApp_RequestClose(g_runtime_app); return 0;
     }
-    if (AppRuntimeApp_ApiVersion(g_runtime_app)>=PRUNTIME_API_VERSION_2)
-        SetTimer(hwnd, APP_SCRIPT_TIMER_ID, 16, NULL);
-    /* Retain a low-frequency close poll even if browser storage is unavailable. */
-    SetTimer(hwnd, APP_RUNTIME_TIMER_ID, 1000, NULL);
+    app_script_timer_sync(hwnd);
+#ifdef _DEBUG
+    if (g_runtime_debug_mode) {
+        SetTimer(hwnd, APP_RUNTIME_TIMER_ID, 1000, NULL);
+    } else {
+        KillTimer(hwnd, APP_RUNTIME_TIMER_ID);
+    }
+#else
+    KillTimer(hwnd, APP_RUNTIME_TIMER_ID);
+#endif
     return 1;
 }
 

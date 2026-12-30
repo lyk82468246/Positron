@@ -665,6 +665,19 @@ int AppRuntimePage_Ready(AppRuntimePage *page)
     return state == 1 ? 0 : (state == 2 ? 1 : -1);
 }
 
+int AppRuntimePage_HasPending(AppRuntimePage *page)
+{
+    PRuntimeServiceQueueInfo info;
+
+    if (page == NULL || GetCurrentThreadId() != page->app->ui_thread ||
+            page->released || app_runtime_app_cancelled(page->app)) return 0;
+    if (InterlockedCompareExchange(&page->state, 0, 0) != 2 || page->queue == NULL) return 0;
+    info.size = sizeof(info);
+    info.version = 1;
+    if (PRuntime_ServiceQueueGetInfo(page->queue, &info) != PRUNTIME_OK) return 0;
+    return (info.waiting || info.running || info.completed || info.revoked) ? 1 : 0;
+}
+
 int AppRuntimePage_Submit(AppRuntimePage *page, const PRuntimeServiceRequest *request)
 {
     int rc;

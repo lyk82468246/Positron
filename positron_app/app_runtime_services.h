@@ -16,6 +16,9 @@ typedef struct AppRuntimeServices {
     unsigned long tab_id;
     unsigned long generation;
     int registered;
+    int needs_pump;
+    HWND wake_hwnd;
+    UINT wake_message;
     unsigned int api_version;
     unsigned int launch_mode;
     AppRuntimeSoftkeysHostFn softkeys_host;
@@ -35,6 +38,8 @@ int AppRuntimeServices_Begin(AppRuntimeServices *services, AppRuntimeApp *app,
 /* After bootstrap, before author scripts: 0 pending, 1 ready, -1 failed. */
 int AppRuntimeServices_Prepare(AppRuntimeServices *services, HANDLE session);
 int AppRuntimeServices_Pump(AppRuntimeServices *services);
+int AppRuntimeServices_HasPendingWork(AppRuntimeServices *services);
+void AppRuntimeServices_SetWake(AppRuntimeServices *services, HWND hwnd, UINT message);
 int AppRuntimeServices_EmitSoftkeyCommand(AppRuntimeServices *services, const char *command_id);
 void AppRuntimeServices_Revoke(AppRuntimeServices *services);
 #endif
