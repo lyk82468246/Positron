@@ -48,6 +48,9 @@ static int g_font_init_refs = 0;
 static int g_symbols_basic_loaded = 0;
 static int g_symbols_loaded = 0;
 static int g_emoji_loaded = 0;
+static int g_symbols_basic_owned = 0;
+static int g_symbols_owned = 0;
+static int g_emoji_owned = 0;
 static WCHAR g_symbols_basic_path[MAX_PATH];
 static WCHAR g_symbols_path[MAX_PATH];
 static WCHAR g_emoji_path[MAX_PATH];
@@ -91,9 +94,73 @@ static int pcore_font_path(HMODULE module, const WCHAR *filename,
     return 1;
 }
 
+#ifdef _WIN32_WCE
+static int CALLBACK pcore_font_enum_cb(const LOGFONTW *lf,
+        const TEXTMETRICW *tm, DWORD font_type, LPARAM lparam)
+{
+    int *found = (int *) lparam;
+    (void) lf;
+    (void) tm;
+    (void) font_type;
+    if (found != NULL) {
+        *found = 1;
+    }
+    return 0;
+}
+
+static int pcore_font_family_registered(HDC dc, const WCHAR *face)
+{
+    int found = 0;
+
+    if (dc == NULL || face == NULL || face[0] == L'\0') {
+        return 0;
+    }
+    EnumFontFamiliesW(dc, face, (FONTENUMPROC) pcore_font_enum_cb,
+            (LPARAM) &found);
+    return found;
+}
+#endif
+
+static int pcore_font_register_one(HDC dc, HMODULE module,
+        const WCHAR *filename, const WCHAR *face,
+        WCHAR *path_out, int path_cap, int *loaded_out, int *owned_out)
+{
+    *loaded_out = 0;
+    *owned_out = 0;
+    path_out[0] = L'\0';
+#ifdef _WIN32_WCE
+    /* On WinCE, AddFontResourceW mutates a global gwes.exe refcount that is
+     * not rolled back on TerminateProcess. Reuse an already-registered system
+     * or prior-session face without inflating the global refcount. */
+    if (pcore_font_family_registered(dc, face)) {
+        *loaded_out = 1;
+        return 0;
+    }
+    if (pcore_font_path(module, filename, path_out, path_cap)) {
+        if (AddFontResourceW(path_out) > 0) {
+            *loaded_out = 1;
+            *owned_out = 1;
+            return 1;
+        }
+    }
+    return 0;
+#else
+    (void) dc;
+    (void) face;
+    if (pcore_font_path(module, filename, path_out, path_cap)) {
+        if (AddFontResourceExW(path_out, FR_PRIVATE, 0) > 0) {
+            *loaded_out = 1;
+            *owned_out = 1;
+        }
+    }
+    return 0;
+#endif
+}
+
 int pcore_font_initialize(HMODULE module)
 {
     int changed;
+    HDC dc;
 
     if (g_font_init_refs > 0) {
         g_font_init_refs++;
@@ -101,23 +168,18 @@ int pcore_font_initialize(HMODULE module)
     }
     g_font_init_refs = 1;
     changed = 0;
-    g_symbols_basic_path[0] = L'\0';
-    g_symbols_path[0] = L'\0';
-    g_emoji_path[0] = L'\0';
-    if (pcore_font_path(module, L"PositronSymbolsBasic.ttf",
-            g_symbols_basic_path, MAX_PATH)) {
-        g_symbols_basic_loaded = AddFontResourceW(g_symbols_basic_path) > 0;
-        changed |= g_symbols_basic_loaded;
-    }
-    if (pcore_font_path(module, L"PositronSymbols.ttf",
-            g_symbols_path, MAX_PATH)) {
-        g_symbols_loaded = AddFontResourceW(g_symbols_path) > 0;
-        changed |= g_symbols_loaded;
-    }
-    if (pcore_font_path(module, L"PositronEmoji.ttf",
-            g_emoji_path, MAX_PATH)) {
-        g_emoji_loaded = AddFontResourceW(g_emoji_path) > 0;
-        changed |= g_emoji_loaded;
+    dc = GetDC(NULL);
+    changed |= pcore_font_register_one(dc, module, L"PositronSymbolsBasic.ttf",
+            L"Positron Symbols Basic", g_symbols_basic_path, MAX_PATH,
+            &g_symbols_basic_loaded, &g_symbols_basic_owned);
+    changed |= pcore_font_register_one(dc, module, L"PositronSymbols.ttf",
+            L"Positron Symbols", g_symbols_path, MAX_PATH,
+            &g_symbols_loaded, &g_symbols_owned);
+    changed |= pcore_font_register_one(dc, module, L"PositronEmoji.ttf",
+            L"Positron Emoji", g_emoji_path, MAX_PATH,
+            &g_emoji_loaded, &g_emoji_owned);
+    if (dc != NULL) {
+        ReleaseDC(NULL, dc);
     }
     if (changed) {
         /* WM6 can retain a stale test-host window after a timed-out run.
@@ -142,18 +204,33 @@ void pcore_font_shutdown(void)
     }
     pcore_font_cache_reset();
     changed = 0;
-    if (g_symbols_basic_loaded) {
+#ifdef _WIN32_WCE
+    if (g_symbols_basic_owned) {
         changed |= RemoveFontResourceW(g_symbols_basic_path) != FALSE;
     }
-    if (g_symbols_loaded) {
+    if (g_symbols_owned) {
         changed |= RemoveFontResourceW(g_symbols_path) != FALSE;
     }
-    if (g_emoji_loaded) {
+    if (g_emoji_owned) {
         changed |= RemoveFontResourceW(g_emoji_path) != FALSE;
     }
+#else
+    if (g_symbols_basic_owned) {
+        RemoveFontResourceExW(g_symbols_basic_path, FR_PRIVATE, 0);
+    }
+    if (g_symbols_owned) {
+        RemoveFontResourceExW(g_symbols_path, FR_PRIVATE, 0);
+    }
+    if (g_emoji_owned) {
+        RemoveFontResourceExW(g_emoji_path, FR_PRIVATE, 0);
+    }
+#endif
     g_symbols_basic_loaded = 0;
     g_symbols_loaded = 0;
     g_emoji_loaded = 0;
+    g_symbols_basic_owned = 0;
+    g_symbols_owned = 0;
+    g_emoji_owned = 0;
     g_symbols_basic_path[0] = L'\0';
     g_symbols_path[0] = L'\0';
     g_emoji_path[0] = L'\0';
