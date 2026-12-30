@@ -31,7 +31,7 @@ writer 同步添加条目、块间取消，Finish 后由宿主提交；PXI 消�
 
 ### Runtime 当前验收与安装边界
 
-Runtime 版本化读取、资格检查及资源发布与恢复均通过双配置设备门，证据见[资格验收](../docs/history/RUNTIME_RESOURCE_UPDATE_CLOSEOUT.md)与[发布验收](../docs/history/RUNTIME_RESOURCE_UPDATE_PUBLICATION_ACCEPTANCE.md)。EXE schema v6 事务登记、Notes 资源更新与同次恢复通过 Debug 两进程门，原笔记保留。双配置构建通过。证据见[更新验收](../docs/history/APP_PXI_UPDATE_ACCEPTANCE.md)。
+Runtime 版本化读取、资格检查及资源发布与恢复均通过双配置设备门（允许同版本覆盖与升级、拒绝降级），证据见[资格验收](../docs/history/RUNTIME_RESOURCE_UPDATE_CLOSEOUT.md)与[发布验收](../docs/history/RUNTIME_RESOURCE_UPDATE_PUBLICATION_ACCEPTANCE.md)。EXE schema v6 事务登记、Notes 资源更新与同次恢复通过 Debug 两进程门，原笔记保留。双配置构建通过。证据见[更新验收](../docs/history/APP_PXI_UPDATE_ACCEPTANCE.md)。
 
 CAB .pxi 关联已验收，静默 E_FAIL 仍待定位；证据见[PXI取证](../docs/history/APP_PXI_ACCEPTANCE.md)。
 

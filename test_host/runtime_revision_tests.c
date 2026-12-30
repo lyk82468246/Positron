@@ -2022,6 +2022,7 @@ BOOL test1386_runtime_resource_update(void)
     static const char identity[] = "Positron.storage.v1:installed:com.example.installed:00112233445566778899aabbccddeeff";
     static const char query[] = "{\"version\":1,\"method\":\"query\",\"sql\":\"SELECT n FROM sample\",\"params\":[]}";
     static const char no_sql[] = "{\"manifestVersion\":1,\"id\":\"com.example.installed\",\"name\":\"Update\",\"version\":1,\"runtimeApiVersion\":1,\"entry\":\"index.html\",\"permissions\":[],\"migrations\":[]}";
+    static const char sql_v2[] = "{\"manifestVersion\":1,\"id\":\"com.example.installed\",\"name\":\"Update\",\"version\":2,\"runtimeApiVersion\":1,\"entry\":\"index.html\",\"permissions\":[\"storage.sql\"],\"migrations\":[{\"version\":1,\"file\":\"one.sql\"}]}";
     RevisionFixture f, g;
     UpdateRegistryFixture* update_registry = NULL;
     PRuntimeUpdateProvider update_provider;
@@ -2068,9 +2069,10 @@ BOOL test1386_runtime_resource_update(void)
     update_options.confirmed = 1;
     memset(&qo, 0, sizeof(qo)); qo.size = sizeof(qo); qo.version = 1; qo.tab_id = 41; qo.page_generation = 9;
     qo.delivery_thread_id = GetCurrentThreadId();
-    for (mode = 0; mode < 18; ++mode) {
+    for (mode = 0; mode < 19; ++mode) {
         revision_fixture(&f, NULL); if (mode != 1) ready_storage_migrated_fixture(&f);
         else { f.data[0] = (const unsigned char*)no_sql; f.actual[0] = f.declared[0] = sizeof(no_sql)-1; }
+        if (mode == 5) { f.data[0] = (const unsigned char*)sql_v2; f.actual[0] = f.declared[0] = sizeof(sql_v2)-1; }
         revision_tables(&f, &resources, &registry, &options);
         RCHECK(PRuntime_PrepareRevision("\\revision-root", 14, &resources, &options, &current) == PRUNTIME_OK);
         RCHECK(revision_run(&f, current) == PRUNTIME_REVISION_DONE);
@@ -2086,7 +2088,7 @@ BOOL test1386_runtime_resource_update(void)
         revision_fixture(&g, NULL); if (mode != 1 && mode != 4) ready_storage_migrated_fixture(&g);
         _snprintf(manifest, sizeof(manifest)-1,
             "{\"manifestVersion\":1,\"id\":\"%s\",\"name\":\"Update\",\"version\":%u,\"runtimeApiVersion\":1,\"entry\":\"index.html\",\"permissions\":%s,\"migrations\":%s}",
-            mode == 6 ? "com.example.foreign" : "com.example.installed", mode == 5 ? 1U : 2U,
+            mode == 6 ? "com.example.foreign" : "com.example.installed", mode == 5 || mode == 18 ? 1U : 2U,
             mode == 1 || mode == 4 ? "[]" : "[\"storage.sql\"]",
             mode == 1 || mode == 4 ? "[]" : "[{\"version\":1,\"file\":\"one.sql\"}]");
         manifest[sizeof(manifest)-1] = 0; g.data[0] = (const unsigned char*)manifest;
@@ -2179,7 +2181,7 @@ BOOL test1386_runtime_resource_update(void)
             candidate_info.size = sizeof(candidate_info); candidate_info.version = 1;
             RCHECK(PRuntime_RevisionGetInfo(candidate, &candidate_info) == PRUNTIME_OK);
             if (rc == PRUNTIME_UPDATE_DONE) RCHECK(!memcmp(info.candidate.content_id, candidate_info.content_id, 32) && info.candidate.revision == f.record.approval.revision + 1 &&
-                    info.candidate.app_version == 2 &&
+                    info.candidate.app_version == (mode == 18 ? 1U : 2U) &&
                     info.target_schema == (mode == 1 ? 0U : 1U));
             else RCHECK(!info.candidate.revision && !info.current.generation);
             RCHECK(PRuntime_ResourceUpdateStep(update) == PRUNTIME_STATE);
@@ -2199,6 +2201,17 @@ BOOL test1386_runtime_resource_update(void)
                 observed = (PRuntimeUpdateRegistration*)calloc(1, sizeof(*observed));
                 RCHECK(update_registry && observed);
                 RCHECK(update_publish_fixture(update, &info, &f, update_registry, &update_provider));
+            }
+            if (mode == 18) {
+                UpdateRegistryFixture* same_reg = (UpdateRegistryFixture*)calloc(1, sizeof(*same_reg));
+                PRuntimeUpdateProvider same_prov;
+                int same_ok;
+                RCHECK(same_reg);
+                same_ok = update_publish_fixture(update, &info, &f, same_reg, &same_prov) &&
+                    same_reg->pair.current.approval.app_version == 1 &&
+                    same_reg->pair.current.approval.revision == 2;
+                free(same_reg);
+                RCHECK(same_ok);
             }
             RCHECK(PRuntime_ResourceUpdateClose(&update) == PRUNTIME_OK); f.update = g.update = NULL;
             RCHECK(PRuntime_ResourceUpdateClose(&update) == PRUNTIME_OK);

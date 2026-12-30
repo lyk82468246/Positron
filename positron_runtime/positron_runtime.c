@@ -2811,7 +2811,7 @@ PRUNTIME_API int PRuntime_ResourceUpdatePrepare(PRuntimeRevisionHandle current,
     if (!current->registration_lease || strcmp(current->manifest->info.id, candidate->manifest->info.id) ||
             !strcmp(current->root.canonical, candidate->root.canonical)) return PRUNTIME_INVALID;
     if (current->record.approval.revision == 2147483647U || current->record.generation == 2147483647U) return PRUNTIME_LIMIT;
-    if (candidate->manifest->info.app_version <= current->record.approval.app_version) return PRUNTIME_INVALID;
+    if (candidate->manifest->info.app_version < current->record.approval.app_version) return PRUNTIME_INVALID;
     rc = ru_history(current, candidate); if (rc != PRUNTIME_OK) return rc;
     if (current->record.approval.approved_permissions & PRUNTIME_PERMISSION_SQL) {
         rc = runtime_storage_ready(storage); if (rc != PRUNTIME_OK) return rc;
@@ -2935,7 +2935,7 @@ static int up_pair_valid(const PRuntimeUpdateRegistration* pair)
     return pair->base.generation < 2147483647U && pair->base.approval.revision < 2147483647U &&
         pair->candidate.generation == pair->base.generation + 1 &&
         pair->candidate.approval.revision == pair->base.approval.revision + 1 &&
-        pair->candidate.approval.app_version > pair->base.approval.app_version &&
+        pair->candidate.approval.app_version >= pair->base.approval.app_version &&
         pair->candidate.target_schema == pair->base.target_schema &&
         pair->candidate.approval.approved_permissions == pair->base.approval.approved_permissions &&
         !strcmp(pair->base.approval.id, pair->candidate.approval.id) &&

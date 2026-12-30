@@ -171,7 +171,7 @@ int AppRuntimeInstall_Open(AppRuntimePlatform *platform,AppSettingsStore *store,
     else if(kind==APP_RUNTIME_INSTALL_PXI && i->registration.state==PRUNTIME_REG_REVOKED)
         i->action=APP_RUNTIME_RESTORE_CONFIRM;
     else if(kind==APP_RUNTIME_INSTALL_PXI && i->registration.state==PRUNTIME_REG_READY &&
-            i->info.app_version>i->registration.approval.app_version) {
+            i->info.app_version>=i->registration.approval.app_version) {
         rc=AppRuntimeRegistry_FindUpdate(&i->registry,i->registration.approval.installation_id,&i->pending);
         if(rc!=PRUNTIME_OK) goto failed;
         if(i->pending.attempt_state==PRUNTIME_UPDATE_PREPARING) {

@@ -317,6 +317,14 @@ def run(configuration):
             if args[0] == '--install':
                 verify_icon_dll(folder / 'icons' / (STANDALONE + '.dll'))
             print('PASS standalone ' + args[0] + ': concurrent PID, chrome/title/icon, action/items/right/disabled, listener replacement, schema, popup ownership, duplicate activation')
+        # Same-version overwrite install must succeed, advance revision, and refresh icon DLL.
+        reinstall = launch(folder, ['--install', str(standalone_pxi)])
+        live.append(reinstall)
+        wait_ready(server, reinstall, True)
+        verify_icon_dll(folder / 'icons' / (STANDALONE + '.dll'))
+        native.close(reinstall)
+        live.remove(reinstall)
+        print('PASS standalone same-version overwrite --install: revision advanced, icon DLL refreshed')
         # Headless is the existing single-instance exemption for an installation
         # worker. It still uses the real native approval/Runtime/DB path and
         # exits normally; the interactive primary remains alive throughout.

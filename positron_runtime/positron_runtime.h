@@ -484,7 +484,7 @@ typedef struct PRuntimeResourceUpdateInfo {
 } PRuntimeResourceUpdateInfo;
 /* Live COMPLETE installed current + separate COMPLETE prepare-kind candidate;
  * one creating worker, SQL current requires its READY storage with no queues.
- * Same canonical ID, increasing app_version, current revision+1, unchanged
+ * Same canonical ID, non-decreasing app_version, current revision+1, unchanged
  * permissions/schema and exact migration version/path/hash history. Changes
  * to capabilities/schema/history UNSUPPORTED; identity/root/version mismatch
  * INVALID; overflow LIMIT. No callback at Prepare, failure preserves output.
