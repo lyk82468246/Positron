@@ -1,0 +1,1 @@
+{"manifestVersion":1,"id":"org.positron.game2048","name":"Positron 2048","version":1,"runtimeApiVersion":3,"launchMode":"standalone","icon":"icon.ico","entry":"index.html","permissions":["storage.sql","ui.softkeys"],"migrations":[{"version":1,"file":"schema/1.sql"}]}

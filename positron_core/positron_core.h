@@ -1770,8 +1770,10 @@ typedef struct PCoreEventInfo {
 typedef unsigned int (*PCoreEventListenerFn)(void *pw,
                                              const PCoreEventInfo *event_info);
 
-/* element_id may be a normal ID or PCORE_DOCUMENT_ELEMENT_TOKEN.  The latter
- * attaches the listener to the document node for bounded delegated events;
+/* element_id may be a normal ID, PCORE_DOCUMENT_ELEMENT_TOKEN, or
+ * PCORE_DOCUMENT_BODY_TOKEN.  PCORE_DOCUMENT_ELEMENT_TOKEN attaches the
+ * listener to the document node for bounded delegated events;
+ * PCORE_DOCUMENT_BODY_TOKEN attaches to the document's <body> element.
  * event_info target/current_target IDs remain borrowed and NULL for a
  * document node without an element ID. */
 PCORE_API HANDLE PCore_EventListenerAdd(HANDLE hDoc,
@@ -1850,6 +1852,50 @@ PCORE_API int PCore_EventDispatchKeyExAt(HANDLE hDoc, int x, int y,
                                         int bubbles, int cancelable,
                                         const PCoreKeyEventDataEx *data,
                                         int *default_allowed);
+/* Dispatch a trusted extended keyboard event to the document's active Core
+ * focus node, falling back to document.body, document.documentElement, or the
+ * document node itself.  Preserves standard capture/target/bubble propagation
+ * through document-level listeners even when no element has focus or an id.
+ * event_type must be "keydown" or "keyup".  Returns 1 when dispatched, 0 when
+ * no target exists, and -1 on invalid input/DOM failure. */
+PCORE_API int PCore_EventDispatchKeyExToDocument(HANDLE hDoc,
+                                                 const char *event_type,
+                                                 int bubbles, int cancelable,
+                                                 const PCoreKeyEventDataEx *data,
+                                                 int *default_allowed);
+/* Host-provided pointer or contextmenu metadata valid only during the
+ * synchronous event listener callback.  client_x/client_y are viewport CSS
+ * pixels; button follows W3C MouseEvent/PointerEvent conventions (0=primary,
+ * 1=aux, 2=secondary, -1=no button change during move). */
+typedef struct PCorePointerEventData {
+    unsigned long struct_size;
+    int client_x;
+    int client_y;
+    int button;
+    unsigned int buttons;
+    int pointer_id;
+    const char *pointer_type;
+    int shift;
+    int ctrl;
+    int alt;
+} PCorePointerEventData;
+/* Query pointer metadata active during the current synchronous event
+ * callback on hDoc.  Caller sets out_data->struct_size = sizeof(*out_data).
+ * Returns 1 when active, 0 when the current event has no pointer metadata,
+ * and -1 on invalid arguments. */
+PCORE_API int PCore_EventGetCurrentPointerData(HANDLE hDoc,
+                                               PCorePointerEventData *out_data);
+/* Dispatch a trusted pointer or contextmenu event at document coordinates
+ * (x, y).  event_type must be one of "pointerdown", "pointermove",
+ * "pointerup", "pointercancel", or "contextmenu".  Hits the nearest
+ * laid-out element or falls back to body/documentElement/document when
+ * off-box.  Returns 1 when dispatched, 0 when no target exists, and -1 on
+ * invalid input/DOM failure. */
+PCORE_API int PCore_EventDispatchPointerAt(HANDLE hDoc, int x, int y,
+                                           const char *event_type,
+                                           int bubbles, int cancelable,
+                                           const PCorePointerEventData *data,
+                                           int *default_allowed);
 /* Dispatch a trusted beforeinput-style event with host-provided input
  * metadata. The metadata is valid only during synchronous listener callbacks. */
 PCORE_API int PCore_EventDispatchInputToId(HANDLE hDoc,

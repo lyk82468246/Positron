@@ -214,7 +214,7 @@ Browser 的默认页面 JS 预算维持 `1.5 MiB`，应用级/上限已借 `0x42
 
 #### Performance. 全栈性能改进纵切
 
-**状态：Waves 1–3、Phase 4–6、CSS 缓存（`TEST 1393`）、四大 `0x42000000+` 池、JS 6 MiB/加固、`WM_HIBERNATE`、现代布局/视觉批（`TEST 1396 doc16`）及 ARM 热点八批优化（Batch A–H）均已过 Win32 52/52、ARMV4I 15+3 PE 门及 PA690（WM 6.5.3 ARMv7）真机 Release 实测（`TEST 1388/1392/1393/1396–1401/999` PASS、四档 `--accel` 8/8 全绿、0 dump；H-21 低频无 VFP 端到端耗时待连机实测）。** 下一步按需补齐 `TEST 1394/1395` WM 6.5.3 基线预热、连机实测 H-21 收益，并继续评估单边圆角/`box-shadow`/`position:sticky` 与真机触摸旋转，见 [性能路线图](../docs/PERFORMANCE_PLAN.md)。
+**状态：Waves 1–3、Phase 4–6、CSS 缓存（`TEST 1393`）、四大 `0x42000000+` 池、JS 6 MiB/加固、`WM_HIBERNATE`、现代布局/视觉批（`TEST 1396 doc16`）、页面级键盘/指针手势覆写（`TEST 1402`）及 ARM 热点八批优化（Batch A–H）均已过 Win32 53/53、ARMV4I 15+3 PE 门及 PA690（WM 6.5.3 ARMv7）真机 Release 实测（`TEST 1388/1392/1393/1396–1402/999` PASS、四档 `--accel` 8/8 全绿、0 dump；H-21 低频无 VFP 端到端耗时待连机实测）。** 下一步按需补齐 `TEST 1394/1395` WM 6.5.3 基线预热、连机实测 H-21 收益，并继续评估单边圆角/`box-shadow`/`position:sticky` 与真机触摸旋转，见 [性能路线图](../docs/PERFORMANCE_PLAN.md)。
 
 #### Engineering. WM/CE 工程基建与 VS2008 Win32 双目标敏捷迭代
 
@@ -225,7 +225,7 @@ Browser 的默认页面 JS 预算维持 `1.5 MiB`，应用级/上限已借 `0x42
 
 #### Runtime. 纯资源应用与隔离存储
 
-**状态：v1 首次安装、资源更新、CAB 关联、卸载/恢复与安全回收已验收；Runtime API v2/v3（`network.http` 流式 SSE、`clipboard.write`、64 KiB SQL/HTML、v3 `browser`/`standalone` 双启动模式、自定义图标、`ui.softkeys` 声明式三壳软键菜单、SDK v2/v3）与 [ChatBox 示例](../positron_app/examples/chatbox/README.md) 源码已落地，PA690（简体中文 WM 6.5.3）Release `TEST 1398–1401` 及 ChatBox `.pxi` 安装/启动/本地化开始菜单快捷方式已实机验证通过，剩余真机交互与 CE 5.0 专项门。**
+**状态：v1 首次安装、资源更新、CAB 关联、卸载/恢复与安全回收已验收；Runtime API v2/v3（`network.http` 流式 SSE、`clipboard.write`、64 KiB SQL/HTML、v3 `browser`/`standalone` 双启动模式、自定义图标、`ui.softkeys` 声明式三壳软键菜单含 WM6 子工具栏分发修复、SDK v2/v3）、页面级键盘/指针手势覆写（`TEST 1402`）以及 [ChatBox](../positron_app/examples/chatbox/README.md)、[Positron 2048](../positron_app/examples/game2048/README.md) 两个 v3 独立窗口示例均已落地；PA690（简体中文 WM 6.5.3）Release `TEST 1398–1402`、ChatBox `.pxi` 安装/快捷方式以及 2048 `.pxi` 独立安装/图标/软键/汉堡卷帘菜单/虚拟方向键/划屏与方向键覆写均已实机验证通过，剩余 ChatBox 远端 HTTPS 对话与 CE 5.0 专项门。**
 第三方只提供资源/manifest，使用 `app://` 和宿主外壳。稳定规则与分工见
 [运行时计划](../docs/RUNTIME_PLAN.md)，现有预算与 v2/v3 接线见[宿主](../positron_app/RUNTIME_HOST.md)，证据归 HANDOFF。
 

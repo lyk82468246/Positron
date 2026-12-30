@@ -49,7 +49,7 @@ ZIP 仅有界 STORE/DEFLATE；PXI 首装与 HTTP 完整正文 gzip 已接线。
 ## 纯资源应用 Runtime
 
 - 首装限 revision1；更新限同 schema/权限。安全回收仅删无引用且 `.ownership` 完整的 `apps\pxi-*`，旧无清单目录保留。
-- Runtime API v2/v3（`network.http` 流式 SSE、`clipboard.write`、64 KiB SQL、v3 `launchMode` `browser`/`standalone` 独立进程、自定义图标、三壳声明式 `ui.softkeys` 与 WM 快捷方式）及 `positron_app/examples/chatbox` 示例已过四配置与 Win32 E2E，但尚待 WM6/CE5 设备门；ChatBox 的 API 密钥明文存于应用隔离 SQLite，不提供系统安全密钥库，WM6 32 进程约束下的多独立窗口并发、真机软键/快捷方式/触摸/SIP/旋转仍需实机验收。
+- Runtime API v2/v3（`network.http` 流式 SSE、`clipboard.write`、64 KiB SQL、v3 `launchMode` `browser`/`standalone` 独立进程、自定义图标、三壳声明式 `ui.softkeys` 与本地化开始菜单快捷方式）及 `positron_app/examples/chatbox`、`positron_app/examples/game2048` 示例已过正式构建与 Win32 实测，PA690（WM 6.5.3）上 `TEST 1396–1402`、ChatBox 安装及 2048 独立安装/软键/汉堡卷帘菜单/手势/布局已实机验证；ChatBox API 密钥明文存于应用隔离 SQLite，不提供系统安全密钥库，ChatBox 远端 HTTPS、WM6 32 进程约束下的多独立窗口并发、CE 5.0 专项门与 SIP/旋转仍待完整人工验收。
 
 ## HTML、CSS 与布局
 
@@ -318,7 +318,7 @@ ZIP 仅有界 STORE/DEFLATE；PXI 首装与 HTTP 完整正文 gzip 已接线。
   filename/type；脚本 File/Blob 只保留有界内存，不能转为 Core
   FormData handle。multipart 需应用提供 Core snapshot 和 file callback。live
   HTMLFormControlsCollection、File/Blob 读取和其他 form-associated 扩展及表单树规则仍未实现。
-- 事件系统覆盖常用 capture/target/bubble、取消和默认动作，但不支持所有 DOM Event 子类、pointer/touch/drag/drop/clipboard 或浏览器手势。参考宿主的受限 `CF_UNICODETEXT` 编辑事务不是通用 DOM ClipboardEvent 或 async clipboard API；应用接线边界见下文。
+- 事件系统覆盖常用 capture/target/bubble、取消、默认动作，以及有界的页面级键盘覆写（`document`/`window`/`body` `keydown`/`keyup` + `preventDefault()`，保留硬件 Back/`VK_ESCAPE` 退出逃生舱）与单指/鼠标指针手势及右键覆写（`pointerdown`/`pointermove`/`pointerup`/`pointercancel` + `contextmenu` + `preventDefault()`，抑制宿主默认拖页），但不支持多指触摸、捏合缩放、drag/drop、通用 DOM ClipboardEvent 或其余 DOM Event 子类。参考宿主的受限 `CF_UNICODETEXT` 编辑事务不是通用 DOM ClipboardEvent 或 async clipboard API；应用接线边界见下文。
 - native 控件状态由 Core、Browser 和宿主共同提交；回调错误、stale token 或几何变化会 fail closed，可能表现为本次默认动作不执行。
 
 ## JavaScript
@@ -367,7 +367,7 @@ ZIP 仅有界 STORE/DEFLATE；PXI 首装与 HTTP 完整正文 gzip 已接线。
   没有 id、layout 或 retained scrollbar 时安全 no-op。`scrollIntoView()` 的祖先链仍是
   有界的，不提供完整滚动树或标准 scroll chaining。
 - 脚本任务队列不会自行创建线程或从 Browser session 后台推进。宿主必须在自己的 UI 消息循环中调用独立 pump，或用 `PBrowser_ScriptSessionRunTaskCheckpoint` 选择阶段；统一入口按 timer → animation frame → message → idle 的顺序运行，并在每个阶段后执行一次有界 microtask。宿主仍负责单调时钟、frame timestamp、idle deadline、message limit 和调度/功耗策略；未调用 pump 的页面不会推进这些异步队列。
-- script/DOM 均有固定预算：Script 512 KiB、Browser legacy 1.5 MiB、EXE Ex 6 MiB（上限 8 MiB，`0x42000000+` 大区）、native 函数 29。`PSCRIPT_ERROR_MEMORY_LIMIT (-6)` 保留为可解释失败，不改为无界表。
+- script/DOM 均有固定预算：Script 512 KiB、Browser legacy 1.5 MiB、EXE Ex 6 MiB（上限 8 MiB，`0x42000000+` 大区）、native 函数 40。`PSCRIPT_ERROR_MEMORY_LIMIT (-6)` 保留为可解释失败，不改为无界表。
 - 页面首次完成加载时，宿主需显式推进 `PBrowser_ScriptSessionDispatchPageLifecycle("complete")`；Browser 在既有的 `readystatechange`、`DOMContentLoaded`、`load` 序列后派发一次 `pageshow`，重复 complete 不会复制。宿主驱动可见性时，进入 hidden 派发 `visibilitychange`→`pagehide`，恢复 visible 派发 `visibilitychange`→`pageshow`，相同状态保持静默；参考宿主已把顶层 `WM_SHOWWINDOW` 映射到这个 API，但其他宿主仍必须自行接线；`persisted` 固定为 `false`，不提供 bfcache。页面替换仍要求先显式调用 `PBrowser_ScriptSessionDispatchBeforeUnload`：在旧 session 仍有效时同步派发有界、可取消的 `beforeunload`，由宿主决定是否提供自己的确认 UI；参考宿主没有 prompt，取消或脚本调用失败就保留当前页面。允许继续后再调用 `PBrowser_ScriptSessionDispatchPageTeardown`，派发 `visibilitychange`、`pagehide`、`unload` 并清理页面队列；不提供异步卸载保证。
 - 窗口 focus/blur 也必须由宿主在每次 `WM_ACTIVATE` 时调用 `PBrowser_ScriptSessionDispatchWindowFocus`；新 session 默认 focused，非激活窗口创建后要补发零值。该 API 只同步脚本状态和事件，不侦测 OEM 激活，也不保证 native HWND 焦点或视觉结果。
 - `document.activeElement` 只有在宿主注册 `PBrowserScriptActiveElementCallbacks`

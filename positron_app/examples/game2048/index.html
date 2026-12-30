@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Positron 2048</title>
+<link rel="stylesheet" href="game2048.css">
+</head>
+<body>
+<div id="app" class="app">
+  <div class="play-area">
+    <div class="board-col">
+      <div class="header-row">
+        <div class="brand">2048</div>
+        <div id="btn-menu" class="menu-toggle" title="菜单" aria-label="菜单">
+          <div class="h-bar"></div>
+          <div class="h-bar"></div>
+          <div class="h-bar"></div>
+        </div>
+        <div class="score-box"><div class="score-label">得分</div><div id="score" class="score-val">0</div></div>
+        <div class="score-box"><div class="score-label">最高</div><div id="best" class="score-val">0</div></div>
+      </div>
+      <div id="menu-drawer" class="menu-drawer hidden">
+        <button id="drawer-new" type="button" class="drawer-btn">新局</button>
+        <button id="drawer-undo" type="button" class="drawer-btn" disabled>撤回</button>
+        <button id="drawer-dpad" type="button" class="drawer-btn">方向键:关</button>
+      </div>
+      <div id="board" class="board">
+        <div id="c0" class="tile t0"></div><div id="c1" class="tile t0"></div><div id="c2" class="tile t0"></div><div id="c3" class="tile t0"></div>
+        <div id="c4" class="tile t0"></div><div id="c5" class="tile t0"></div><div id="c6" class="tile t0"></div><div id="c7" class="tile t0"></div>
+        <div id="c8" class="tile t0"></div><div id="c9" class="tile t0"></div><div id="c10" class="tile t0"></div><div id="c11" class="tile t0"></div>
+        <div id="c12" class="tile t0"></div><div id="c13" class="tile t0"></div><div id="c14" class="tile t0"></div><div id="c15" class="tile t0"></div>
+      </div>
+    </div>
+    <div id="controls" class="ctrl-pane">
+      <div id="status" class="status">方向键或划屏移动</div>
+      <div id="dpad-wrap" class="dpad hidden">
+        <div class="dpad-row">
+          <button id="btn-up" type="button" class="dir-btn">↑</button>
+        </div>
+        <div class="dpad-row">
+          <button id="btn-left" type="button" class="dir-btn">←</button>
+          <button id="btn-down" type="button" class="dir-btn">↓</button>
+          <button id="btn-right" type="button" class="dir-btn">→</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+<script src="game2048.js"></script>
+</body>
+</html>

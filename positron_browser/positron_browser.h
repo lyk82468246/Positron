@@ -1906,6 +1906,72 @@ typedef struct PBrowserScriptKeyCallbacks {
     PBrowserScriptDispatchKeyFn dispatch_key;
 } PBrowserScriptKeyCallbacks;
 
+/* Typed host adapter for page-level document keyboard events (for example
+ * arrow keys or shortcuts when no native text/select control owns focus).
+ * The browser layer owns window capture/bubble dispatch, bounded listener
+ * tables, and default-allowed arbitration; the host supplies Core document
+ * propagation (PCore_EventDispatchKeyExToDocument). event_type must be
+ * "keydown" or "keyup". Strings are borrowed for the synchronous call only.
+ * The adapter returns zero when Core dispatch was attempted and writes 1 when
+ * the host default action is allowed or 0 when a cancelable listener prevented
+ * it; a negative return reports an adapter failure. */
+typedef struct PBrowserScriptDocumentKeyEventInfo {
+    unsigned long size;
+    const char *event_type;
+    int bubbles;
+    int cancelable;
+    const char *key;
+    unsigned int key_code;
+    unsigned int char_code;
+    int repeat;
+    int shift;
+    int ctrl;
+    int alt;
+    int is_composing;
+} PBrowserScriptDocumentKeyEventInfo;
+typedef int (*PBrowserScriptDispatchDocumentKeyFn)(void *pw,
+        const PBrowserScriptDocumentKeyEventInfo *info,
+        int *out_default_allowed);
+typedef struct PBrowserScriptDocumentKeyCallbacks {
+    unsigned long size;
+    void *pw;
+    PBrowserScriptDispatchDocumentKeyFn dispatch_document_key;
+} PBrowserScriptDocumentKeyCallbacks;
+
+/* Typed host adapter for page-level pointer and contextmenu events. The
+ * browser layer owns window capture/bubble dispatch, bounded listener tables,
+ * and default-allowed arbitration; the host supplies Core hit-testing and
+ * DOM propagation (PCore_EventDispatchPointerAt). x/y are document hit-test
+ * coordinates; client_x/client_y are viewport CSS pixels. event_type must be
+ * one of "pointerdown", "pointermove", "pointerup", "pointercancel", or
+ * "contextmenu", and pointer_type must be "mouse" or "touch". Strings are
+ * borrowed for the synchronous call only. */
+typedef struct PBrowserScriptPointerEventInfo {
+    unsigned long size;
+    int x;
+    int y;
+    const char *event_type;
+    int bubbles;
+    int cancelable;
+    int client_x;
+    int client_y;
+    int button;
+    unsigned int buttons;
+    int pointer_id;
+    const char *pointer_type;
+    int shift;
+    int ctrl;
+    int alt;
+} PBrowserScriptPointerEventInfo;
+typedef int (*PBrowserScriptDispatchPointerFn)(void *pw,
+        const PBrowserScriptPointerEventInfo *info,
+        int *out_default_allowed);
+typedef struct PBrowserScriptPointerCallbacks {
+    unsigned long size;
+    void *pw;
+    PBrowserScriptDispatchPointerFn dispatch_pointer;
+} PBrowserScriptPointerCallbacks;
+
 /* Typed host adapter for product-owned native focus-family events. The
  * browser layer owns the focus-event contract and dispatch entry point; the
  * host supplies core hit-testing/propagation for the document coordinates.
@@ -2650,6 +2716,20 @@ typedef struct PBrowserScriptEventInfo {
     const char *current_target_id;
 } PBrowserScriptEventInfo;
 
+/* Extended synchronous event payload carrying optional pointer/contextmenu
+ * coordinates and button state without changing PBrowserScriptEventInfo. */
+typedef struct PBrowserScriptEventInfoEx {
+    unsigned long size;
+    PBrowserScriptEventInfo base;
+    int has_pointer;
+    int client_x;
+    int client_y;
+    int button;
+    unsigned int buttons;
+    int pointer_id;
+    const char *pointer_type;
+} PBrowserScriptEventInfoEx;
+
 #define PBROWSER_SCRIPT_EVENT_ACTION_NONE            0x00u
 #define PBROWSER_SCRIPT_EVENT_ACTION_PREVENT_DEFAULT 0x01u
 
@@ -3242,6 +3322,29 @@ PBROWSER_API int PBrowser_ScriptSessionUnregisterKeyCallbacks(
  * success out_default_allowed is 1 or 0 as described above. */
 PBROWSER_API int PBrowser_ScriptSessionDispatchKeyEvent(HANDLE hSession,
         const PBrowserScriptKeyEventInfo *info, int *out_default_allowed);
+PBROWSER_API int PBrowser_ScriptSessionRegisterDocumentKeyCallbacks(
+        HANDLE hSession, const PBrowserScriptDocumentKeyCallbacks *callbacks);
+PBROWSER_API int PBrowser_ScriptSessionUnregisterDocumentKeyCallbacks(
+        HANDLE hSession);
+/* Dispatch one page-level keyboard event through window capture, the host's
+ * Core document adapter (target -> document bubble), and window bubble.
+ * event_type must be "keydown" or "keyup". On success out_default_allowed is
+ * 1 when the host may run its default scroll/focus action or 0 when a
+ * cancelable listener called preventDefault(). */
+PBROWSER_API int PBrowser_ScriptSessionDispatchDocumentKeyEvent(HANDLE hSession,
+        const PBrowserScriptDocumentKeyEventInfo *info,
+        int *out_default_allowed);
+PBROWSER_API int PBrowser_ScriptSessionRegisterPointerCallbacks(
+        HANDLE hSession, const PBrowserScriptPointerCallbacks *callbacks);
+PBROWSER_API int PBrowser_ScriptSessionUnregisterPointerCallbacks(
+        HANDLE hSession);
+/* Dispatch one pointer or contextmenu event through window capture, the host's
+ * Core pointer adapter (element target -> document bubble), and window bubble.
+ * On success out_default_allowed is 1 when the host may keep default panning
+ * or menu behavior, or 0 when a cancelable listener called preventDefault(). */
+PBROWSER_API int PBrowser_ScriptSessionDispatchPointerEvent(HANDLE hSession,
+        const PBrowserScriptPointerEventInfo *info,
+        int *out_default_allowed);
 /* Ask the active script-owned modal dialog to run requestClose(). The host
  * supplies the platform gesture (for example Escape); this API only applies
  * the browser-side cancel/close lifecycle. out_handled is set when an active
@@ -3540,6 +3643,11 @@ PBROWSER_API int PBrowser_ScriptSessionUnregisterEventCallbacks(
 PBROWSER_API unsigned int PBrowser_ScriptSessionDispatchEvent(
         HANDLE hSession, unsigned int listener, const char *event_type,
         const PBrowserScriptEventInfo *event_info);
+/* Extended synchronous event dispatch forwarding pointer/contextmenu fields
+ * when event_info->has_pointer is non-zero. */
+PBROWSER_API unsigned int PBrowser_ScriptSessionDispatchEventEx(
+        HANDLE hSession, unsigned int listener, const char *event_type,
+        const PBrowserScriptEventInfoEx *event_info);
 /* Notify the Browser that one Core-owned image reached a terminal load/error
  * state. `element_id` is UTF-8 and borrowed for the duration of the call.
  * Returns PSCRIPT_OK when the event was dispatched or was an identical

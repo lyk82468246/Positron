@@ -78,6 +78,11 @@ $appSpecs = @(
         SourceRelative = "positron_app\examples\chatbox"
         AssetName = "positron-chatbox.pxi"
         Summary = "多供应商流式 AI 对话与多会话管理纯资源独立窗口应用（v3 standalone：独立进程、自定义图标、原生标题栏实时状态/Toast、原生左右软键菜单，支持 OpenAI Chat Completions / OpenAI Responses / Anthropic / Gemini，点击消息卡片复制与时间戳）"
+    },
+    @{
+        SourceRelative = "positron_app\examples\game2048"
+        AssetName = "positron-2048.pxi"
+        Summary = "经典 2048 离线小游戏纯资源独立窗口应用（v3 standalone：独立进程、自定义图标、原生左右软键「撤回/菜单」、顶栏汉堡卷帘菜单兜底、页面级方向键与棋盘划屏手势覆写、默认隐藏可切换虚拟方向键、多分辨率零溢出响应式布局与 SQLite 残局/最高分存档）"
     }
 )
 
@@ -181,6 +186,8 @@ try {
         ('  ' + $codeFence + 'powershell'),
         '  positron.exe --install "<绝对路径>\positron-chatbox.pxi"',
         '  positron.exe --app org.positron.chatbox',
+        '  positron.exe --install "<绝对路径>\positron-2048.pxi"',
+        '  positron.exe --app org.positron.game2048',
         ('  ' + $codeFence),
         '',
         '## 包含的 PXI 包'
@@ -201,9 +208,9 @@ try {
     $notesLines += @(
         '',
         '## 已知边界',
-        '- `positron-chatbox.pxi` 需 Runtime API v3（`launchMode: "standalone"`，含 `network.http`、`clipboard.write`、`ui.softkeys` 与 64 KiB `storage.sql`），请在最新 `nightly` / `nightly-cab` 中安装运行。',
+        '- `positron-chatbox.pxi` 与 `positron-2048.pxi` 均需 Runtime API v3（`launchMode: "standalone"`，含 `ui.softkeys` 等权限；2048 另依赖页面级键盘/棋盘划屏事件覆写与 WM6 软键命令分发修复），请在最新 `nightly` / `nightly-cab` 中安装运行。',
         '- ChatBox 的 API 密钥明文保存在该应用隔离的本地 SQLite 数据库中，不提供系统级安全密钥库；HTTPS 最高支持 TLS 1.2。',
-        '- Win32 端到端回归与桌面实测已通过；WM6 / CE 5.0 实机触摸、SIP、旋转与远端网络仍需按设备人工矩阵复核。',
+        '- Win32 端到端回归、2048 在 PA690（WM 6.5.3）上的独立安装/布局/软键/卷帘菜单/手势交互与 ChatBox PA690 安装已实机验证；ChatBox 远端 HTTPS 对话与 CE 5.0 专项门仍按设备人工矩阵复核。',
         '',
         '---',
         '',

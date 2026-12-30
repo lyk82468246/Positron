@@ -1,0 +1,2 @@
+CREATE TABLE game_state(id INTEGER PRIMARY KEY,best_score INTEGER NOT NULL,score INTEGER NOT NULL,board TEXT NOT NULL,prev_score INTEGER NOT NULL,prev_board TEXT NOT NULL,can_undo INTEGER NOT NULL,won INTEGER NOT NULL,keep_playing INTEGER NOT NULL);
+INSERT INTO game_state(id,best_score,score,board,prev_score,prev_board,can_undo,won,keep_playing) VALUES(1,0,0,'',0,'',0,0,0);

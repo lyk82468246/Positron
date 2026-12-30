@@ -3169,7 +3169,7 @@ static const char P_BROWSER_SCRIPT_BOOTSTRAP_PART1[] =
         "defaultPrevented:!!info.defaultPrevented,key:info.key||'',"
         "inputType:info.inputType||'',data:info.data||'',"
         "isComposing:!!info.isComposing,"
-        "keyCode:info.keyCode||0,charCode:info.charCode||0,"
+        "keyCode:info.keyCode||0,charCode:info.charCode||0,which:info.keyCode||0,"
         "repeat:!!info.repeat,shiftKey:!!info.shiftKey,"
         "ctrlKey:!!info.ctrlKey,altKey:!!info.altKey,"
         "target:info.targetId?pEventElement(info.targetId):null,"
@@ -3179,6 +3179,10 @@ static const char P_BROWSER_SCRIPT_BOOTSTRAP_PART1[] =
         "e.eventPhase=Number(info.phase)||0;"
         "e.timeStamp=Number(info.timeStamp)||0;"
         "e.srcElement=e.target;"
+        "if(info.hasPointer){e.clientX=Number(info.clientX)||0;e.clientY=Number(info.clientY)||0;"
+        "e.pageX=e.clientX+(g.pageXOffset||0);e.pageY=e.clientY+(g.pageYOffset||0);"
+        "e.button=Number(info.button)||0;e.buttons=Number(info.buttons)||0;"
+        "e.pointerId=Number(info.pointerId)||1;e.pointerType=info.pointerType||'mouse';e.isPrimary=true;}"
         "e.__propagationStopped=false;e.__immediatePropagationStopped=false;"
         "e.__passive=false;"
         "e.preventDefault=function(){if(e.cancelable&&!e.__passive){"
@@ -3257,6 +3261,11 @@ static const char P_BROWSER_SCRIPT_BOOTSTRAP_PART1[] =
         "pDefineElementHandler('oncancel','cancel');pDefineElementHandler('onclose','close');"
         "pDefineElementHandler('onformdata','formdata');"
         "pDefineElementHandler('onload','load');pDefineElementHandler('onerror','error');"
+        "pDefineElementHandler('onpointerdown','pointerdown');"
+        "pDefineElementHandler('onpointermove','pointermove');"
+        "pDefineElementHandler('onpointerup','pointerup');"
+        "pDefineElementHandler('onpointercancel','pointercancel');"
+        "pDefineElementHandler('oncontextmenu','contextmenu');"
         "function PEventTarget(){this.__listeners=[];}"
         "PEventTarget.prototype.addEventListener=function(type,fn,options){"
         "var o=pEventOptions(options);var entry;if((typeof fn!=='function'&&"
@@ -3377,23 +3386,28 @@ static const char P_BROWSER_SCRIPT_BOOTSTRAP_PART1[] =
      * adds only the Core-backed document click target used by delegated UI. */
     static const char P_BROWSER_SCRIPT_DOCUMENT_CLICK[] =
         "(function(g){var d=g.document;var o=g.__pcoreEventOptions;"
-        "var remove=g.__pcoreRemoveListenerEntry;var entries=[];"
-        "var count=0;var max=64;var oldAdd;var oldRemove;"
-        "if(!d||typeof o!=='function'||typeof remove!=='function'||"
-        "typeof g.__pcoreAddEvent!=='function'){return;}"
-        "oldAdd=d.addEventListener;oldRemove=d.removeEventListener;"
+        "var remove=g.__pcoreRemoveListenerEntry;var invoke=g.__pcoreInvokeListener;"
+        "var entries=[];var winEntries=[];"
+        "var count=0;var max=64;var oldAdd;var oldRemove;var oldWinAdd;var oldWinRemove;"
+        "function isDocType(t){return t==='click'||t==='keydown'||t==='keyup'||"
+        "t==='pointerdown'||t==='pointermove'||t==='pointerup'||t==='pointercancel'||t==='contextmenu';}"
+        "function isWinType(t){return t==='keydown'||t==='keyup'||"
+        "t==='pointerdown'||t==='pointermove'||t==='pointerup'||t==='pointercancel'||t==='contextmenu';}"
+        "if(typeof o!=='function'||typeof remove!=='function'){return;}"
         "function release(entry){if(entry.__documentCounted){"
         "entry.__documentCounted=false;if(count>0){count--;}}"
         "entry.__documentRelease=null;}"
         "function drop(entry){if(!entry||entry.__removed){return;}"
         "entry.__documentRelease=function(){release(entry);};remove(entry);}"
+        "if(d&&typeof g.__pcoreAddEvent==='function'){"
+        "oldAdd=d.addEventListener;oldRemove=d.removeEventListener;"
         "d.addEventListener=function(type,fn,options){var t=String(type);"
-        "var a;var i;var p;var n;var entry;"
-        "if(t!=='click'){return oldAdd.call(d,type,fn,options);}"
+        "var i;var p;var n;var entry;"
+        "if(!isDocType(t)){return oldAdd.call(d,type,fn,options);}"
         "p=o(options);if((typeof fn!=='function'&&!(fn&&"
         "typeof fn.handleEvent==='function'))||(p.signal&&p.signal.aborted)){return;}"
         "for(i=0;i<entries.length;i++){if(!entries[i].__removed&&!entries[i].__onceDone&&"
-        "entries[i].fn===fn&&"
+        "entries[i].type===t&&entries[i].fn===fn&&"
         "entries[i].capture===p.capture){return;}}"
         "if(count>=max){return;}"
         "n=g.__pcoreAddEvent({id:'__positron_document_element__',type:t,"
@@ -3407,9 +3421,62 @@ static const char P_BROWSER_SCRIPT_BOOTSTRAP_PART1[] =
         "if(p.signal&&typeof p.signal.addEventListener==='function'){"
         "p.signal.addEventListener('abort',function(){drop(entry);},{once:true});}};"
         "d.removeEventListener=function(type,fn,options){var t=String(type);"
-        "var p;var i;if(t!=='click'){return oldRemove.call(d,type,fn,options);}"
-        "p=o(options);for(i=0;i<entries.length;i++){if(entries[i].fn===fn&&"
+        "var p;var i;if(!isDocType(t)){return oldRemove.call(d,type,fn,options);}"
+        "p=o(options);for(i=0;i<entries.length;i++){if(entries[i].type===t&&entries[i].fn===fn&&"
         "entries[i].capture===p.capture){drop(entries[i]);return;}}};"
+        "function defDoc(prop,t){Object.defineProperty(d,prop,{"
+        "get:function(){return d.__docHandlers&&d.__docHandlers[prop]||null;},"
+        "set:function(fn){var prev=d.__docHandlers&&d.__docHandlers[prop];"
+        "if(prev){d.removeEventListener(t,prev,false);}if(!d.__docHandlers){d.__docHandlers={};}"
+        "d.__docHandlers[prop]=typeof fn==='function'?fn:null;"
+        "if(typeof fn==='function'){d.addEventListener(t,fn,false);}}});}"
+        "defDoc('onclick','click');defDoc('onkeydown','keydown');defDoc('onkeyup','keyup');"
+        "defDoc('onpointerdown','pointerdown');defDoc('onpointermove','pointermove');"
+        "defDoc('onpointerup','pointerup');defDoc('onpointercancel','pointercancel');"
+        "defDoc('oncontextmenu','contextmenu');}"
+        "oldWinAdd=g.addEventListener;oldWinRemove=g.removeEventListener;"
+        "g.onkeydown=null;g.onkeyup=null;g.onpointerdown=null;g.onpointermove=null;"
+        "g.onpointerup=null;g.onpointercancel=null;g.oncontextmenu=null;"
+        "g.addEventListener=function(type,fn,options){var t=String(type);var p;var i;var entry;"
+        "if(!isWinType(t)){return oldWinAdd.call(g,type,fn,options);}"
+        "p=o(options);if((typeof fn!=='function'&&!(fn&&"
+        "typeof fn.handleEvent==='function'))||(p.signal&&p.signal.aborted)){return;}"
+        "for(i=0;i<winEntries.length;i++){if(!winEntries[i].__removed&&"
+        "winEntries[i].type===t&&winEntries[i].fn===fn&&winEntries[i].capture===p.capture){return;}}"
+        "if(winEntries.length>=max){return;}"
+        "entry={id:0,type:t,fn:fn,capture:p.capture,once:p.once,passive:p.passive,"
+        "owner:g,list:winEntries,__removed:false};winEntries.push(entry);"
+        "if(p.signal&&typeof p.signal.addEventListener==='function'){"
+        "p.signal.addEventListener('abort',function(){remove(entry);},{once:true});}};"
+        "g.removeEventListener=function(type,fn,options){var t=String(type);var p;var i;"
+        "if(!isWinType(t)){return oldWinRemove.call(g,type,fn,options);}"
+        "p=o(options);for(i=winEntries.length-1;i>=0;i--){if(winEntries[i].type===t&&"
+        "winEntries[i].fn===fn&&winEntries[i].capture===p.capture){remove(winEntries[i]);return;}}};"
+        "g.__pcoreDispatchWindowInput=function(info){var t=info.type;var phase=Number(info.phase)||0;"
+        "var h=(phase===3)?g['on'+t]:null;var list=winEntries.slice(0);var i;var cap=(phase===1);"
+        "var hasList=false;for(i=0;i<list.length;i++){if(!list[i].__removed&&list[i].type===t&&"
+        "!!list[i].capture===cap){hasList=true;break;}}"
+        "if(!hasList&&typeof h!=='function'){return info.defaultPrevented?1:0;}"
+        "var e={type:t,eventPhase:phase,phase:phase,bubbles:!!info.bubbles,"
+        "cancelable:!!info.cancelable,trusted:true,isTrusted:true,"
+        "defaultPrevented:!!info.defaultPrevented,key:info.key||'',"
+        "keyCode:info.keyCode||0,charCode:info.charCode||0,which:info.keyCode||0,"
+        "repeat:!!info.repeat,shiftKey:!!info.shiftKey,ctrlKey:!!info.ctrlKey,"
+        "altKey:!!info.altKey,metaKey:false,isComposing:!!info.isComposing,"
+        "target:(d&&(d.body||d))||g,currentTarget:g,srcElement:(d&&(d.body||d))||g,"
+        "__propagationStopped:false,__immediatePropagationStopped:false,__passive:false};"
+        "e.preventDefault=function(){if(e.cancelable&&!e.__passive){e.defaultPrevented=true;}};"
+        "e.stopPropagation=function(){e.__propagationStopped=true;};"
+        "e.stopImmediatePropagation=function(){e.__propagationStopped=true;e.__immediatePropagationStopped=true;};"
+        "if(info.hasPointer){e.clientX=Number(info.clientX)||0;e.clientY=Number(info.clientY)||0;"
+        "e.pageX=e.clientX+(g.pageXOffset||0);e.pageY=e.clientY+(g.pageYOffset||0);"
+        "e.button=Number(info.button)||0;e.buttons=Number(info.buttons)||0;"
+        "e.pointerId=Number(info.pointerId)||1;e.pointerType=info.pointerType||'mouse';e.isPrimary=true;}"
+        "if(typeof h==='function'){try{h.call(g,e);}catch(winErr){}}"
+        "if(!e.__immediatePropagationStopped&&typeof invoke==='function'){"
+        "for(i=0;i<list.length;i++){if(list[i].__removed||list[i].type!==t||!!list[i].capture!==cap){continue;}"
+        "invoke(list[i],e,g);if(e.__immediatePropagationStopped){break;}}}"
+        "return (e.defaultPrevented?1:0)|(e.__propagationStopped?2:0);};"
         "})(this);";
 
     /* The WM6 script heap is deliberately small.  Keep the live createElement
@@ -8991,6 +9058,14 @@ typedef struct p_browser_script_key_binding {
     PBrowserScriptKeyCallbacks callbacks;
 } p_browser_script_key_binding;
 
+typedef struct p_browser_script_document_key_binding {
+    PBrowserScriptDocumentKeyCallbacks callbacks;
+} p_browser_script_document_key_binding;
+
+typedef struct p_browser_script_pointer_binding {
+    PBrowserScriptPointerCallbacks callbacks;
+} p_browser_script_pointer_binding;
+
 typedef struct p_browser_script_focus_binding {
     PBrowserScriptFocusCallbacks callbacks;
 } p_browser_script_focus_binding;
@@ -9146,6 +9221,8 @@ typedef struct p_browser_script_session {
     p_browser_script_custom_validity_binding *custom_validity;
     p_browser_script_input_binding *input;
     p_browser_script_key_binding *key;
+    p_browser_script_document_key_binding *document_key;
+    p_browser_script_pointer_binding *pointer;
     p_browser_script_focus_binding *focus;
     p_browser_script_edit_binding *edit;
     p_browser_script_native_edit_binding *native_edit;
@@ -12819,6 +12896,8 @@ PBROWSER_API HANDLE PBrowser_ScriptSessionCreateEx(unsigned long budget_ms,
     session->custom_validity = NULL;
     session->input = NULL;
     session->key = NULL;
+    session->document_key = NULL;
+    session->pointer = NULL;
     session->focus = NULL;
     session->edit = NULL;
     session->native_edit = NULL;
@@ -13008,6 +13087,14 @@ PBROWSER_API void PBrowser_ScriptSessionDestroy(HANDLE hSession)
     if (session->key != NULL) {
         free(session->key);
         session->key = NULL;
+    }
+    if (session->document_key != NULL) {
+        free(session->document_key);
+        session->document_key = NULL;
+    }
+    if (session->pointer != NULL) {
+        free(session->pointer);
+        session->pointer = NULL;
     }
     if (session->focus != NULL) {
         free(session->focus);
@@ -16611,6 +16698,289 @@ PBROWSER_API int PBrowser_ScriptSessionDispatchKeyEvent(HANDLE hSession,
     return PSCRIPT_OK;
 }
 
+PBROWSER_API int PBrowser_ScriptSessionRegisterDocumentKeyCallbacks(
+        HANDLE hSession, const PBrowserScriptDocumentKeyCallbacks *callbacks)
+{
+    p_browser_script_session *session;
+    p_browser_script_document_key_binding *binding;
+
+    session = p_script_session(hSession);
+    if (!p_script_session_valid(session) || callbacks == NULL ||
+            callbacks->size < sizeof(PBrowserScriptDocumentKeyCallbacks) ||
+            callbacks->dispatch_document_key == NULL) {
+        return PSCRIPT_ERROR_ARGUMENT;
+    }
+    if (session->document_key != NULL) {
+        return PSCRIPT_ERROR_GLOBAL;
+    }
+    binding = (p_browser_script_document_key_binding *) malloc(sizeof(*binding));
+    if (binding == NULL) {
+        return PSCRIPT_ERROR_FATAL;
+    }
+    memcpy(&binding->callbacks, callbacks, sizeof(binding->callbacks));
+    session->document_key = binding;
+    return PSCRIPT_OK;
+}
+
+PBROWSER_API int PBrowser_ScriptSessionUnregisterDocumentKeyCallbacks(
+        HANDLE hSession)
+{
+    p_browser_script_session *session;
+
+    session = p_script_session(hSession);
+    if (!p_script_session_valid(session)) {
+        return PSCRIPT_ERROR_ARGUMENT;
+    }
+    if (session->document_key == NULL) {
+        return PSCRIPT_OK;
+    }
+    free(session->document_key);
+    session->document_key = NULL;
+    return PSCRIPT_OK;
+}
+
+static int p_browser_script_dispatch_window_key(HANDLE hSession,
+        const PBrowserScriptDocumentKeyEventInfo *info, int phase,
+        int default_prevented)
+{
+    char args[768];
+    char key_json[256];
+    const char *result;
+    int length;
+
+    if (p_browser_script_json_escape(info->key, key_json,
+            sizeof(key_json)) < 0) {
+        return default_prevented ? 1 : 0;
+    }
+    length = _snprintf(args, sizeof(args) - 1,
+            "[{\"type\":\"%s\",\"phase\":%d,\"bubbles\":%s,"
+            "\"cancelable\":%s,\"defaultPrevented\":%s,"
+            "\"key\":\"%s\",\"keyCode\":%u,\"charCode\":%u,"
+            "\"repeat\":%s,\"shiftKey\":%s,\"ctrlKey\":%s,"
+            "\"altKey\":%s,\"isComposing\":%s}]",
+            info->event_type, phase,
+            info->bubbles ? "true" : "false",
+            info->cancelable ? "true" : "false",
+            default_prevented ? "true" : "false",
+            key_json, info->key_code, info->char_code,
+            info->repeat ? "true" : "false",
+            info->shift ? "true" : "false",
+            info->ctrl ? "true" : "false",
+            info->alt ? "true" : "false",
+            info->is_composing ? "true" : "false");
+    if (length < 0 || length >= (int) sizeof(args) - 1) {
+        return default_prevented ? 1 : 0;
+    }
+    args[length] = '\0';
+    if (PBrowser_ScriptSessionCallGlobalJson(hSession,
+            "__pcoreDispatchWindowInput", args) != PSCRIPT_OK) {
+        return default_prevented ? 1 : 0;
+    }
+    result = PBrowser_ScriptSessionGetResult(hSession);
+    if (result == NULL) {
+        return default_prevented ? 1 : 0;
+    }
+    return atoi(result);
+}
+
+PBROWSER_API int PBrowser_ScriptSessionDispatchDocumentKeyEvent(
+        HANDLE hSession, const PBrowserScriptDocumentKeyEventInfo *info,
+        int *out_default_allowed)
+{
+    p_browser_script_session *session;
+    int default_allowed;
+    int core_allowed;
+    int win_mask;
+    int rc;
+
+    if (out_default_allowed != NULL) {
+        *out_default_allowed = 1;
+    }
+    session = p_script_session(hSession);
+    if (!p_script_session_valid(session) || session->document_key == NULL ||
+            info == NULL ||
+            info->size < sizeof(PBrowserScriptDocumentKeyEventInfo) ||
+            info->event_type == NULL ||
+            (strcmp(info->event_type, "keydown") != 0 &&
+            strcmp(info->event_type, "keyup") != 0) ||
+            info->key == NULL || info->key[0] == '\0' ||
+            out_default_allowed == NULL) {
+        return PSCRIPT_ERROR_ARGUMENT;
+    }
+    default_allowed = 1;
+    win_mask = p_browser_script_dispatch_window_key(hSession, info, 1, 0);
+    if ((win_mask & 1) != 0) {
+        default_allowed = 0;
+    }
+    if ((win_mask & 2) == 0) {
+        core_allowed = 1;
+        rc = session->document_key->callbacks.dispatch_document_key(
+                session->document_key->callbacks.pw, info, &core_allowed);
+        if (rc < 0) {
+            return PSCRIPT_ERROR_NATIVE;
+        }
+        if (!core_allowed) {
+            default_allowed = 0;
+        }
+        if (info->bubbles) {
+            win_mask = p_browser_script_dispatch_window_key(hSession, info,
+                    3, default_allowed ? 0 : 1);
+            if ((win_mask & 1) != 0) {
+                default_allowed = 0;
+            }
+        }
+    }
+    *out_default_allowed = default_allowed ? 1 : 0;
+    return PSCRIPT_OK;
+}
+
+static int p_browser_script_pointer_event_type_safe(const char *event_type)
+{
+    return event_type != NULL && (
+            strcmp(event_type, "pointerdown") == 0 ||
+            strcmp(event_type, "pointermove") == 0 ||
+            strcmp(event_type, "pointerup") == 0 ||
+            strcmp(event_type, "pointercancel") == 0 ||
+            strcmp(event_type, "contextmenu") == 0);
+}
+
+static int p_browser_script_pointer_type_safe(const char *pointer_type)
+{
+    return pointer_type != NULL && (
+            strcmp(pointer_type, "mouse") == 0 ||
+            strcmp(pointer_type, "touch") == 0);
+}
+
+PBROWSER_API int PBrowser_ScriptSessionRegisterPointerCallbacks(
+        HANDLE hSession, const PBrowserScriptPointerCallbacks *callbacks)
+{
+    p_browser_script_session *session;
+    p_browser_script_pointer_binding *binding;
+
+    session = p_script_session(hSession);
+    if (!p_script_session_valid(session) || callbacks == NULL ||
+            callbacks->size < sizeof(PBrowserScriptPointerCallbacks) ||
+            callbacks->dispatch_pointer == NULL) {
+        return PSCRIPT_ERROR_ARGUMENT;
+    }
+    if (session->pointer != NULL) {
+        return PSCRIPT_ERROR_GLOBAL;
+    }
+    binding = (p_browser_script_pointer_binding *) malloc(sizeof(*binding));
+    if (binding == NULL) {
+        return PSCRIPT_ERROR_FATAL;
+    }
+    memcpy(&binding->callbacks, callbacks, sizeof(binding->callbacks));
+    session->pointer = binding;
+    return PSCRIPT_OK;
+}
+
+PBROWSER_API int PBrowser_ScriptSessionUnregisterPointerCallbacks(
+        HANDLE hSession)
+{
+    p_browser_script_session *session;
+
+    session = p_script_session(hSession);
+    if (!p_script_session_valid(session)) {
+        return PSCRIPT_ERROR_ARGUMENT;
+    }
+    if (session->pointer == NULL) {
+        return PSCRIPT_OK;
+    }
+    free(session->pointer);
+    session->pointer = NULL;
+    return PSCRIPT_OK;
+}
+
+static int p_browser_script_dispatch_window_pointer(HANDLE hSession,
+        const PBrowserScriptPointerEventInfo *info, int phase,
+        int default_prevented)
+{
+    char args[768];
+    const char *result;
+    int length;
+
+    length = _snprintf(args, sizeof(args) - 1,
+            "[{\"type\":\"%s\",\"phase\":%d,\"bubbles\":%s,"
+            "\"cancelable\":%s,\"defaultPrevented\":%s,"
+            "\"shiftKey\":%s,\"ctrlKey\":%s,\"altKey\":%s,"
+            "\"hasPointer\":true,\"clientX\":%d,\"clientY\":%d,"
+            "\"button\":%d,\"buttons\":%u,\"pointerId\":%d,"
+            "\"pointerType\":\"%s\"}]",
+            info->event_type, phase,
+            info->bubbles ? "true" : "false",
+            info->cancelable ? "true" : "false",
+            default_prevented ? "true" : "false",
+            info->shift ? "true" : "false",
+            info->ctrl ? "true" : "false",
+            info->alt ? "true" : "false",
+            info->client_x, info->client_y,
+            info->button, info->buttons,
+            info->pointer_id, info->pointer_type);
+    if (length < 0 || length >= (int) sizeof(args) - 1) {
+        return default_prevented ? 1 : 0;
+    }
+    args[length] = '\0';
+    if (PBrowser_ScriptSessionCallGlobalJson(hSession,
+            "__pcoreDispatchWindowInput", args) != PSCRIPT_OK) {
+        return default_prevented ? 1 : 0;
+    }
+    result = PBrowser_ScriptSessionGetResult(hSession);
+    if (result == NULL) {
+        return default_prevented ? 1 : 0;
+    }
+    return atoi(result);
+}
+
+PBROWSER_API int PBrowser_ScriptSessionDispatchPointerEvent(
+        HANDLE hSession, const PBrowserScriptPointerEventInfo *info,
+        int *out_default_allowed)
+{
+    p_browser_script_session *session;
+    int default_allowed;
+    int core_allowed;
+    int win_mask;
+    int rc;
+
+    if (out_default_allowed != NULL) {
+        *out_default_allowed = 1;
+    }
+    session = p_script_session(hSession);
+    if (!p_script_session_valid(session) || session->pointer == NULL ||
+            info == NULL ||
+            info->size < sizeof(PBrowserScriptPointerEventInfo) ||
+            !p_browser_script_pointer_event_type_safe(info->event_type) ||
+            !p_browser_script_pointer_type_safe(info->pointer_type) ||
+            out_default_allowed == NULL) {
+        return PSCRIPT_ERROR_ARGUMENT;
+    }
+    default_allowed = 1;
+    win_mask = p_browser_script_dispatch_window_pointer(hSession, info, 1, 0);
+    if ((win_mask & 1) != 0) {
+        default_allowed = 0;
+    }
+    if ((win_mask & 2) == 0) {
+        core_allowed = 1;
+        rc = session->pointer->callbacks.dispatch_pointer(
+                session->pointer->callbacks.pw, info, &core_allowed);
+        if (rc < 0) {
+            return PSCRIPT_ERROR_NATIVE;
+        }
+        if (!core_allowed) {
+            default_allowed = 0;
+        }
+        if (info->bubbles) {
+            win_mask = p_browser_script_dispatch_window_pointer(hSession, info,
+                    3, default_allowed ? 0 : 1);
+            if ((win_mask & 1) != 0) {
+                default_allowed = 0;
+            }
+        }
+    }
+    *out_default_allowed = default_allowed ? 1 : 0;
+    return PSCRIPT_OK;
+}
+
 PBROWSER_API int PBrowser_ScriptSessionRequestDialogClose(HANDLE hSession,
         const char *return_value, int *out_handled, int *out_closed)
 {
@@ -19647,6 +20017,91 @@ PBROWSER_API unsigned int PBrowser_ScriptSessionDispatchEvent(
             target_id_json, current_target_id_json);
     if (length < 0 || length >= (int) sizeof(args) - 1 ||
             PBrowser_ScriptSessionCallGlobalJson(hSession,
+            "__pcoreDispatchEvent", args) != PSCRIPT_OK) {
+        return PBROWSER_SCRIPT_EVENT_ACTION_NONE;
+    }
+    result = PBrowser_ScriptSessionGetResult(hSession);
+    if (result != NULL && strcmp(result, "true") == 0) {
+        return PBROWSER_SCRIPT_EVENT_ACTION_PREVENT_DEFAULT;
+    }
+    return PBROWSER_SCRIPT_EVENT_ACTION_NONE;
+}
+
+PBROWSER_API unsigned int PBrowser_ScriptSessionDispatchEventEx(
+        HANDLE hSession, unsigned int listener, const char *event_type,
+        const PBrowserScriptEventInfoEx *event_info)
+{
+    p_browser_script_session *session;
+    const PBrowserScriptEventInfo *base;
+    const char *pointer_type;
+    char args[2304];
+    char key_json[256];
+    char input_type_json[128];
+    char data_json[256];
+    char target_id_json[256];
+    char current_target_id_json[256];
+    const char *result;
+    int length;
+
+    session = p_script_session(hSession);
+    if (!p_script_session_valid(session) || listener == 0 ||
+            !p_browser_script_event_type_safe(event_type) ||
+            event_info == NULL ||
+            event_info->size < sizeof(PBrowserScriptEventInfoEx) ||
+            event_info->base.size < sizeof(PBrowserScriptEventInfo)) {
+        return PBROWSER_SCRIPT_EVENT_ACTION_NONE;
+    }
+    if (!event_info->has_pointer) {
+        return PBrowser_ScriptSessionDispatchEvent(hSession, listener,
+                event_type, &event_info->base);
+    }
+    pointer_type = p_browser_script_pointer_type_safe(event_info->pointer_type) ?
+            event_info->pointer_type : "mouse";
+    base = &event_info->base;
+    if (p_browser_script_json_escape(base->key, key_json,
+            sizeof(key_json)) < 0 ||
+            p_browser_script_json_escape(base->input_type,
+            input_type_json, sizeof(input_type_json)) < 0 ||
+            p_browser_script_json_escape(base->data, data_json,
+            sizeof(data_json)) < 0 ||
+            p_browser_script_json_escape(base->target_id,
+            target_id_json, sizeof(target_id_json)) < 0 ||
+            p_browser_script_json_escape(base->current_target_id,
+            current_target_id_json, sizeof(current_target_id_json)) < 0) {
+        return PBROWSER_SCRIPT_EVENT_ACTION_NONE;
+    }
+    length = _snprintf(args, sizeof(args) - 1,
+            "[{\"listener\":%u,\"type\":\"%s\",\"phase\":%u,"
+            "\"bubbles\":%s,\"cancelable\":%s,\"trusted\":%s,"
+            "\"defaultPrevented\":%s,\"inputType\":\"%s\","
+            "\"data\":\"%s\",\"isComposing\":%s,\"key\":\"%s\","
+            "\"keyCode\":%u,\"charCode\":%u,\"repeat\":%s,"
+            "\"shiftKey\":%s,\"ctrlKey\":%s,\"altKey\":%s,"
+            "\"targetId\":\"%s\",\"currentTargetId\":\"%s\","
+            "\"hasPointer\":true,\"clientX\":%d,\"clientY\":%d,"
+            "\"button\":%d,\"buttons\":%u,\"pointerId\":%d,"
+            "\"pointerType\":\"%s\"}]",
+            listener, event_type, base->phase,
+            base->bubbles ? "true" : "false",
+            base->cancelable ? "true" : "false",
+            base->trusted ? "true" : "false",
+            base->default_prevented ? "true" : "false",
+            input_type_json, data_json,
+            base->is_composing ? "true" : "false", key_json,
+            base->key_code, base->char_code,
+            base->repeat ? "true" : "false",
+            base->shift ? "true" : "false",
+            base->ctrl ? "true" : "false",
+            base->alt ? "true" : "false",
+            target_id_json, current_target_id_json,
+            event_info->client_x, event_info->client_y,
+            event_info->button, event_info->buttons,
+            event_info->pointer_id, pointer_type);
+    if (length < 0 || length >= (int) sizeof(args) - 1) {
+        return PBROWSER_SCRIPT_EVENT_ACTION_NONE;
+    }
+    args[length] = '\0';
+    if (PBrowser_ScriptSessionCallGlobalJson(hSession,
             "__pcoreDispatchEvent", args) != PSCRIPT_OK) {
         return PBROWSER_SCRIPT_EVENT_ACTION_NONE;
     }

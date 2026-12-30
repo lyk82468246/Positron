@@ -224,6 +224,8 @@ static int g_file_picker_y;
 static char g_file_picker_pending_id[PBROWSER_SCRIPT_DIALOG_ID_MAX];
 #define g_overflow_pointer (g_tab->overflow_pointer)
 #define g_overflow_pointer_point (g_tab->overflow_pointer_point)
+#define g_script_pointer_captured (g_tab->script_pointer_captured)
+#define g_script_pointer_last (g_tab->script_pointer_last)
 #define g_page_pointer (g_tab->page_pointer)
 #define g_page_pointer_document (g_tab->page_pointer_document)
 #define g_page_pointer_scroll_x (g_tab->page_pointer_scroll_x)
@@ -10228,11 +10230,37 @@ static void app_headless_complete(HWND hwnd, int committed, int timed_out)
 
 /* Release capture before callbacks or page teardown. A cancelled press must
  * never be reinterpreted as a click by a late WM_LBUTTONUP. */
+static int app_device_to_css_px(int px)
+{
+    int dpi;
+
+    dpi = app_effective_page_dpi(g_page_kind == 0 && g_runtime_app == NULL);
+    if (dpi <= 0) {
+        dpi = 96;
+    }
+    return MulDiv(px, 96, dpi);
+}
+
+static const char *app_primary_pointer_type(void)
+{
+#ifdef _WIN32_WCE
+    return "touch";
+#else
+    return "mouse";
+#endif
+}
+
 static void app_page_pointer_cancel(HWND hwnd)
 {
     int had_pointer;
+    int had_script_pointer;
+    POINT last_script_point;
 
-    had_pointer = g_page_pointer.active || g_overflow_pointer;
+    had_script_pointer = g_script_pointer_captured;
+    last_script_point = g_script_pointer_last;
+    g_script_pointer_captured = 0;
+    had_pointer = g_page_pointer.active || g_overflow_pointer ||
+            had_script_pointer;
     AppInput_PointerCancel(&g_page_pointer);
     g_page_pointer_document = NULL;
     if (g_overflow_pointer) {
@@ -10247,6 +10275,17 @@ static void app_page_pointer_cancel(HWND hwnd)
         InvalidateRect(hwnd, NULL, FALSE);
     }
     if (had_pointer && hwnd != NULL && GetCapture() == hwnd) ReleaseCapture();
+    if (had_script_pointer && g_script != NULL && g_document != NULL) {
+        int default_allowed = 1;
+        (void) AppScript_DispatchPointerEvent(g_script,
+                last_script_point.x + g_scroll_x,
+                last_script_point.y + g_scroll_y,
+                "pointercancel",
+                app_device_to_css_px(last_script_point.x),
+                app_device_to_css_px(last_script_point.y),
+                0, 0U, 1, app_primary_pointer_type(), 0, 0, 0,
+                &default_allowed);
+    }
 }
 
 static void app_page_pointer_move(HWND hwnd, int x, int y)
@@ -10975,6 +11014,74 @@ static void app_handle_back_key(HWND hwnd)
     }
 }
 
+static int app_vk_to_dom_key(WPARAM wparam, int shift, char *out_key,
+        size_t out_capacity, unsigned int *out_char_code)
+{
+    const char *named;
+    unsigned int ch;
+
+    if (out_key == NULL || out_capacity < 2U) {
+        return 0;
+    }
+    out_key[0] = '\0';
+    if (out_char_code != NULL) {
+        *out_char_code = 0;
+    }
+    named = NULL;
+    ch = 0;
+    switch (wparam) {
+    case VK_UP: named = "ArrowUp"; break;
+    case VK_DOWN: named = "ArrowDown"; break;
+    case VK_LEFT: named = "ArrowLeft"; break;
+    case VK_RIGHT: named = "ArrowRight"; break;
+    case VK_RETURN: named = "Enter"; ch = 13U; break;
+    case VK_SPACE: named = " "; ch = 32U; break;
+    case VK_TAB: named = "Tab"; break;
+    case VK_BACK: named = "Backspace"; break;
+    case VK_DELETE: named = "Delete"; break;
+    case VK_HOME: named = "Home"; break;
+    case VK_END: named = "End"; break;
+    case VK_PRIOR: named = "PageUp"; break;
+    case VK_NEXT: named = "PageDown"; break;
+    case VK_F1: named = "F1"; break;
+    case VK_F2: named = "F2"; break;
+    case VK_F3: named = "F3"; break;
+    case VK_F4: named = "F4"; break;
+    case VK_F5: named = "F5"; break;
+    case VK_F6: named = "F6"; break;
+    case VK_F7: named = "F7"; break;
+    case VK_F8: named = "F8"; break;
+    case VK_F9: named = "F9"; break;
+    case VK_F10: named = "F10"; break;
+    case VK_F11: named = "F11"; break;
+    case VK_F12: named = "F12"; break;
+    default:
+        if (wparam >= '0' && wparam <= '9') {
+            ch = (unsigned int) wparam;
+            out_key[0] = (char) ch;
+            out_key[1] = '\0';
+        } else if (wparam >= 'A' && wparam <= 'Z') {
+            ch = (unsigned int) (shift ? wparam : (wparam - 'A' + 'a'));
+            out_key[0] = (char) ch;
+            out_key[1] = '\0';
+        } else {
+            return 0;
+        }
+        break;
+    }
+    if (named != NULL) {
+        size_t len = strlen(named);
+        if (len + 1U > out_capacity) {
+            return 0;
+        }
+        memcpy(out_key, named, len + 1U);
+    }
+    if (out_char_code != NULL) {
+        *out_char_code = ch;
+    }
+    return 1;
+}
+
 static LRESULT CALLBACK app_page_window_proc(HWND hwnd, UINT message,
         WPARAM wparam, LPARAM lparam)
 {
@@ -11068,6 +11175,32 @@ static LRESULT CALLBACK app_page_window_proc(HWND hwnd, UINT message,
                 app_invalidate_overflow(hwnd);
                 return 0;
             }
+            if (g_script != NULL) {
+                int default_allowed;
+                int shift;
+                int ctrl;
+                int alt;
+
+                shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0 ? 1 : 0;
+                ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0 ? 1 : 0;
+                alt = (GetKeyState(VK_MENU) & 0x8000) != 0 ? 1 : 0;
+                default_allowed = 1;
+                if (AppScript_DispatchPointerEvent(g_script, document_x,
+                        document_y, "pointerdown",
+                        app_device_to_css_px(x), app_device_to_css_px(y),
+                        0, 1U, 1, app_primary_pointer_type(),
+                        shift, ctrl, alt, &default_allowed) == 0 &&
+                        !default_allowed) {
+                    g_script_pointer_captured = 1;
+                    g_script_pointer_last.x = x;
+                    g_script_pointer_last.y = y;
+                    SetCapture(hwnd);
+                    if (GetCapture() != hwnd) {
+                        app_page_pointer_cancel(hwnd);
+                    }
+                    return 0;
+                }
+            }
             AppInput_PointerBegin(&g_page_pointer, g_dpi, x, y);
             g_page_pointer_document = g_document;
             g_page_pointer_scroll_x = g_scroll_x;
@@ -11084,6 +11217,32 @@ static LRESULT CALLBACK app_page_window_proc(HWND hwnd, UINT message,
         }
         return 0;
     case WM_MOUSEMOVE:
+        if (g_script_pointer_captured) {
+            int x;
+            int y;
+            int default_allowed;
+
+            if ((wparam & MK_LBUTTON) == 0) {
+                app_page_pointer_cancel(hwnd);
+                return 0;
+            }
+            x = (int) (short) LOWORD(lparam);
+            y = (int) (short) HIWORD(lparam);
+            g_script_pointer_last.x = x;
+            g_script_pointer_last.y = y;
+            if (g_script != NULL && g_document != NULL) {
+                default_allowed = 1;
+                (void) AppScript_DispatchPointerEvent(g_script,
+                        x + g_scroll_x, y + g_scroll_y, "pointermove",
+                        app_device_to_css_px(x), app_device_to_css_px(y),
+                        -1, 1U, 1, app_primary_pointer_type(),
+                        (wparam & MK_SHIFT) != 0 ? 1 : 0,
+                        (wparam & MK_CONTROL) != 0 ? 1 : 0,
+                        (GetKeyState(VK_MENU) & 0x8000) != 0 ? 1 : 0,
+                        &default_allowed);
+            }
+            return 0;
+        }
         if ((g_page_pointer.active || g_overflow_pointer) &&
                 (wparam & MK_LBUTTON) == 0) {
             app_page_pointer_cancel(hwnd);
@@ -11107,6 +11266,28 @@ static LRESULT CALLBACK app_page_window_proc(HWND hwnd, UINT message,
         }
         break;
     case WM_LBUTTONUP:
+        if (g_script_pointer_captured) {
+            int x;
+            int y;
+            int default_allowed;
+
+            x = (int) (short) LOWORD(lparam);
+            y = (int) (short) HIWORD(lparam);
+            g_script_pointer_captured = 0;
+            if (GetCapture() == hwnd) ReleaseCapture();
+            if (g_script != NULL && g_document != NULL) {
+                default_allowed = 1;
+                (void) AppScript_DispatchPointerEvent(g_script,
+                        x + g_scroll_x, y + g_scroll_y, "pointerup",
+                        app_device_to_css_px(x), app_device_to_css_px(y),
+                        0, 0U, 1, app_primary_pointer_type(),
+                        (wparam & MK_SHIFT) != 0 ? 1 : 0,
+                        (wparam & MK_CONTROL) != 0 ? 1 : 0,
+                        (GetKeyState(VK_MENU) & 0x8000) != 0 ? 1 : 0,
+                        &default_allowed);
+            }
+            return 0;
+        }
         if (g_overflow_pointer) {
             g_overflow_pointer_point.x =
                     (int) (short) LOWORD(lparam) + g_scroll_x;
@@ -11150,6 +11331,27 @@ static LRESULT CALLBACK app_page_window_proc(HWND hwnd, UINT message,
             app_page_pointer_cancel(hwnd);
             if (tap) app_page_click(hwnd, tap_x, tap_y);
             return 0;
+        }
+        break;
+    case WM_RBUTTONUP:
+        if (g_script != NULL && g_document != NULL) {
+            int x;
+            int y;
+            int default_allowed;
+
+            x = (int) (short) LOWORD(lparam);
+            y = (int) (short) HIWORD(lparam);
+            default_allowed = 1;
+            if (AppScript_DispatchPointerEvent(g_script,
+                    x + g_scroll_x, y + g_scroll_y, "contextmenu",
+                    app_device_to_css_px(x), app_device_to_css_px(y),
+                    2, 0U, 1, app_primary_pointer_type(),
+                    (wparam & MK_SHIFT) != 0 ? 1 : 0,
+                    (wparam & MK_CONTROL) != 0 ? 1 : 0,
+                    (GetKeyState(VK_MENU) & 0x8000) != 0 ? 1 : 0,
+                    &default_allowed) == 0 && !default_allowed) {
+                return 0;
+            }
         }
         break;
     case WM_CAPTURECHANGED:
@@ -11270,21 +11472,46 @@ static LRESULT CALLBACK app_page_window_proc(HWND hwnd, UINT message,
             if (GetFocus() != hwnd) {
                 break;
             }
-            if (AppControls_HandleButtonKey(g_controls, WM_KEYDOWN, wparam,
-                    lparam)) {
-                return 0;
-            }
-            line_step = app_scale_dpi(24);
-            if (line_step < 16) line_step = 16;
-            page_step = g_page_height > line_step * 2 ?
-                    g_page_height - line_step : g_page_height;
-            if (page_step < 16) page_step = 16;
             if (wparam == VK_ESCAPE) {
                 if ((lparam & 0x40000000L) == 0) {
                     app_handle_back_key(g_window);
                 }
                 return 0;
             }
+            if (AppControls_HandleButtonKey(g_controls, WM_KEYDOWN, wparam,
+                    lparam)) {
+                return 0;
+            }
+            if (g_script != NULL) {
+                char key_name[32];
+                unsigned int char_code;
+                int shift;
+                int ctrl;
+                int alt;
+                int repeat;
+                int default_allowed;
+
+                shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0 ? 1 : 0;
+                ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0 ? 1 : 0;
+                alt = (GetKeyState(VK_MENU) & 0x8000) != 0 ? 1 : 0;
+                repeat = (lparam & 0x40000000L) != 0 ? 1 : 0;
+                char_code = 0;
+                if (app_vk_to_dom_key(wparam, shift, key_name,
+                        sizeof(key_name), &char_code)) {
+                    default_allowed = 1;
+                    if (AppScript_DispatchDocumentKeyEvent(g_script, "keydown",
+                            key_name, (unsigned int) wparam, char_code, repeat,
+                            shift, ctrl, alt, 0, &default_allowed) == 0 &&
+                            !default_allowed) {
+                        return 0;
+                    }
+                }
+            }
+            line_step = app_scale_dpi(24);
+            if (line_step < 16) line_step = 16;
+            page_step = g_page_height > line_step * 2 ?
+                    g_page_height - line_step : g_page_height;
+            if (page_step < 16) page_step = 16;
             if (g_dpad_scroll_mode && (wparam == VK_UP || wparam == VK_DOWN ||
                     wparam == VK_LEFT || wparam == VK_RIGHT)) {
                 int scroll_step;
@@ -11368,9 +11595,31 @@ static LRESULT CALLBACK app_page_window_proc(HWND hwnd, UINT message,
         }
         return 0;
     case WM_KEYUP:
-        if (GetFocus() == hwnd && AppControls_HandleButtonKey(g_controls,
-                WM_KEYUP, wparam, lparam)) {
-            return 0;
+        if (GetFocus() == hwnd) {
+            if (AppControls_HandleButtonKey(g_controls, WM_KEYUP, wparam,
+                    lparam)) {
+                return 0;
+            }
+            if (g_script != NULL && wparam != VK_ESCAPE) {
+                char key_name[32];
+                unsigned int char_code;
+                int shift;
+                int ctrl;
+                int alt;
+                int default_allowed;
+
+                shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0 ? 1 : 0;
+                ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0 ? 1 : 0;
+                alt = (GetKeyState(VK_MENU) & 0x8000) != 0 ? 1 : 0;
+                char_code = 0;
+                if (app_vk_to_dom_key(wparam, shift, key_name,
+                        sizeof(key_name), &char_code)) {
+                    default_allowed = 1;
+                    (void) AppScript_DispatchDocumentKeyEvent(g_script, "keyup",
+                            key_name, (unsigned int) wparam, char_code, 0,
+                            shift, ctrl, alt, 0, &default_allowed);
+                }
+            }
         }
         break;
     }
@@ -11498,7 +11747,8 @@ static LRESULT CALLBACK app_window_proc(HWND hwnd, UINT message,
         /* EDIT notifications must never be interpreted as menu/navigation
          * commands. Enter submission is a separate, explicit WM_APP message. */
         if (g_tabs_closing) return 0;
-        if (g_standalone_mode && (lparam==0 || (HWND)lparam==g_menu_bar)) {
+        if (g_standalone_mode && (lparam==0 ||
+                ((HWND)lparam!=g_address && (HWND)lparam!=g_page_window))) {
             char command_id[33];
             if (AppRuntimeSoftkeys_FindCommand(&g_standalone_softkeys,LOWORD(wparam),command_id)) {
                 (void)AppRuntimeServices_EmitSoftkeyCommand(g_standalone_softkeys_owner,command_id);
@@ -11506,7 +11756,9 @@ static LRESULT CALLBACK app_window_proc(HWND hwnd, UINT message,
             }
         }
         if(g_standalone_mode && LOWORD(wparam)!=APP_CMD_REFRESH &&
-                LOWORD(wparam)!=APP_CMD_DPAD_MODE && LOWORD(wparam)!=APP_CMD_EXIT && lparam==0) return 0;
+                LOWORD(wparam)!=APP_CMD_DPAD_MODE && LOWORD(wparam)!=APP_CMD_EXIT &&
+                (lparam==0 || (HWND)lparam==g_menu_bar ||
+                (g_menu_bar!=NULL && IsChild(g_menu_bar,(HWND)lparam)))) return 0;
         if (lparam != 0 && (HWND) lparam == g_address) {
 #ifdef _DEBUG
             if (HIWORD(wparam) == EN_SETFOCUS && g_navigation_request != NULL)

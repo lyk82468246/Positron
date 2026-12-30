@@ -1125,7 +1125,9 @@ static unsigned int app_script_event_callback(void *pw,
         const PCoreEventInfo *event_info)
 {
     AppScriptEventBinding *binding;
-    PBrowserScriptEventInfo browser_event;
+    PBrowserScriptEventInfoEx browser_event_ex;
+    PBrowserScriptEventInfo *browser_event;
+    PCorePointerEventData ptr_data;
     unsigned int action;
 
     binding = (AppScriptEventBinding *) pw;
@@ -1133,28 +1135,47 @@ static unsigned int app_script_event_callback(void *pw,
             binding->context->session == NULL || event_info == NULL) {
         return PCORE_EVENT_ACTION_NONE;
     }
-    memset(&browser_event, 0, sizeof(browser_event));
-    browser_event.size = sizeof(browser_event);
-    browser_event.phase = event_info->phase;
-    browser_event.bubbles = event_info->bubbles;
-    browser_event.cancelable = event_info->cancelable;
-    browser_event.trusted = event_info->trusted;
-    browser_event.default_prevented = event_info->default_prevented;
-    browser_event.key = event_info->key;
-    browser_event.key_code = event_info->key_code;
-    browser_event.char_code = event_info->char_code;
-    browser_event.repeat = event_info->repeat;
-    browser_event.shift = event_info->shift;
-    browser_event.ctrl = event_info->ctrl;
-    browser_event.alt = event_info->alt;
-    browser_event.input_type = event_info->input_type;
-    browser_event.data = event_info->data;
-    browser_event.is_composing = event_info->is_composing;
-    browser_event.target_id = event_info->target_id;
-    browser_event.current_target_id = event_info->current_target_id;
-    action = PBrowser_ScriptSessionDispatchEvent(
-            binding->context->session, binding->script_listener,
-            binding->event_type, &browser_event);
+    memset(&browser_event_ex, 0, sizeof(browser_event_ex));
+    browser_event_ex.size = sizeof(browser_event_ex);
+    browser_event = &browser_event_ex.base;
+    browser_event->size = sizeof(*browser_event);
+    browser_event->phase = event_info->phase;
+    browser_event->bubbles = event_info->bubbles;
+    browser_event->cancelable = event_info->cancelable;
+    browser_event->trusted = event_info->trusted;
+    browser_event->default_prevented = event_info->default_prevented;
+    browser_event->key = event_info->key;
+    browser_event->key_code = event_info->key_code;
+    browser_event->char_code = event_info->char_code;
+    browser_event->repeat = event_info->repeat;
+    browser_event->shift = event_info->shift;
+    browser_event->ctrl = event_info->ctrl;
+    browser_event->alt = event_info->alt;
+    browser_event->input_type = event_info->input_type;
+    browser_event->data = event_info->data;
+    browser_event->is_composing = event_info->is_composing;
+    browser_event->target_id = event_info->target_id;
+    browser_event->current_target_id = event_info->current_target_id;
+    memset(&ptr_data, 0, sizeof(ptr_data));
+    ptr_data.struct_size = sizeof(ptr_data);
+    if (binding->context->document != NULL &&
+            PCore_EventGetCurrentPointerData(binding->context->document,
+            &ptr_data) == 1) {
+        browser_event_ex.has_pointer = 1;
+        browser_event_ex.client_x = ptr_data.client_x;
+        browser_event_ex.client_y = ptr_data.client_y;
+        browser_event_ex.button = ptr_data.button;
+        browser_event_ex.buttons = ptr_data.buttons;
+        browser_event_ex.pointer_id = ptr_data.pointer_id;
+        browser_event_ex.pointer_type = ptr_data.pointer_type;
+        action = PBrowser_ScriptSessionDispatchEventEx(
+                binding->context->session, binding->script_listener,
+                binding->event_type, &browser_event_ex);
+    } else {
+        action = PBrowser_ScriptSessionDispatchEvent(
+                binding->context->session, binding->script_listener,
+                binding->event_type, browser_event);
+    }
 #ifdef _DEBUG
     app_script_debug_event_callback(binding, event_info, action);
 #endif
@@ -1580,6 +1601,71 @@ static int app_script_key_dispatch(void *pw,
     return result < 0 ? -1 : 0;
 }
 
+static int app_script_document_key_dispatch(void *pw,
+        const PBrowserScriptDocumentKeyEventInfo *info,
+        int *out_default_allowed)
+{
+    AppScriptContext *context;
+    PCoreKeyEventDataEx data;
+    int result;
+
+    context = (AppScriptContext *) pw;
+    if (context == NULL || context->document == NULL || info == NULL ||
+            out_default_allowed == NULL || info->size < sizeof(*info) ||
+            info->event_type == NULL || info->event_type[0] == '\0' ||
+            info->key == NULL || info->key[0] == '\0') {
+        return -1;
+    }
+    memset(&data, 0, sizeof(data));
+    data.struct_size = sizeof(data);
+    data.key = info->key;
+    data.key_code = info->key_code;
+    data.char_code = info->char_code;
+    data.repeat = info->repeat ? 1 : 0;
+    data.shift = info->shift ? 1 : 0;
+    data.ctrl = info->ctrl ? 1 : 0;
+    data.alt = info->alt ? 1 : 0;
+    data.is_composing = info->is_composing ? 1 : 0;
+    *out_default_allowed = 1;
+    result = PCore_EventDispatchKeyExToDocument(context->document,
+            info->event_type, info->bubbles ? 1 : 0,
+            info->cancelable ? 1 : 0, &data, out_default_allowed);
+    return result < 0 ? -1 : 0;
+}
+
+static int app_script_pointer_dispatch(void *pw,
+        const PBrowserScriptPointerEventInfo *info,
+        int *out_default_allowed)
+{
+    AppScriptContext *context;
+    PCorePointerEventData data;
+    int result;
+
+    context = (AppScriptContext *) pw;
+    if (context == NULL || context->document == NULL || info == NULL ||
+            out_default_allowed == NULL || info->size < sizeof(*info) ||
+            info->event_type == NULL || info->event_type[0] == '\0' ||
+            info->pointer_type == NULL || info->pointer_type[0] == '\0') {
+        return -1;
+    }
+    memset(&data, 0, sizeof(data));
+    data.struct_size = sizeof(data);
+    data.client_x = info->client_x;
+    data.client_y = info->client_y;
+    data.button = info->button;
+    data.buttons = info->buttons;
+    data.pointer_id = info->pointer_id;
+    data.pointer_type = info->pointer_type;
+    data.shift = info->shift ? 1 : 0;
+    data.ctrl = info->ctrl ? 1 : 0;
+    data.alt = info->alt ? 1 : 0;
+    *out_default_allowed = 1;
+    result = PCore_EventDispatchPointerAt(context->document, info->x, info->y,
+            info->event_type, info->bubbles ? 1 : 0,
+            info->cancelable ? 1 : 0, &data, out_default_allowed);
+    return result < 0 ? -1 : 0;
+}
+
 static int app_script_focus_dispatch(void *pw,
         const PBrowserScriptFocusEventInfo *info)
 {
@@ -1943,6 +2029,8 @@ static int app_script_register_callbacks(AppScriptContext *context)
     PBrowserScriptFocusRequestCallbacks focus_request;
     PBrowserScriptInputCallbacks input_callbacks;
     PBrowserScriptKeyCallbacks key_callbacks;
+    PBrowserScriptDocumentKeyCallbacks document_key_callbacks;
+    PBrowserScriptPointerCallbacks pointer_callbacks;
     PBrowserScriptFocusCallbacks focus_callbacks;
     PBrowserScriptEditCallbacks edit_callbacks;
     PBrowserScriptNativeEditCallbacksEx native_edit_callbacks;
@@ -2091,6 +2179,15 @@ static int app_script_register_callbacks(AppScriptContext *context)
     key_callbacks.size = sizeof(key_callbacks);
     key_callbacks.pw = context;
     key_callbacks.dispatch_key = app_script_key_dispatch;
+    memset(&document_key_callbacks, 0, sizeof(document_key_callbacks));
+    document_key_callbacks.size = sizeof(document_key_callbacks);
+    document_key_callbacks.pw = context;
+    document_key_callbacks.dispatch_document_key =
+            app_script_document_key_dispatch;
+    memset(&pointer_callbacks, 0, sizeof(pointer_callbacks));
+    pointer_callbacks.size = sizeof(pointer_callbacks);
+    pointer_callbacks.pw = context;
+    pointer_callbacks.dispatch_pointer = app_script_pointer_dispatch;
     memset(&focus_callbacks, 0, sizeof(focus_callbacks));
     focus_callbacks.size = sizeof(focus_callbacks);
     focus_callbacks.pw = context;
@@ -2190,6 +2287,10 @@ static int app_script_register_callbacks(AppScriptContext *context)
             &input_callbacks) != PSCRIPT_OK ||
             PBrowser_ScriptSessionRegisterKeyCallbacks(context->session,
             &key_callbacks) != PSCRIPT_OK ||
+            PBrowser_ScriptSessionRegisterDocumentKeyCallbacks(context->session,
+            &document_key_callbacks) != PSCRIPT_OK ||
+            PBrowser_ScriptSessionRegisterPointerCallbacks(context->session,
+            &pointer_callbacks) != PSCRIPT_OK ||
             PBrowser_ScriptSessionRegisterFocusCallbacks(context->session,
             &focus_callbacks) != PSCRIPT_OK ||
             PBrowser_ScriptSessionRegisterEditCallbacks(context->session,
@@ -3078,6 +3179,77 @@ int AppScript_DispatchKeyEvent(AppScriptContext *context, int x, int y,
     info.is_composing = is_composing ? 1 : 0;
     return PBrowser_ScriptSessionDispatchKeyEvent(context->session, &info,
             out_default_allowed) == PSCRIPT_OK ? 0 : 1;
+}
+
+int AppScript_DispatchDocumentKeyEvent(AppScriptContext *context,
+        const char *event_type, const char *key, unsigned int key_code,
+        unsigned int char_code, int repeat, int shift, int ctrl, int alt,
+        int is_composing, int *out_default_allowed)
+{
+    PBrowserScriptDocumentKeyEventInfo info;
+
+    if (out_default_allowed != NULL) {
+        *out_default_allowed = 1;
+    }
+    if (context == NULL || context->session == NULL ||
+            context->bootstrap_pending ||
+            event_type == NULL || event_type[0] == '\0' || key == NULL ||
+            key[0] == '\0' || out_default_allowed == NULL) {
+        return 1;
+    }
+    memset(&info, 0, sizeof(info));
+    info.size = sizeof(info);
+    info.event_type = event_type;
+    info.bubbles = 1;
+    info.cancelable = strcmp(event_type, "keydown") == 0 ? 1 : 0;
+    info.key = key;
+    info.key_code = key_code;
+    info.char_code = char_code;
+    info.repeat = repeat ? 1 : 0;
+    info.shift = shift ? 1 : 0;
+    info.ctrl = ctrl ? 1 : 0;
+    info.alt = alt ? 1 : 0;
+    info.is_composing = is_composing ? 1 : 0;
+    return PBrowser_ScriptSessionDispatchDocumentKeyEvent(context->session,
+            &info, out_default_allowed) == PSCRIPT_OK ? 0 : 1;
+}
+
+int AppScript_DispatchPointerEvent(AppScriptContext *context, int doc_x,
+        int doc_y, const char *event_type, int client_x, int client_y,
+        int button, unsigned int buttons, int pointer_id,
+        const char *pointer_type, int shift, int ctrl, int alt,
+        int *out_default_allowed)
+{
+    PBrowserScriptPointerEventInfo info;
+
+    if (out_default_allowed != NULL) {
+        *out_default_allowed = 1;
+    }
+    if (context == NULL || context->session == NULL ||
+            context->bootstrap_pending ||
+            event_type == NULL || event_type[0] == '\0' ||
+            pointer_type == NULL || pointer_type[0] == '\0' ||
+            out_default_allowed == NULL) {
+        return 1;
+    }
+    memset(&info, 0, sizeof(info));
+    info.size = sizeof(info);
+    info.x = doc_x;
+    info.y = doc_y;
+    info.event_type = event_type;
+    info.bubbles = 1;
+    info.cancelable = strcmp(event_type, "pointercancel") == 0 ? 0 : 1;
+    info.client_x = client_x;
+    info.client_y = client_y;
+    info.button = button;
+    info.buttons = buttons;
+    info.pointer_id = pointer_id;
+    info.pointer_type = pointer_type;
+    info.shift = shift ? 1 : 0;
+    info.ctrl = ctrl ? 1 : 0;
+    info.alt = alt ? 1 : 0;
+    return PBrowser_ScriptSessionDispatchPointerEvent(context->session,
+            &info, out_default_allowed) == PSCRIPT_OK ? 0 : 1;
 }
 
 int AppScript_DispatchFocusEvent(AppScriptContext *context, int x, int y,

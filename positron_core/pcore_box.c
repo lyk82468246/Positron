@@ -4770,6 +4770,7 @@ typedef struct pcore_event_state {
     pcore_event_binding *head;
     const PCoreKeyEventData *key_data;
     const PCoreInputEventData *input_data;
+    const PCorePointerEventData *pointer_data;
     int is_composing;
     unsigned int target_override_depth;
     char target_overrides[4][PCORE_NATIVE_BUTTON_TARGET_MAX];
@@ -5043,6 +5044,12 @@ static void pcore_event_listener_adapter(dom_event *event, void *pw)
         info.data = binding->state->input_data->data;
         info.is_composing = binding->state->is_composing ? 1 : 0;
     }
+    if (binding->state != NULL && binding->state->pointer_data != NULL &&
+            binding->state->key_data == NULL) {
+        info.shift = binding->state->pointer_data->shift ? 1 : 0;
+        info.ctrl = binding->state->pointer_data->ctrl ? 1 : 0;
+        info.alt = binding->state->pointer_data->alt ? 1 : 0;
+    }
     actions = binding->callback(binding->pw, &info);
     if ((actions & PCORE_EVENT_ACTION_PREVENT_DEFAULT) != 0) {
         dom_event_prevent_default(event);
@@ -5064,6 +5071,58 @@ static void pcore_event_listener_adapter(dom_event *event, void *pw)
     if (current_target != NULL) {
         dom_node_unref((dom_node *) current_target);
     }
+}
+
+static dom_node *pcore_event_find_body_node(dom_document *doc)
+{
+    dom_element *root;
+    dom_node *child;
+    dom_node *next;
+    dom_node_type node_type;
+    dom_string *name;
+    const char *text;
+    size_t len;
+
+    if (doc == NULL) {
+        return NULL;
+    }
+    root = NULL;
+    if (dom_document_get_document_element(doc, &root) != DOM_NO_ERR ||
+            root == NULL) {
+        return NULL;
+    }
+    child = NULL;
+    if (dom_node_get_first_child((dom_node *) root, &child) != DOM_NO_ERR) {
+        dom_node_unref((dom_node *) root);
+        return NULL;
+    }
+    dom_node_unref((dom_node *) root);
+    while (child != NULL) {
+        node_type = DOM_TEXT_NODE;
+        if (dom_node_get_node_type(child, &node_type) == DOM_NO_ERR &&
+                node_type == DOM_ELEMENT_NODE) {
+            name = NULL;
+            if (dom_node_get_node_name(child, &name) == DOM_NO_ERR &&
+                    name != NULL) {
+                text = dom_string_data(name);
+                len = dom_string_byte_length(name);
+                if (len == 4U && text != NULL &&
+                        (text[0] == 'b' || text[0] == 'B') &&
+                        (text[1] == 'o' || text[1] == 'O') &&
+                        (text[2] == 'd' || text[2] == 'D') &&
+                        (text[3] == 'y' || text[3] == 'Y')) {
+                    dom_string_unref(name);
+                    return child;
+                }
+                dom_string_unref(name);
+            }
+        }
+        next = NULL;
+        (void) dom_node_get_next_sibling(child, &next);
+        dom_node_unref(child);
+        child = next;
+    }
+    return NULL;
 }
 
 PCORE_API HANDLE PCore_EventListenerAdd(HANDLE hDoc,
@@ -5097,6 +5156,12 @@ PCORE_API HANDLE PCore_EventListenerAdd(HANDLE hDoc,
     }
     if (strcmp(element_id, PCORE_DOCUMENT_ELEMENT_TOKEN) == 0) {
         target = dom_node_ref((dom_node *) doc);
+    } else if (strcmp(element_id, PCORE_DOCUMENT_BODY_TOKEN) == 0) {
+        target = pcore_event_find_body_node(doc);
+        if (target == NULL) {
+            dom_string_unref(id);
+            return NULL;
+        }
     } else if (dom_document_get_element_by_id(doc, id, &element) !=
             DOM_NO_ERR || element == NULL) {
         dom_string_unref(id);
@@ -5568,6 +5633,179 @@ PCORE_API int PCore_EventDispatchKeyExAt(HANDLE hDoc, int x, int y,
     return pcore_event_dispatch_at((dom_document *) hDoc, x, y,
             event_type, bubbles, cancelable, &legacy, NULL,
             data->is_composing, default_allowed);
+}
+
+PCORE_API int PCore_EventDispatchKeyExToDocument(HANDLE hDoc,
+        const char *event_type, int bubbles, int cancelable,
+        const PCoreKeyEventDataEx *data, int *default_allowed)
+{
+    dom_document *doc;
+    dom_node *target;
+    dom_element *root;
+    pcore_event_state *event_state;
+    PCoreKeyEventData legacy;
+    const char *override_id;
+    int result;
+
+    if (default_allowed != NULL) {
+        *default_allowed = 1;
+    }
+    if (hDoc == NULL || event_type == NULL ||
+            (strcmp(event_type, "keydown") != 0 &&
+            strcmp(event_type, "keyup") != 0) ||
+            (bubbles != 0 && bubbles != 1) ||
+            (cancelable != 0 && cancelable != 1) ||
+            data == NULL || data->struct_size < sizeof(*data) ||
+            data->key == NULL || data->key[0] == '\0') {
+        return -1;
+    }
+    doc = (dom_document *) hDoc;
+    target = NULL;
+    override_id = NULL;
+    pcore_interaction_snapshot(doc, &target, NULL, NULL);
+    if (target != NULL) {
+        target = dom_node_ref(target);
+    }
+    if (target == NULL) {
+        target = pcore_event_find_body_node(doc);
+        if (target != NULL) {
+            override_id = PCORE_DOCUMENT_BODY_TOKEN;
+        }
+    }
+    if (target == NULL) {
+        root = NULL;
+        if (dom_document_get_document_element(doc, &root) == DOM_NO_ERR &&
+                root != NULL) {
+            target = (dom_node *) root;
+            override_id = PCORE_DOCUMENT_ELEMENT_TOKEN;
+        }
+    }
+    if (target == NULL) {
+        target = dom_node_ref((dom_node *) doc);
+    }
+    if (target == NULL) {
+        return 0;
+    }
+    legacy.key = data->key;
+    legacy.key_code = data->key_code;
+    legacy.char_code = data->char_code;
+    legacy.repeat = data->repeat;
+    legacy.shift = data->shift;
+    legacy.ctrl = data->ctrl;
+    legacy.alt = data->alt;
+    event_state = pcore_event_state_get(doc, 0);
+    result = pcore_event_dispatch_node_with_target_id(target, override_id,
+            event_type, bubbles, cancelable, event_state, &legacy, NULL,
+            data->is_composing, default_allowed);
+    dom_node_unref(target);
+    return result < 0 ? -1 : 1;
+}
+
+PCORE_API int PCore_EventGetCurrentPointerData(HANDLE hDoc,
+        PCorePointerEventData *out_data)
+{
+    pcore_event_state *state;
+    unsigned long caller_size;
+
+    if (hDoc == NULL || out_data == NULL ||
+            out_data->struct_size < sizeof(*out_data)) {
+        return -1;
+    }
+    state = pcore_event_state_get((dom_document *) hDoc, 0);
+    if (state == NULL || state->pointer_data == NULL) {
+        return 0;
+    }
+    caller_size = out_data->struct_size;
+    memcpy(out_data, state->pointer_data, sizeof(*out_data));
+    out_data->struct_size = caller_size;
+    return 1;
+}
+
+PCORE_API int PCore_EventDispatchPointerAt(HANDLE hDoc, int x, int y,
+        const char *event_type, int bubbles, int cancelable,
+        const PCorePointerEventData *data, int *default_allowed)
+{
+    dom_document *doc;
+    pcore_render *render_state;
+    pcore_event_state *event_state;
+    struct box *box;
+    dom_node_type node_type;
+    dom_node *target;
+    dom_element *root;
+    const char *override_id;
+    const PCorePointerEventData *previous_pointer_data;
+    int result;
+
+    if (default_allowed != NULL) {
+        *default_allowed = 1;
+    }
+    if (hDoc == NULL || event_type == NULL ||
+            (strcmp(event_type, "pointerdown") != 0 &&
+            strcmp(event_type, "pointermove") != 0 &&
+            strcmp(event_type, "pointerup") != 0 &&
+            strcmp(event_type, "pointercancel") != 0 &&
+            strcmp(event_type, "contextmenu") != 0) ||
+            (bubbles != 0 && bubbles != 1) ||
+            (cancelable != 0 && cancelable != 1) ||
+            data == NULL || data->struct_size < sizeof(*data) ||
+            data->pointer_type == NULL ||
+            (strcmp(data->pointer_type, "mouse") != 0 &&
+            strcmp(data->pointer_type, "touch") != 0)) {
+        return -1;
+    }
+    doc = (dom_document *) hDoc;
+    render_state = pcore_get_render(doc);
+    target = NULL;
+    override_id = NULL;
+    if (render_state != NULL) {
+        target = pcore_image_map_area_at(render_state, doc, x, y);
+        if (target == NULL) {
+            box = pcore_hit(render_state->root_box, x, y);
+            while (box != NULL) {
+                if (box->node != NULL &&
+                        dom_node_get_node_type(box->node, &node_type) ==
+                        DOM_NO_ERR && node_type == DOM_ELEMENT_NODE) {
+                    target = dom_node_ref(box->node);
+                    break;
+                }
+                box = box->parent;
+            }
+        }
+    }
+    if (target == NULL) {
+        target = pcore_event_find_body_node(doc);
+        if (target != NULL) {
+            override_id = PCORE_DOCUMENT_BODY_TOKEN;
+        }
+    }
+    if (target == NULL) {
+        root = NULL;
+        if (dom_document_get_document_element(doc, &root) == DOM_NO_ERR &&
+                root != NULL) {
+            target = (dom_node *) root;
+            override_id = PCORE_DOCUMENT_ELEMENT_TOKEN;
+        }
+    }
+    if (target == NULL) {
+        target = dom_node_ref((dom_node *) doc);
+    }
+    if (target == NULL) {
+        return 0;
+    }
+    event_state = pcore_event_state_get(doc, 0);
+    previous_pointer_data = NULL;
+    if (event_state != NULL) {
+        previous_pointer_data = event_state->pointer_data;
+        event_state->pointer_data = data;
+    }
+    result = pcore_event_dispatch_node_with_target_id(target, override_id,
+            event_type, bubbles, cancelable, event_state, NULL, NULL, 0,
+            default_allowed);
+    if (event_state != NULL) {
+        event_state->pointer_data = previous_pointer_data;
+    }
+    dom_node_unref(target);
+    return result < 0 ? -1 : 1;
 }
 
 PCORE_API int PCore_EventDispatchInputAt(HANDLE hDoc, int x, int y,

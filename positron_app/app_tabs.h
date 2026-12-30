@@ -27,6 +27,8 @@ typedef struct AppTab {
     DWORD address_end;
     int overflow_pointer;
     POINT overflow_pointer_point;
+    int script_pointer_captured;
+    POINT script_pointer_last;
     AppInputPointer page_pointer;
     HANDLE page_pointer_document;
     int page_pointer_scroll_x;

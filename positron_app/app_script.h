@@ -173,6 +173,15 @@ int AppScript_DispatchKeyEvent(AppScriptContext *context, int x, int y,
         const char *event_type, const char *key, unsigned int key_code,
         unsigned int char_code, int repeat, int shift, int ctrl, int alt,
         int is_composing, int *out_default_allowed);
+int AppScript_DispatchDocumentKeyEvent(AppScriptContext *context,
+        const char *event_type, const char *key, unsigned int key_code,
+        unsigned int char_code, int repeat, int shift, int ctrl, int alt,
+        int is_composing, int *out_default_allowed);
+int AppScript_DispatchPointerEvent(AppScriptContext *context, int doc_x,
+        int doc_y, const char *event_type, int client_x, int client_y,
+        int button, unsigned int buttons, int pointer_id,
+        const char *pointer_type, int shift, int ctrl, int alt,
+        int *out_default_allowed);
 int AppScript_DispatchFocusEvent(AppScriptContext *context, int x, int y,
         const char *event_type, int bubbles, int cancelable);
 int AppScript_DispatchClickEvent(AppScriptContext *context, int x, int y,
