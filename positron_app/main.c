@@ -95,6 +95,8 @@ static PositronAccelMode g_startup_accel_mode = POSITRON_ACCEL_MODE_AUTO;
 #define APP_WM_CONTROLS_REFRESH (WM_APP + 5)
 #define APP_WM_FILE_PICKER      (WM_APP + 6)
 #define APP_WM_DOWNLOAD_SAVE    (WM_APP + 7)
+#define APP_WM_SETTINGS_WAKE    (WM_APP + 8)
+#define APP_WM_RUNTIME_WAKE     (WM_APP + 9)
 #define APP_CONTROLS_REFRESH_FORM_RESET 1
 #define APP_SCRIPT_TIMER_ID     7
 #define APP_LOADING_TIMER_ID    8
@@ -110,6 +112,7 @@ static PositronAccelMode g_startup_accel_mode = POSITRON_ACCEL_MODE_AUTO;
 #define APP_NAV_SCRIPT_TIMER_BASE 0x10000UL
 #define APP_NAV_SCRIPT_INTERVAL_MS 1U
 #define APP_NAV_SCRIPT_SLICE_MS   32UL
+#define APP_NAV_SCRIPT_COLD_SLICE_MS 250UL
 #define APP_COMMAND_ARG_MAX     16384
 #define APP_STARTUP_SCRIPT_MAX_BYTES 8192
 #define APP_STARTUP_SELECTOR_MAX_BYTES 512
@@ -287,11 +290,16 @@ typedef struct AppInstanceGuard {
 static AppInstanceGuard g_instance_guard;
 static HANDLE g_script_warmup_thread;
 static LONG g_script_warmup_cancel;
+static char g_bootstrap_cache_path[APP_SETTINGS_PATH_MAX];
+static LONG g_bootstrap_cache_loaded;
+static LONG g_bootstrap_cache_saved;
 
 static void app_instance_apply_policy(AppInstanceGuard *guard,
         int allow_multi, int settings_ready);
 static void app_instance_release(AppInstanceGuard *guard);
 static int app_handle_instance_url(HWND hwnd, const COPYDATASTRUCT *cds);
+static void app_bootstrap_cache_try_load(void);
+static void app_bootstrap_cache_try_save(void);
 static void app_script_warmup_start(void);
 static void app_script_warmup_stop(void);
 
@@ -5026,7 +5034,10 @@ static int app_settings_start(HWND hwnd)
              g_startup_runtime_kind==APP_RUNTIME_INSTALL_DIRECTORY))) ?
             AppSettingsStore_CreateShared(dll,database,&g_settings_store) :
             AppSettingsStore_Create(dll, database, &g_settings_store);
-    if (rc == APP_SETTINGS_OK && !g_standalone_mode) g_downloads = AppDownloads_Create(g_settings_store);
+    if (rc == APP_SETTINGS_OK) {
+        AppSettingsStore_SetNotify(g_settings_store, hwnd, APP_WM_SETTINGS_WAKE);
+        if (!g_standalone_mode) g_downloads = AppDownloads_Create(g_settings_store);
+    }
     g_visits_enabled = rc == APP_SETTINGS_OK && !g_standalone_mode;
     if (rc != APP_SETTINGS_OK) KillTimer(hwnd, APP_SETTINGS_TIMER_ID);
 #ifdef _DEBUG
@@ -7508,12 +7519,15 @@ static void app_navigation_remove_retired(AppNavigationRequest *request)
     current->retired_next = NULL;
 }
 
-static int app_ui_input_pending(void)
+static int app_ui_input_pending_ex(int include_paint)
 {
     MSG peek_msg;
 
-    return PeekMessage(&peek_msg, NULL, WM_KEYFIRST, WM_KEYLAST, PM_NOREMOVE) ||
-            PeekMessage(&peek_msg, NULL, WM_LBUTTONDOWN, WM_LBUTTONUP, PM_NOREMOVE) ||
+    if (PeekMessage(&peek_msg, NULL, WM_KEYFIRST, WM_KEYLAST, PM_NOREMOVE) ||
+            PeekMessage(&peek_msg, NULL, WM_LBUTTONDOWN, WM_LBUTTONUP, PM_NOREMOVE)) {
+        return 1;
+    }
+    return include_paint &&
             PeekMessage(&peek_msg, NULL, WM_PAINT, WM_PAINT, PM_NOREMOVE);
 }
 
@@ -7696,6 +7710,16 @@ static int app_navigation_advance(HWND hwnd, AppNavigationRequest *request)
                         }
                     }
                     request->commit_stage = APP_NAV_COMMIT_SCRIPT_INIT;
+#ifdef _DEBUG
+                    if (g_script_debug_single_step) {
+                        return app_navigation_schedule_script(request) == 0 ? 0 : -1;
+                    }
+#endif
+                    /* Cold initial window has no prior page to keep responsive;
+                     * enter step 0 immediately instead of waiting a timer tick. */
+                    if (g_document == NULL && !g_tabs_closing) {
+                        continue;
+                    }
                     return app_navigation_schedule_script(request) == 0 ? 0 : -1;
 #ifdef _DEBUG
                 } else {
@@ -7712,6 +7736,9 @@ static int app_navigation_advance(HWND hwnd, AppNavigationRequest *request)
         if (request->commit_stage == APP_NAV_COMMIT_SCRIPT_INIT ||
                 request->commit_stage == APP_NAV_COMMIT_SCRIPT_EXECUTE) {
             DWORD slice_started = GetTickCount();
+            DWORD slice_budget = (g_document == NULL && !g_tabs_closing) ?
+                    APP_NAV_SCRIPT_COLD_SLICE_MS : APP_NAV_SCRIPT_SLICE_MS;
+            int include_paint = (g_document != NULL);
             int single_step = 0;
 #ifdef _DEBUG
             single_step = g_script_debug_single_step;
@@ -7753,12 +7780,13 @@ static int app_navigation_advance(HWND hwnd, AppNavigationRequest *request)
                 }
                 if (result > 0) {
                     if (request->commit_stage == APP_NAV_COMMIT_SCRIPT_INIT) {
+                        app_bootstrap_cache_try_save();
                         request->commit_stage = APP_NAV_COMMIT_SCRIPT_EXECUTE;
                         if (single_step) {
                             return app_navigation_schedule_script(request) == 0 ? 0 : -1;
                         }
-                        if ((DWORD) (GetTickCount() - slice_started) >= APP_NAV_SCRIPT_SLICE_MS ||
-                                app_ui_input_pending()) {
+                        if ((DWORD) (GetTickCount() - slice_started) >= slice_budget ||
+                                app_ui_input_pending_ex(include_paint)) {
                             return app_navigation_schedule_script(request) == 0 ? 0 : -1;
                         }
                         continue;
@@ -7770,8 +7798,8 @@ static int app_navigation_advance(HWND hwnd, AppNavigationRequest *request)
                     break;
                 }
                 if (single_step ||
-                        (DWORD) (GetTickCount() - slice_started) >= APP_NAV_SCRIPT_SLICE_MS ||
-                        app_ui_input_pending()) {
+                        (DWORD) (GetTickCount() - slice_started) >= slice_budget ||
+                        app_ui_input_pending_ex(include_paint)) {
                     return app_navigation_schedule_script(request) == 0 ? 0 : -1;
                 }
             }
@@ -8449,6 +8477,7 @@ static int app_load_page_from(HWND hwnd, const char *url, int history_mode,
             g_runtime_app=AppRuntimeApp_StartKind(APP_RUNTIME_INSTALLED,
                     g_tab->installed.rows[i].id,g_settings_store);
             if (!g_runtime_app) { KillTimer(g_window,APP_RUNTIME_TIMER_ID); return 0; }
+            AppRuntimeApp_SetNotify(g_runtime_app, g_window, APP_WM_RUNTIME_WAKE);
             g_apps_open_tab=g_app.tab_id;
             g_apps_open_document=g_document;
             return 1;
@@ -11978,6 +12007,14 @@ static LRESULT CALLBACK app_window_proc(HWND hwnd, UINT message,
             }
         }
         return 0;
+    case APP_WM_SETTINGS_WAKE:
+        app_settings_tick(hwnd);
+        return 0;
+    case APP_WM_RUNTIME_WAKE:
+        if (g_apps_open_tab) {
+            SendMessageW(hwnd, WM_TIMER, APP_RUNTIME_TIMER_ID, 0);
+        }
+        return 0;
     case WM_TIMER:
         if (wparam == APP_BACK_HINT_TIMER_ID) {
             KillTimer(hwnd, APP_BACK_HINT_TIMER_ID);
@@ -13596,6 +13633,7 @@ static int app_handle_instance_app(HWND hwnd,const COPYDATASTRUCT *cds)
     if(!SetTimer(hwnd,APP_RUNTIME_TIMER_ID,100,NULL)) return 0;
     g_runtime_app=AppRuntimeApp_StartKind(APP_RUNTIME_INSTALLED,id,g_settings_store);
     if(!g_runtime_app) { KillTimer(hwnd,APP_RUNTIME_TIMER_ID); return 0; }
+    AppRuntimeApp_SetNotify(g_runtime_app, hwnd, APP_WM_RUNTIME_WAKE);
     g_apps_open_tab=g_app.tab_id; g_apps_open_document=g_document;
     return 1;
 }
@@ -13637,6 +13675,52 @@ static int app_handle_instance_url(HWND hwnd, const COPYDATASTRUCT *cds)
     return 1;
 }
 
+static void app_bootstrap_cache_init_path(void)
+{
+    WCHAR exe[MAX_PATH];
+    WCHAR *slash;
+    DWORD count;
+    size_t dir_len;
+
+    if (g_bootstrap_cache_path[0] != '\0') return;
+    count = GetModuleFileNameW(NULL, exe, MAX_PATH);
+    if (!count || count >= MAX_PATH) return;
+    slash = wcsrchr(exe, L'\\');
+    if (slash == NULL) return;
+    dir_len = (size_t) (slash - exe) + 1U;
+    if (dir_len + 24U >= MAX_PATH) return;
+    wcscpy(exe + dir_len, L"positron_bootstrap.pbc");
+    if (!WideCharToMultiByte(CP_UTF8, 0, exe, -1, g_bootstrap_cache_path,
+            sizeof(g_bootstrap_cache_path), NULL, NULL)) {
+        g_bootstrap_cache_path[0] = '\0';
+    }
+}
+
+static void app_bootstrap_cache_try_load(void)
+{
+    app_bootstrap_cache_init_path();
+    if (g_bootstrap_cache_path[0] == '\0') return;
+    if (PBrowser_LoadBootstrapCache(g_bootstrap_cache_path) == PBROWSER_OK) {
+        InterlockedExchange(&g_bootstrap_cache_loaded, 1);
+    }
+}
+
+static void app_bootstrap_cache_try_save(void)
+{
+    if (InterlockedCompareExchange(&g_bootstrap_cache_loaded, 0, 0) != 0) return;
+    if (InterlockedCompareExchange(&g_bootstrap_cache_saved, 1, 0) != 0) return;
+    app_bootstrap_cache_init_path();
+    if (g_bootstrap_cache_path[0] == '\0') {
+        InterlockedExchange(&g_bootstrap_cache_saved, 0);
+        return;
+    }
+    if (PBrowser_SaveBootstrapCache(g_bootstrap_cache_path) == PBROWSER_OK) {
+        InterlockedExchange(&g_bootstrap_cache_loaded, 1);
+    } else {
+        InterlockedExchange(&g_bootstrap_cache_saved, 0);
+    }
+}
+
 static int app_script_warmup_should_cancel(void *pw)
 {
     (void) pw;
@@ -13647,8 +13731,10 @@ static DWORD WINAPI app_script_warmup_proc(LPVOID parameter)
 {
     (void) parameter;
     app_worker_probe_stack_step(12);
-    (void) PBrowser_WarmupScriptBootstrap(app_script_warmup_should_cancel,
-            NULL);
+    if (PBrowser_WarmupScriptBootstrap(app_script_warmup_should_cancel,
+            NULL) == PBROWSER_OK) {
+        app_bootstrap_cache_try_save();
+    }
     return 0;
 }
 
@@ -13807,6 +13893,7 @@ static int app_start_runtime(HWND hwnd, char *url, int capacity)
     tab_id = g_app.tab_id;
     if (!SetTimer(hwnd, APP_RUNTIME_TIMER_ID, 100, NULL)) return 0;
     g_runtime_app = AppRuntimeApp_StartKind(g_startup_runtime_kind,g_startup_app_directory,g_settings_store);
+    AppRuntimeApp_SetNotify(g_runtime_app, hwnd, APP_WM_RUNTIME_WAKE);
     app_set_status(APP_TEXT_STATUS_LOADING);
     while (AppRuntimeApp_State(g_runtime_app) == APP_RUNTIME_OPENING) {
         rc = GetMessage(&event, NULL, 0, 0);
@@ -14578,6 +14665,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous,
         return 1;
     }
     AppHostContext_SetCoreInitialized(&g_app, 1);
+    app_bootstrap_cache_try_load();
 #ifdef _DEBUG
     if (startup_ui_selftest == 2) {
         result = app_history_debug_check(1);
@@ -14860,7 +14948,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous,
         SetTimer(hwnd, APP_HEADLESS_TIMER_ID, (UINT) g_headless_timeout_ms,
                 NULL);
     }
-    if (g_settings_values.javascript_enabled) {
+    if (!g_headless_mode && g_settings_values.javascript_enabled &&
+            !InterlockedCompareExchange(&g_bootstrap_cache_loaded, 0, 0) &&
+            !g_standalone_mode && !g_startup_app_directory[0]) {
         app_script_warmup_start();
     }
     result = app_load_page_from(hwnd, initial_url,

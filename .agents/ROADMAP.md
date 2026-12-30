@@ -233,7 +233,7 @@ Browser 的默认页面 JS 预算维持 `1.5 MiB`，应用级/上限已借 `0x42
 
 #### Script. 编译热点与单次长调用
 
-**状态：有界初始化（Begin/Step/Cancel）、EXE 分批调度与进程内精确匹配可信字节码缓存（48 项 / 1.5 MiB 硬上限，零新 ABI）均已通过双配置设备门；冷启动大脚本单次编译仍为剩余取舍项。** 实机 `TEST 1388` 复测显示热命中使 31 阶段 Browser bootstrap 耗时在 Release 从 3034→528 ms（最大单步 422→81 ms）、Debug 从 9331→1326 ms（最大单步 1279→242 ms）；Debug 冷启动 `TEST 203`（首步 1221 ms）与 profile2 冷 jQuery（4087 ms）仍诚实保留，不放宽预算。测量基线见 [脚本阻塞审查](../docs/history/SCRIPT_BLOCKING_REVIEW.md)。
+**状态：有界初始化（Begin/Step/Cancel）、EXE 分批调度、进程内精确匹配可信字节码缓存（64 项 / 2 MiB 硬上限）与仅限内置 `P_BROWSER_BOOTSTRAP_STAGES` 的只读持久化缓存（`PScript_LoadStaticCache`/`SaveStaticCache` + `PBrowser_LoadBootstrapCache`/`SaveBootstrapCache`，PA690 实机冷进程 2048 `t_script_init_ms 2774→253 ms`、`t_total_ms 3523→845 ms`、常态零写入）均已通过设备门；大体积外部作者脚本的首次冷编译仍为剩余取舍项。** 实机 `TEST 1388` 复测显示热命中使 31 阶段 Browser bootstrap 耗时在 Release 从 3034→528 ms（最大单步 422→81 ms）、Debug 从 9331→1326 ms（最大单步 1279→242 ms）；Debug 冷启动 `TEST 203`（首步 1221 ms）与 profile2 冷 jQuery（4087 ms）仍诚实保留，不放宽预算。测量基线见 [脚本阻塞审查](../docs/history/SCRIPT_BLOCKING_REVIEW.md)。
 
 - **Owner：** Browser 拥有初始化阶段、session 可用性和任务顺序；Script 拥有求值、编译、内部可信字节码缓存、GC、timeout 和固定 heap；EXE 只拥有 WM 调度与调用策略，不在 DLL 内运行消息泵。
 - **后续取舍：** 若真实站点冷启动首次加载大脚本仍阻塞体验，再另行设计“独立 compiler context”的线程/所有权/预算 ABI 合同或 task checkpoint 原子 drain；不公开任意外部 bytecode 输入，不移动 live session/Core 到 worker，不把 timeout 后重跑当 continuation。

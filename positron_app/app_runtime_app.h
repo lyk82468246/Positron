@@ -13,6 +13,7 @@ typedef struct AppRuntimePage AppRuntimePage;
 
 AppRuntimeApp *AppRuntimeApp_Start(const char *directory);
 AppRuntimeApp *AppRuntimeApp_StartKind(int kind,const char *target,AppSettingsStore *store);
+void AppRuntimeApp_SetNotify(AppRuntimeApp *app, HWND hwnd, UINT message);
 int AppRuntimeApp_InstallationAction(AppRuntimeApp *app);
 unsigned long AppRuntimeApp_CurrentVersion(AppRuntimeApp *app);
 int AppRuntimeApp_ApproveInstallation(AppRuntimeApp *app);

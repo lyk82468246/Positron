@@ -40,6 +40,8 @@ struct AppRuntimeApp {
     HANDLE wake;
     HANDLE complete;
     CRITICAL_SECTION serial;
+    HWND notify_hwnd;
+    UINT notify_message;
     LONG stopping;
     LONG reading;
     LONG grant_requested;
@@ -74,6 +76,21 @@ struct AppRuntimeApp {
     /* Four host bindings; Runtime owns all request/result queue semantics. */
     AppRuntimePage pages[PRUNTIME_SERVICE_MAX_QUEUES];
 };
+
+static void app_runtime_app_notify(AppRuntimeApp *app)
+{
+    HWND hwnd;
+    UINT msg;
+
+    if (app == NULL) return;
+    EnterCriticalSection(&app->serial);
+    hwnd = app->notify_hwnd;
+    msg = app->notify_message;
+    LeaveCriticalSection(&app->serial);
+    if (hwnd != NULL && msg != 0) {
+        (void) PostMessageW(hwnd, msg, 0, 0);
+    }
+}
 
 static int app_runtime_app_cancelled(void *parameter)
 {
@@ -198,9 +215,11 @@ static DWORD WINAPI app_runtime_app_worker(void *parameter)
         (void)PRuntime_StorageClose(&storage);
         AppRuntimeInstall_Close(&installed);
         InterlockedExchange(&app->state, APP_RUNTIME_FAILED);
+        app_runtime_app_notify(app);
         return 0;
     }
     InterlockedExchange(&app->state,installed && !app->installation_action ? APP_RUNTIME_READY : APP_RUNTIME_OPEN);
+    app_runtime_app_notify(app);
     for (;;) {
         /* ProcessOne self-wakes after progress: coalesced submissions drain
          * without an idle timer, while each pass also services resource I/O. */
@@ -221,10 +240,12 @@ static DWORD WINAPI app_runtime_app_worker(void *parameter)
                 }
                 app->result=rc;
                 InterlockedExchange(&app->state,rc==PRUNTIME_OK ? APP_RUNTIME_READY : APP_RUNTIME_FAILED);
+                app_runtime_app_notify(app);
             } else {
             if (!(app->info.requested_permissions & PRUNTIME_PERMISSION_SQL)) {
                 app->granted_permissions = app->info.requested_permissions;
                 InterlockedExchange(&app->state, APP_RUNTIME_READY);
+                app_runtime_app_notify(app);
             } else {
             memset(&storage_options, 0, sizeof(storage_options));
             storage_options.size = sizeof(storage_options);
@@ -253,6 +274,7 @@ static DWORD WINAPI app_runtime_app_worker(void *parameter)
             if (rc == PRUNTIME_OK) app->granted_permissions = app->info.requested_permissions;
             InterlockedExchange(&app->state, rc == PRUNTIME_OK ?
                     APP_RUNTIME_READY : APP_RUNTIME_FAILED);
+            app_runtime_app_notify(app);
             }
             }
         }
@@ -352,6 +374,22 @@ AppRuntimeApp *AppRuntimeApp_StartKind(int kind,const char *directory,AppSetting
         return NULL;
     }
     return app;
+}
+
+void AppRuntimeApp_SetNotify(AppRuntimeApp *app, HWND hwnd, UINT message)
+{
+    LONG state;
+
+    if (app == NULL || app->ui_thread != GetCurrentThreadId()) return;
+    EnterCriticalSection(&app->serial);
+    app->notify_hwnd = hwnd;
+    app->notify_message = message;
+    LeaveCriticalSection(&app->serial);
+    state = InterlockedCompareExchange(&app->state, 0, 0);
+    if (state != APP_RUNTIME_OPENING && state != APP_RUNTIME_STORAGE_OPENING &&
+            hwnd != NULL && message != 0) {
+        (void) PostMessageW(hwnd, message, 0, 0);
+    }
 }
 
 int AppRuntimeApp_State(AppRuntimeApp *app)

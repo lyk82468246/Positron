@@ -229,6 +229,8 @@ generation 不匹配、错误 size/version 或错误线程拒绝且不推进状�
 
 所有操作在创建线程执行。正在 Step/callback 中的 Cancel、Step 和查询拒绝，Destroy 无操作；宿主必须等调用返回，再于空闲边界真正销毁。旧页由独立 session 保留，不对失败候选派发页面 teardown；宿主 callback 自己造成的副作用不属于 DLL 可回滚状态。单个作者脚本、微任务和引擎 timeout 没有获得 continuation 或任意抢占能力。
 
+跨进程冷启动可搭配 `PBrowser_LoadBootstrapCache(path)` / `PBrowser_SaveBootstrapCache(path)` 与 `PBrowser_WarmupScriptBootstrap()`：二者仅绑定编译期内嵌的 `P_BROWSER_BOOTSTRAP_STAGES` 源码表并委托 `positron_script.dll` 完成 ABI/架构/逐阶段哈希与完整性校验，加载为纯只读，任何不匹配均回退常规编译。
+
 ## Bootstrap 耗时诊断
 
 宿主可在初始化开始前，对 `PBrowser_ScriptSessionRuntime(session)` 返回的借用 Script handle 调用 `PScript_SetPerformanceEnabled(..., 1)`；不要单独销毁该 runtime。`PBrowser_ScriptSessionEvaluateBootstrap()` 返回后，在空闲边界调用 `PBrowser_ScriptSessionGetBootstrapPerformanceInfo()`，调用方必须初始化结构的 `size` 和 `PBROWSER_SCRIPT_BOOTSTRAP_PERFORMANCE_VERSION`。

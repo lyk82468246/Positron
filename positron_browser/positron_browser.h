@@ -2799,6 +2799,11 @@ typedef int (*PBrowserWarmupCancelFn)(void *pw);
  * executing them. Safe to invoke on a background worker thread. */
 PBROWSER_API int PBrowser_WarmupScriptBootstrap(
         PBrowserWarmupCancelFn should_cancel, void *pw);
+/* Load/save positron_script.dll's verified read-only bytecode cache for the
+ * compiled-in P_BROWSER_BOOTSTRAP_STAGES table.  Load is strictly read-only
+ * and fails closed on any ABI/Duktape/source/integrity mismatch. */
+PBROWSER_API int PBrowser_LoadBootstrapCache(const char *path_utf8);
+PBROWSER_API int PBrowser_SaveBootstrapCache(const char *path_utf8);
 PBROWSER_API int PBrowser_ScriptSessionRegisterJsonFunction(HANDLE hSession,
         const char *name, PBrowserScriptJsonFunctionFn fn, void *pw);
 PBROWSER_API int PBrowser_ScriptSessionUnregisterJsonFunction(HANDLE hSession,

@@ -20499,3 +20499,42 @@ PBROWSER_API int PBrowser_WarmupScriptBootstrap(
     PScript_Destroy(script);
     return PBROWSER_OK;
 }
+
+
+PBROWSER_API int PBrowser_LoadBootstrapCache(const char *path_utf8)
+{
+    const char *sources[sizeof(P_BROWSER_BOOTSTRAP_STAGES) /
+            sizeof(P_BROWSER_BOOTSTRAP_STAGES[0])];
+    size_t i;
+    size_t count;
+
+    if (path_utf8 == NULL || path_utf8[0] == '\0') {
+        return PBROWSER_ERROR_ARGUMENT;
+    }
+    count = sizeof(P_BROWSER_BOOTSTRAP_STAGES) /
+            sizeof(P_BROWSER_BOOTSTRAP_STAGES[0]);
+    for (i = 0; i < count; i++) {
+        sources[i] = P_BROWSER_BOOTSTRAP_STAGES[i].source;
+    }
+    return PScript_LoadStaticCache(path_utf8, sources, (int) count) ==
+            PSCRIPT_OK ? PBROWSER_OK : PBROWSER_ERROR_STATE;
+}
+
+PBROWSER_API int PBrowser_SaveBootstrapCache(const char *path_utf8)
+{
+    const char *sources[sizeof(P_BROWSER_BOOTSTRAP_STAGES) /
+            sizeof(P_BROWSER_BOOTSTRAP_STAGES[0])];
+    size_t i;
+    size_t count;
+
+    if (path_utf8 == NULL || path_utf8[0] == '\0') {
+        return PBROWSER_ERROR_ARGUMENT;
+    }
+    count = sizeof(P_BROWSER_BOOTSTRAP_STAGES) /
+            sizeof(P_BROWSER_BOOTSTRAP_STAGES[0]);
+    for (i = 0; i < count; i++) {
+        sources[i] = P_BROWSER_BOOTSTRAP_STAGES[i].source;
+    }
+    return PScript_SaveStaticCache(path_utf8, sources, (int) count) ==
+            PSCRIPT_OK ? PBROWSER_OK : PBROWSER_ERROR_STATE;
+}

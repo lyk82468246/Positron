@@ -133,6 +133,9 @@ int AppSettingsStore_Create(const WCHAR *dll_path, const char *database_path,
         AppSettingsStore **out_store);
 int AppSettingsStore_CreateShared(const WCHAR *dll_path, const char *database_path,
         AppSettingsStore **out_store);
+/* Optional UI wake notification posted after each worker completion so startup
+ * and DB callbacks wake immediately instead of waiting for a polling timer. */
+void AppSettingsStore_SetNotify(AppSettingsStore *store, HWND hwnd, UINT message);
 /* Short-lived read-only metadata lookup; never installation authority. */
 int AppSettingsStore_ProbeInstalledDirectory(const char *id,char *directory,unsigned int capacity);
 /* Both job and completion storage count toward the eight-request budget.

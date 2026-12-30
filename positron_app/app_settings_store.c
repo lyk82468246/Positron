@@ -50,6 +50,8 @@ struct AppSettingsStore {
     HANDLE worker;
     HANDLE wake;
     CRITICAL_SECTION lock;
+    HWND notify_hwnd;
+    UINT notify_message;
     int closing;
     int shared_access;
     unsigned long sequence;
@@ -1093,6 +1095,8 @@ static void app_settings_publish(AppSettingsStore *store,
         const AppSettingsResult *result)
 {
     int tail;
+    HWND notify_hwnd;
+    UINT notify_message;
 
     EnterCriticalSection(&store->lock);
     /* outstanding includes the executing job and unread completions: room
@@ -1100,7 +1104,12 @@ static void app_settings_publish(AppSettingsStore *store,
     tail = (store->result_head + store->result_count) % APP_SETTINGS_QUEUE_MAX;
     store->results[tail] = *result;
     store->result_count++;
+    notify_hwnd = store->notify_hwnd;
+    notify_message = store->notify_message;
     LeaveCriticalSection(&store->lock);
+    if (notify_hwnd != NULL && notify_message != 0) {
+        (void) PostMessageW(notify_hwnd, notify_message, 0, 0);
+    }
 }
 
 /* App-level owner lease, distinct from SQLite's transaction locks. Recovery
@@ -1273,6 +1282,21 @@ int AppSettingsStore_Create(const WCHAR *dll,const char *path,AppSettingsStore *
 { return app_settings_create(dll,path,out,0); }
 int AppSettingsStore_CreateShared(const WCHAR *dll,const char *path,AppSettingsStore **out)
 { return app_settings_create(dll,path,out,1); }
+
+void AppSettingsStore_SetNotify(AppSettingsStore *store, HWND hwnd, UINT message)
+{
+    int pending;
+
+    if (!app_settings_owner(store)) return;
+    EnterCriticalSection(&store->lock);
+    store->notify_hwnd = hwnd;
+    store->notify_message = message;
+    pending = store->result_count > 0;
+    LeaveCriticalSection(&store->lock);
+    if (pending && hwnd != NULL && message != 0) {
+        (void) PostMessageW(hwnd, message, 0, 0);
+    }
+}
 
 int AppSettingsStore_ProbeInstalledDirectory(const char *id,char *directory,unsigned int capacity)
 {

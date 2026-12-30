@@ -1919,6 +1919,66 @@ BOOL test1388_script_bytecode_cache_contract(void (*progress)(const char *),
         sess2 = NULL;
     }
 
+    /* 6. Persistent static bootstrap bytecode cache: save, read-only load, and
+     * fail-closed rejection on 1-byte payload tamper or missing file. */
+    if (ok) {
+        WCHAR cache_w[MAX_PATH];
+        char cache_u8[MAX_PATH * 3];
+        HANDLE hf;
+        DWORD fsz;
+        unsigned char *fbuf;
+        DWORD got;
+        phase = "bootstrap-static-cache-roundtrip";
+#ifdef _WIN32_WCE
+        _snwprintf(cache_w, MAX_PATH - 1, L"\\Temp\\positron-test1388-%lu.pbc",
+                (unsigned long) GetCurrentProcessId());
+#else
+        {
+            DWORD tlen = GetTempPathW(MAX_PATH - 40, cache_w);
+            if (tlen == 0 || tlen >= MAX_PATH - 40) {
+                wcscpy(cache_w, L".\\");
+            }
+            _snwprintf(cache_w + wcslen(cache_w),
+                    (size_t) (MAX_PATH - 1 - wcslen(cache_w)),
+                    L"positron-test1388-%lu.pbc",
+                    (unsigned long) GetCurrentProcessId());
+        }
+#endif
+        cache_w[MAX_PATH - 1] = L'\0';
+        ok = (WideCharToMultiByte(CP_UTF8, 0, cache_w, -1, cache_u8,
+                (int) sizeof(cache_u8), NULL, NULL) > 0);
+        if (ok) {
+            (void) DeleteFileW(cache_w);
+            ok = (PBrowser_LoadBootstrapCache(cache_u8) != PBROWSER_OK &&
+                    PBrowser_SaveBootstrapCache(cache_u8) == PBROWSER_OK &&
+                    PBrowser_LoadBootstrapCache(cache_u8) == PBROWSER_OK);
+        }
+        if (ok) {
+            phase = "bootstrap-static-cache-tamper-reject";
+            hf = CreateFileW(cache_w, GENERIC_READ | GENERIC_WRITE, 0, NULL,
+                    OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+            ok = (hf != INVALID_HANDLE_VALUE);
+            if (ok) {
+                fsz = GetFileSize(hf, NULL);
+                fbuf = (fsz > 128 && fsz < 2048UL * 1024UL) ?
+                        (unsigned char *) malloc(fsz) : NULL;
+                got = 0;
+                ok = (fbuf != NULL &&
+                        ReadFile(hf, fbuf, fsz, &got, NULL) && got == fsz);
+                if (ok) {
+                    fbuf[fsz - 1] ^= 0x5AU;
+                    SetFilePointer(hf, 0, NULL, FILE_BEGIN);
+                    got = 0;
+                    ok = (WriteFile(hf, fbuf, fsz, &got, NULL) && got == fsz);
+                }
+                free(fbuf);
+                CloseHandle(hf);
+            }
+            ok = ok && (PBrowser_LoadBootstrapCache(cache_u8) != PBROWSER_OK);
+        }
+        (void) DeleteFileW(cache_w);
+    }
+
     if (ctx_a != NULL) PScript_Destroy(ctx_a);
     if (ctx_b != NULL) PScript_Destroy(ctx_b);
     if (ctx_tight != NULL) PScript_Destroy(ctx_tight);

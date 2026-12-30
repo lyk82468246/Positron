@@ -86,6 +86,16 @@ PSCRIPT_API int PScript_Evaluate(HANDLE hScript, const char *source,
 PSCRIPT_API int PScript_PrecompileToCache(HANDLE hScript, const char *source,
         int source_len);
 
+/* Persist and restore the DLL's trusted bytecode cache exclusively for a
+ * fixed caller-supplied table of static UTF-8 sources (e.g. built-in Browser
+ * bootstrap stages).  Files bind ABI/Duktape/architecture metadata, exact
+ * source lengths/hashes, and a 128-bit payload integrity digest; any mismatch
+ * fails closed without modifying the in-process cache.  Load is read-only. */
+PSCRIPT_API int PScript_LoadStaticCache(const char *path_utf8,
+        const char *const *sources, int source_count);
+PSCRIPT_API int PScript_SaveStaticCache(const char *path_utf8,
+        const char *const *sources, int source_count);
+
 /* Run a full Duktape collection and compact the heap. This is a synchronous
  * maintenance boundary for long-lived embedders that evaluate many small
  * programs; it does not change globals or module state. */

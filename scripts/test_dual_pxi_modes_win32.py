@@ -318,13 +318,17 @@ def run(configuration):
                 verify_icon_dll(folder / 'icons' / (STANDALONE + '.dll'))
             print('PASS standalone ' + args[0] + ': concurrent PID, chrome/title/icon, action/items/right/disabled, listener replacement, schema, popup ownership, duplicate activation')
         # Same-version overwrite install must succeed, advance revision, and refresh icon DLL.
+        pbc = folder / 'positron_bootstrap.pbc'
+        assert pbc.is_file() and pbc.stat().st_size > 1024, 'Missing bootstrap bytecode cache: ' + str(pbc)
+        pbc_stat_before = (pbc.stat().st_mtime_ns, pbc.stat().st_size)
         reinstall = launch(folder, ['--install', str(standalone_pxi)])
         live.append(reinstall)
         wait_ready(server, reinstall, True)
         verify_icon_dll(folder / 'icons' / (STANDALONE + '.dll'))
         native.close(reinstall)
         live.remove(reinstall)
-        print('PASS standalone same-version overwrite --install: revision advanced, icon DLL refreshed')
+        assert (pbc.stat().st_mtime_ns, pbc.stat().st_size) == pbc_stat_before, 'Bootstrap cache must stay read-only after creation'
+        print('PASS standalone same-version overwrite --install: revision advanced, icon DLL refreshed, bootstrap cache read-only')
         # Headless is the existing single-instance exemption for an installation
         # worker. It still uses the real native approval/Runtime/DB path and
         # exits normally; the interactive primary remains alive throughout.

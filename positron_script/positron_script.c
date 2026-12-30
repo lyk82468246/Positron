@@ -1495,6 +1495,384 @@ PSCRIPT_API int PScript_PrecompileToCache(HANDLE hScript, const char *source,
     return PSCRIPT_OK;
 }
 
+#define PSCRIPT_BC_FILE_MAGIC       0x43425350UL /* "PSBC" */
+#define PSCRIPT_BC_FILE_FORMAT_VER  1UL
+#define PSCRIPT_BC_FILE_HEADER_SIZE 64UL
+#define PSCRIPT_BC_FILE_ENTRY_SIZE  24UL
+
+static unsigned long pscript_bc_arch_flags(void)
+{
+    unsigned long flags = 0;
+#ifdef _WIN32_WCE
+    flags |= 1UL;
+#endif
+#ifdef _DEBUG
+    flags |= 2UL;
+#endif
+    flags |= ((unsigned long) sizeof(void *) & 0x3FUL) << 2;
+    flags |= ((unsigned long) sizeof(double) & 0xFFUL) << 8;
+    return flags;
+}
+
+static void pscript_bc_put32(unsigned char *p, unsigned long v)
+{
+    p[0] = (unsigned char) (v & 0xFFUL);
+    p[1] = (unsigned char) ((v >> 8) & 0xFFUL);
+    p[2] = (unsigned char) ((v >> 16) & 0xFFUL);
+    p[3] = (unsigned char) ((v >> 24) & 0xFFUL);
+}
+
+static unsigned long pscript_bc_get32(const unsigned char *p)
+{
+    return (unsigned long) p[0] |
+            ((unsigned long) p[1] << 8) |
+            ((unsigned long) p[2] << 16) |
+            ((unsigned long) p[3] << 24);
+}
+
+static int pscript_bc_utf8_to_wide(const char *path_utf8, WCHAR *out,
+        int out_cap)
+{
+    int n;
+
+    if (path_utf8 == NULL || path_utf8[0] == '\0' || out == NULL || out_cap < 2) {
+        return 0;
+    }
+    n = MultiByteToWideChar(CP_UTF8, 0, path_utf8, -1, out, out_cap);
+    return (n > 1 && n <= out_cap) ? n : 0;
+}
+
+PSCRIPT_API int PScript_SaveStaticCache(const char *path_utf8,
+        const char *const *sources, int source_count)
+{
+    WCHAR wide_path[MAX_PATH];
+    WCHAR tmp_path[MAX_PATH];
+    unsigned long *src_lens = NULL;
+    unsigned long *src_hashes = NULL;
+    unsigned long *bc_lens = NULL;
+    unsigned char **bc_ptrs = NULL;
+    unsigned long total_payload = 0;
+    unsigned long cached_count = 0;
+    unsigned long file_size;
+    unsigned char *file_buf = NULL;
+    unsigned char *table_p;
+    unsigned char *payload_p;
+    unsigned long integrity[4];
+    HANDLE file = INVALID_HANDLE_VALUE;
+    DWORD written = 0;
+    int wide_len;
+    int i;
+    int rc = PSCRIPT_ERROR_EVALUATION;
+
+    if (!g_bc_lock_ready || sources == NULL || source_count <= 0 ||
+            source_count > PSCRIPT_BC_MAX_ENTRIES) {
+        return PSCRIPT_ERROR_ARGUMENT;
+    }
+    wide_len = pscript_bc_utf8_to_wide(path_utf8, wide_path, MAX_PATH);
+    if (wide_len <= 0 || wide_len + 4 >= MAX_PATH) {
+        return PSCRIPT_ERROR_ARGUMENT;
+    }
+    wcscpy(tmp_path, wide_path);
+    wcscat(tmp_path, L".tmp");
+
+    src_lens = (unsigned long *) calloc((size_t) source_count, sizeof(unsigned long));
+    src_hashes = (unsigned long *) calloc((size_t) source_count * 4U, sizeof(unsigned long));
+    bc_lens = (unsigned long *) calloc((size_t) source_count, sizeof(unsigned long));
+    bc_ptrs = (unsigned char **) calloc((size_t) source_count, sizeof(unsigned char *));
+    if (src_lens == NULL || src_hashes == NULL || bc_lens == NULL || bc_ptrs == NULL) {
+        rc = PSCRIPT_ERROR_MEMORY_LIMIT;
+        goto cleanup;
+    }
+
+    for (i = 0; i < source_count; i++) {
+        size_t len;
+        unsigned long hash[4];
+
+        if (sources[i] == NULL) {
+            continue;
+        }
+        len = strlen(sources[i]);
+        if (len > PSCRIPT_MAX_SOURCE_BYTES) {
+            rc = PSCRIPT_ERROR_SOURCE_TOO_LARGE;
+            goto cleanup;
+        }
+        pscript_bc_hash(sources[i], len, hash);
+        src_lens[i] = (unsigned long) len;
+        src_hashes[i * 4 + 0] = hash[0];
+        src_hashes[i * 4 + 1] = hash[1];
+        src_hashes[i * 4 + 2] = hash[2];
+        src_hashes[i * 4 + 3] = hash[3];
+        if (len >= PSCRIPT_BC_MIN_SOURCE_BYTES) {
+            pscript_bc_entry *entry;
+            unsigned char *copy;
+
+            entry = pscript_bc_acquire(sources[i], len, hash);
+            if (entry == NULL) {
+                /* Conditional bootstrap stages may be skipped by a session;
+                 * record source hash with bc_len=0 and save compiled stages. */
+                continue;
+            }
+            if (entry->bytecode == NULL || entry->bytecode_len == 0 ||
+                    entry->bytecode_len > PSCRIPT_BC_MAX_ENTRY_BYTES ||
+                    entry->bytecode_len > PSCRIPT_BC_MAX_TOTAL_BYTES - total_payload) {
+                pscript_bc_release(entry);
+                rc = PSCRIPT_ERROR_MEMORY_LIMIT;
+                goto cleanup;
+            }
+            copy = (unsigned char *) malloc(entry->bytecode_len);
+            if (copy == NULL) {
+                pscript_bc_release(entry);
+                rc = PSCRIPT_ERROR_MEMORY_LIMIT;
+                goto cleanup;
+            }
+            memcpy(copy, entry->bytecode, entry->bytecode_len);
+            bc_ptrs[i] = copy;
+            bc_lens[i] = (unsigned long) entry->bytecode_len;
+            total_payload += (unsigned long) entry->bytecode_len;
+            cached_count++;
+            pscript_bc_release(entry);
+        }
+    }
+    if (cached_count == 0) {
+        rc = PSCRIPT_ERROR_EVALUATION;
+        goto cleanup;
+    }
+
+    file_size = PSCRIPT_BC_FILE_HEADER_SIZE +
+            (unsigned long) source_count * PSCRIPT_BC_FILE_ENTRY_SIZE +
+            total_payload;
+    if (file_size > PSCRIPT_BC_MAX_TOTAL_BYTES) {
+        rc = PSCRIPT_ERROR_MEMORY_LIMIT;
+        goto cleanup;
+    }
+    file_buf = (unsigned char *) calloc(1, (size_t) file_size);
+    if (file_buf == NULL) {
+        rc = PSCRIPT_ERROR_MEMORY_LIMIT;
+        goto cleanup;
+    }
+    pscript_bc_put32(file_buf + 0, PSCRIPT_BC_FILE_MAGIC);
+    pscript_bc_put32(file_buf + 4, PSCRIPT_BC_FILE_FORMAT_VER);
+    pscript_bc_put32(file_buf + 8, PSCRIPT_ABI_VERSION);
+    pscript_bc_put32(file_buf + 12, (unsigned long) DUK_VERSION);
+    pscript_bc_put32(file_buf + 16, pscript_bc_arch_flags());
+    pscript_bc_put32(file_buf + 20, (unsigned long) source_count);
+    pscript_bc_put32(file_buf + 24, total_payload);
+    pscript_bc_put32(file_buf + 28, cached_count);
+
+    table_p = file_buf + PSCRIPT_BC_FILE_HEADER_SIZE;
+    payload_p = table_p + (unsigned long) source_count * PSCRIPT_BC_FILE_ENTRY_SIZE;
+    for (i = 0; i < source_count; i++) {
+        unsigned char *e = table_p + (unsigned long) i * PSCRIPT_BC_FILE_ENTRY_SIZE;
+        pscript_bc_put32(e + 0, src_lens[i]);
+        pscript_bc_put32(e + 4, src_hashes[i * 4 + 0]);
+        pscript_bc_put32(e + 8, src_hashes[i * 4 + 1]);
+        pscript_bc_put32(e + 12, src_hashes[i * 4 + 2]);
+        pscript_bc_put32(e + 16, src_hashes[i * 4 + 3]);
+        pscript_bc_put32(e + 20, bc_lens[i]);
+        if (bc_lens[i] > 0 && bc_ptrs[i] != NULL) {
+            memcpy(payload_p, bc_ptrs[i], (size_t) bc_lens[i]);
+            payload_p += bc_lens[i];
+        }
+    }
+    /* Bytes [32..47] are zero; compute 128-bit digest over entire buffer. */
+    pscript_bc_hash((const char *) file_buf, (size_t) file_size, integrity);
+    pscript_bc_put32(file_buf + 32, integrity[0]);
+    pscript_bc_put32(file_buf + 36, integrity[1]);
+    pscript_bc_put32(file_buf + 40, integrity[2]);
+    pscript_bc_put32(file_buf + 44, integrity[3]);
+
+    file = CreateFileW(tmp_path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS,
+            FILE_ATTRIBUTE_NORMAL, NULL);
+    if (file == INVALID_HANDLE_VALUE) {
+        rc = PSCRIPT_ERROR_EVALUATION;
+        goto cleanup;
+    }
+    if (!WriteFile(file, file_buf, (DWORD) file_size, &written, NULL) ||
+            written != (DWORD) file_size) {
+        CloseHandle(file);
+        file = INVALID_HANDLE_VALUE;
+        (void) DeleteFileW(tmp_path);
+        rc = PSCRIPT_ERROR_EVALUATION;
+        goto cleanup;
+    }
+    (void) FlushFileBuffers(file);
+    CloseHandle(file);
+    file = INVALID_HANDLE_VALUE;
+    (void) DeleteFileW(wide_path);
+    if (!MoveFileW(tmp_path, wide_path)) {
+        (void) DeleteFileW(tmp_path);
+        rc = PSCRIPT_ERROR_EVALUATION;
+        goto cleanup;
+    }
+    rc = PSCRIPT_OK;
+
+cleanup:
+    if (file != INVALID_HANDLE_VALUE) {
+        CloseHandle(file);
+    }
+    free(file_buf);
+    if (bc_ptrs != NULL) {
+        for (i = 0; i < source_count; i++) {
+            free(bc_ptrs[i]);
+        }
+        free(bc_ptrs);
+    }
+    free(bc_lens);
+    free(src_hashes);
+    free(src_lens);
+    return rc;
+}
+
+PSCRIPT_API int PScript_LoadStaticCache(const char *path_utf8,
+        const char *const *sources, int source_count)
+{
+    WCHAR wide_path[MAX_PATH];
+    HANDLE file = INVALID_HANDLE_VALUE;
+    DWORD file_size;
+    DWORD high_size = 0;
+    DWORD got = 0;
+    unsigned char *file_buf = NULL;
+    unsigned long stored_hash[4];
+    unsigned long computed_hash[4];
+    unsigned long entry_count;
+    unsigned long total_payload;
+    unsigned long cached_count;
+    unsigned long payload_sum = 0;
+    unsigned long expected_size;
+    const unsigned char *table_p;
+    const unsigned char *payload_p;
+    int i;
+    int rc = PSCRIPT_ERROR_EVALUATION;
+
+    if (!g_bc_lock_ready || sources == NULL || source_count <= 0 ||
+            source_count > PSCRIPT_BC_MAX_ENTRIES) {
+        return PSCRIPT_ERROR_ARGUMENT;
+    }
+    if (pscript_bc_utf8_to_wide(path_utf8, wide_path, MAX_PATH) <= 0) {
+        return PSCRIPT_ERROR_ARGUMENT;
+    }
+    file = CreateFileW(wide_path, GENERIC_READ, FILE_SHARE_READ, NULL,
+            OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (file == INVALID_HANDLE_VALUE) {
+        return PSCRIPT_ERROR_EVALUATION;
+    }
+    file_size = GetFileSize(file, &high_size);
+    if (high_size != 0 || file_size == INVALID_FILE_SIZE ||
+            file_size < PSCRIPT_BC_FILE_HEADER_SIZE ||
+            file_size > PSCRIPT_BC_MAX_TOTAL_BYTES) {
+        goto cleanup;
+    }
+    file_buf = (unsigned char *) malloc((size_t) file_size);
+    if (file_buf == NULL) {
+        rc = PSCRIPT_ERROR_MEMORY_LIMIT;
+        goto cleanup;
+    }
+    if (!ReadFile(file, file_buf, file_size, &got, NULL) || got != file_size) {
+        goto cleanup;
+    }
+    CloseHandle(file);
+    file = INVALID_HANDLE_VALUE;
+
+    if (pscript_bc_get32(file_buf + 0) != PSCRIPT_BC_FILE_MAGIC ||
+            pscript_bc_get32(file_buf + 4) != PSCRIPT_BC_FILE_FORMAT_VER ||
+            pscript_bc_get32(file_buf + 8) != PSCRIPT_ABI_VERSION ||
+            pscript_bc_get32(file_buf + 12) != (unsigned long) DUK_VERSION ||
+            pscript_bc_get32(file_buf + 16) != pscript_bc_arch_flags()) {
+        goto cleanup;
+    }
+    entry_count = pscript_bc_get32(file_buf + 20);
+    total_payload = pscript_bc_get32(file_buf + 24);
+    cached_count = pscript_bc_get32(file_buf + 28);
+    if (entry_count != (unsigned long) source_count || cached_count == 0 ||
+            total_payload > file_size) {
+        goto cleanup;
+    }
+    expected_size = PSCRIPT_BC_FILE_HEADER_SIZE +
+            entry_count * PSCRIPT_BC_FILE_ENTRY_SIZE + total_payload;
+    if (expected_size != file_size) {
+        goto cleanup;
+    }
+
+    stored_hash[0] = pscript_bc_get32(file_buf + 32);
+    stored_hash[1] = pscript_bc_get32(file_buf + 36);
+    stored_hash[2] = pscript_bc_get32(file_buf + 40);
+    stored_hash[3] = pscript_bc_get32(file_buf + 44);
+    memset(file_buf + 32, 0, 16);
+    pscript_bc_hash((const char *) file_buf, (size_t) file_size, computed_hash);
+    if (computed_hash[0] != stored_hash[0] ||
+            computed_hash[1] != stored_hash[1] ||
+            computed_hash[2] != stored_hash[2] ||
+            computed_hash[3] != stored_hash[3]) {
+        goto cleanup;
+    }
+
+    table_p = file_buf + PSCRIPT_BC_FILE_HEADER_SIZE;
+    payload_p = table_p + entry_count * PSCRIPT_BC_FILE_ENTRY_SIZE;
+    /* Pass 1: validate every stage's length, hash, and payload slice. */
+    for (i = 0; i < source_count; i++) {
+        const unsigned char *e = table_p + (unsigned long) i * PSCRIPT_BC_FILE_ENTRY_SIZE;
+        unsigned long rec_src_len = pscript_bc_get32(e + 0);
+        unsigned long rec_bc_len = pscript_bc_get32(e + 20);
+        size_t len = (sources[i] != NULL) ? strlen(sources[i]) : 0;
+        unsigned long hash[4];
+
+        if (sources[i] != NULL) {
+            pscript_bc_hash(sources[i], len, hash);
+        } else {
+            hash[0] = hash[1] = hash[2] = hash[3] = 0;
+        }
+        if (rec_src_len != (unsigned long) len ||
+                pscript_bc_get32(e + 4) != hash[0] ||
+                pscript_bc_get32(e + 8) != hash[1] ||
+                pscript_bc_get32(e + 12) != hash[2] ||
+                pscript_bc_get32(e + 16) != hash[3]) {
+            goto cleanup;
+        }
+        if (rec_bc_len > PSCRIPT_BC_MAX_ENTRY_BYTES ||
+                rec_bc_len > total_payload - payload_sum) {
+            goto cleanup;
+        }
+        if (rec_bc_len > 0 && len < PSCRIPT_BC_MIN_SOURCE_BYTES) {
+            goto cleanup;
+        }
+        payload_sum += rec_bc_len;
+    }
+    if (payload_sum != total_payload) {
+        goto cleanup;
+    }
+
+    /* Pass 2: populate the DLL's in-process trusted cache. */
+    for (i = 0; i < source_count; i++) {
+        const unsigned char *e = table_p + (unsigned long) i * PSCRIPT_BC_FILE_ENTRY_SIZE;
+        unsigned long rec_bc_len = pscript_bc_get32(e + 20);
+        if (rec_bc_len > 0 && sources[i] != NULL) {
+            size_t len = strlen(sources[i]);
+            unsigned long hash[4];
+            unsigned char *bc_copy;
+
+            hash[0] = pscript_bc_get32(e + 4);
+            hash[1] = pscript_bc_get32(e + 8);
+            hash[2] = pscript_bc_get32(e + 12);
+            hash[3] = pscript_bc_get32(e + 16);
+            bc_copy = (unsigned char *) malloc((size_t) rec_bc_len);
+            if (bc_copy != NULL) {
+                memcpy(bc_copy, payload_p, (size_t) rec_bc_len);
+                pscript_bc_store(sources[i], len, hash, bc_copy,
+                        (size_t) rec_bc_len);
+            }
+            payload_p += rec_bc_len;
+        }
+    }
+    rc = PSCRIPT_OK;
+
+cleanup:
+    if (file != INVALID_HANDLE_VALUE) {
+        CloseHandle(file);
+    }
+    free(file_buf);
+    return rc;
+}
+
 PSCRIPT_API int PScript_CollectGarbage(HANDLE hScript)
 {
     pscript_context *ctx;
