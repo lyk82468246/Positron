@@ -1619,7 +1619,7 @@ BOOL test1352_media_clock_contract(void (*progress)(const char *))
     g_media_compressed_error = "scheduled video unsupported input and option guards";
     if (progress != NULL) progress(g_media_compressed_error);
     media_compressed_init(&input, &sink, &source, &output, &options);
-    options.flags = 8;
+    options.flags = 0x40;
     if (pm_open(&source, &options, &output, &session) != PMEDIA_ERROR_ARGUMENT ||
         input.position || session != NULL) goto fail;
     options.flags = PMEDIA_OPEN_SCHEDULE_VIDEO;
@@ -3183,12 +3183,15 @@ BOOL test1355_media_av_clock_contract(void (*progress)(const char *))
     output.audio = media_av_audio;
     output.error = media_compressed_error;
     g_media_compressed_error = "mixed flags/callback/backend validation before source read";
-    for (i = 3; i < 9; i++) {
+    for (i = 3; i < 8; i++) {
         if (i == 4) continue;
         options.flags = i;
         if (pm_open(&source, &options, &output, &session) != PMEDIA_ERROR_ARGUMENT ||
             session != NULL || input.position || sink.offers) goto fail;
     }
+    options.flags = 0x40;
+    if (pm_open(&source, &options, &output, &session) != PMEDIA_ERROR_ARGUMENT ||
+        session != NULL || input.position || sink.offers) goto fail;
     options.flags = PMEDIA_OPEN_SCHEDULE_AV;
     options.backend = PMEDIA_BACKEND_AUTO;
     if (pm_open(&source, &options, &output, &session) != PMEDIA_ERROR_ARGUMENT || input.position) goto fail;
@@ -6348,27 +6351,47 @@ BOOL test1403_media_streaming_io_contract(void (*progress)(const char *))
                 pm_close(session);
                 session = NULL;
 
-                /* IO error fail-closed during streaming pump. */
-                tsrc.pos = 0;
-                tsrc.step_bytes = 128;
-                tsrc.block_every_n_reads = 0;
-                memset(&sink, 0, sizeof(sink));
-                sink.audio_hash = 2166136261UL;
-                if (pm_open(&src_cb, &opts, &out_cb, &session) != PMEDIA_OK) {
-                    g_media_compressed_error = "mp3-mono.mp3 IO-error test open failed";
-                    goto fail;
+                /* IO error fail-closed during streaming pump (use >64 KiB stream
+                 * so pm_open does not consume the whole fixture before pump). */
+                {
+                    unsigned char *big_mp3;
+                    int big_bytes;
+                    int off;
+                    big_bytes = file_bytes * 16;
+                    big_mp3 = (unsigned char *)malloc((size_t)big_bytes);
+                    if (big_mp3 == NULL) {
+                        g_media_compressed_error = "alloc big MP3 buffer failed";
+                        goto fail;
+                    }
+                    for (off = 0; off < big_bytes; off += file_bytes) {
+                        memcpy(big_mp3 + off, file_buf, (size_t)file_bytes);
+                    }
+                    tsrc.data = big_mp3;
+                    tsrc.bytes = big_bytes;
+                    tsrc.pos = 0;
+                    tsrc.step_bytes = 512;
+                    tsrc.block_every_n_reads = 0;
+                    tsrc.force_io_error = 0;
+                    memset(&sink, 0, sizeof(sink));
+                    sink.audio_hash = 2166136261UL;
+                    if (pm_open(&src_cb, &opts, &out_cb, &session) != PMEDIA_OK) {
+                        free(big_mp3);
+                        g_media_compressed_error = "mp3-mono.mp3 IO-error test open failed";
+                        goto fail;
+                    }
+                    tsrc.force_io_error = 1;
+                    for (i = 0; i < 256; i++) {
+                        res = pm_pump(session, 0, 0);
+                        if (res < 0 || res == PMEDIA_EOF) break;
+                    }
+                    pm_close(session);
+                    session = NULL;
+                    free(big_mp3);
+                    if (res != PMEDIA_ERROR_IO || sink.error_events < 1) {
+                        g_media_compressed_error = "streaming IO error did not fail closed with PMEDIA_ERROR_IO";
+                        goto fail;
+                    }
                 }
-                tsrc.force_io_error = 1;
-                for (i = 0; i < 64; i++) {
-                    res = pm_pump(session, 0, 0);
-                    if (res < 0 || res == PMEDIA_EOF) break;
-                }
-                if (res != PMEDIA_ERROR_IO || sink.error_events < 1) {
-                    g_media_compressed_error = "streaming IO error did not fail closed with PMEDIA_ERROR_IO";
-                    goto fail;
-                }
-                pm_close(session);
-                session = NULL;
                 if (progress != NULL) progress("FFmpeg MP3 forward streaming + IO fail-closed OK");
             }
         } else if (res != PMEDIA_ERROR_UNSUPPORTED) {
@@ -6414,6 +6437,7 @@ BOOL test1404_media_waveout_sink_clock_contract(void (*progress)(const char *))
     int rep;
     unsigned char *file_buf;
     int file_bytes;
+    char detail[128];
     char phase[256];
 
     session = NULL;
@@ -6425,8 +6449,10 @@ BOOL test1404_media_waveout_sink_clock_contract(void (*progress)(const char *))
         goto fail;
     }
 
-    /* 1. Flag and parameter validation guards (no audio hardware needed). */
-    media_virtual_wav_init(&vwav, (pm_position)(44100 * 4 * 6 / 10), 44100, 2);
+    /* 1. Flag and parameter validation guards (no audio hardware needed).
+     *    Use a 2.0s virtual 44.1kHz stereo WAV so hardware wavedev2 DMA rings
+     *    plus our 4 WAVEHDR slots always saturate cleanly before EOF. */
+    media_virtual_wav_init(&vwav, (pm_position)(44100 * 4 * 2), 44100, 2);
     memset(&src_cb, 0, sizeof(src_cb));
     src_cb.size = sizeof(src_cb);
     src_cb.context = &vwav;
@@ -6520,9 +6546,11 @@ BOOL test1404_media_waveout_sink_clock_contract(void (*progress)(const char *))
         goto fail;
     }
 
-    /* Fill all 4 WaveOut slots and confirm backpressure WOULD_BLOCK on 5th pump. */
+    /* Fill the WaveOut driver DMA ring + all 4 WAVEHDR slots and confirm
+     * backpressure WOULD_BLOCK. (WinCE wavedev2 drivers can absorb 1-2 initial
+     * buffers into their hardware DMA FIFO before holding WHDR_DONE.) */
     wb_seen = 0;
-    for (i = 0; i < 6; i++) {
+    for (i = 0; i < 32; i++) {
         res = pm_pump(session, 0, 0);
         if (res == PMEDIA_WOULD_BLOCK) { wb_seen++; break; }
         if (res != PMEDIA_OK) {
@@ -6531,7 +6559,11 @@ BOOL test1404_media_waveout_sink_clock_contract(void (*progress)(const char *))
         }
     }
     if (wb_seen < 1 || sink.audio_blocks < 4) {
-        g_media_compressed_error = "4-slot WaveOut sink did not exercise backpressure";
+        _snprintf(detail, sizeof(detail),
+                  "4-slot WaveOut sink did not exercise backpressure (wb=%d blocks=%d res=%d)",
+                  wb_seen, sink.audio_blocks, res);
+        detail[sizeof(detail) - 1] = '\0';
+        g_media_compressed_error = detail;
         goto fail;
     }
     clk1 = -1;
@@ -6540,9 +6572,9 @@ BOOL test1404_media_waveout_sink_clock_contract(void (*progress)(const char *))
         goto fail;
     }
 
-    /* Advance ~160ms while pumping and verify monotonic hardware clock progress. */
+    /* Advance up to ~400ms while pumping and verify monotonic hardware clock progress. */
     clk2 = clk1;
-    for (i = 0; i < 20; i++) {
+    for (i = 0; i < 40; i++) {
         Sleep(10);
         res = pm_pump(session, 0, 0);
         if (res < 0) {
@@ -6583,8 +6615,8 @@ BOOL test1404_media_waveout_sink_clock_contract(void (*progress)(const char *))
         goto fail;
     }
 
-    /* Non-zero seek to 450ms resets WaveOut and re-anchors clock near 450ms. */
-    if (pm_seek(session, (pm_position)450000) != PMEDIA_OK) {
+    /* Non-zero seek to 1850ms resets WaveOut and re-anchors clock near 1850ms. */
+    if (pm_seek(session, (pm_position)1850000) != PMEDIA_OK) {
         g_media_compressed_error = "WaveOut sink non-zero seek failed";
         goto fail;
     }
@@ -6594,7 +6626,7 @@ BOOL test1404_media_waveout_sink_clock_contract(void (*progress)(const char *))
     }
     if (pm_pump(session, 0, 0) != PMEDIA_OK ||
         pm_get_playback_clock_us(session, &clk_seek) != PMEDIA_OK ||
-        clk_seek < 440000 || clk_seek > 500000) {
+        clk_seek < 1840000 || clk_seek > 1900000) {
         g_media_compressed_error = "post-seek hardware clock anchor out of range";
         goto fail;
     }

@@ -178,6 +178,7 @@ BOOL test1407_html_media_contract(void)
             "<audio id='actl' controls><source src='song.mp3' type='audio/mpeg'></audio>"
             "</body></html>";
 
+        PCore_SetDeviceViewport(480, 640, 96);
         doc = PCore_ParseHTML(html, (int)strlen(html));
         HM_CHECK(doc != NULL, "parse media HTML");
         HM_CHECK(PCore_StyleDocument(doc, NULL) == 0, "style media HTML");

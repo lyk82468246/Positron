@@ -2483,7 +2483,7 @@ PMEDIA_API int pm_convert_video_rgb565(const pm_video_frame *frame,
         return PMEDIA_ERROR_ARGUMENT;
     }
     full_range = (frame->flags & PMEDIA_FRAME_FULL_RANGE) != 0 ? 1 : 0;
-    vt = PositronAccel_GetVTable();
+    vt = PositronAccel_IsProcessDisabled() ? NULL : PositronAccel_GetVTable();
     if (vt != NULL && vt->yuv420_to_rgb565 != NULL) {
         vt->yuv420_to_rgb565(dst_rgb565, dst_stride_pixels,
                              frame->plane[0], frame->stride[0],

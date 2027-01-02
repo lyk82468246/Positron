@@ -60,6 +60,10 @@ void PositronAccel_Shutdown(void);
  * Safe to call from any hot path after lazy one-time initialization. */
 const PositronAccelVTable *PositronAccel_GetVTable(void);
 
+/* Returns non-zero if any module in this process has disabled acceleration
+ * via PositronAccel_SelectMode(POSITRON_ACCEL_MODE_NONE). */
+int PositronAccel_IsProcessDisabled(void);
+
 /* Copy current diagnostic status (for positron://about#system and test_host). */
 void PositronAccel_GetStatus(PositronAccelStatus *out_status);
 

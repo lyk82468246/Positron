@@ -48,7 +48,7 @@ extern void abort(void);
 static const PositronAccelMediaDsp *pm_ff_get_media_dsp(void)
 {
     const PositronAccelVTable *vt;
-    vt = PositronAccel_GetVTable();
+    vt = PositronAccel_IsProcessDisabled() ? NULL : PositronAccel_GetVTable();
     if (vt == NULL || vt->media_dsp == NULL) return NULL;
     if (vt->media_dsp->struct_size != (unsigned int)sizeof(PositronAccelMediaDsp)) {
         return NULL;
@@ -605,7 +605,10 @@ static int64_t pm_ff_stream_seek(void *opaque, int64_t offset, int whence)
     context = (pmedia_ffmpeg *)opaque;
     if (context == NULL) return AVERROR(EINVAL);
     if (whence & AVSEEK_SIZE) {
-        return context->stream_size >= 0 ? (int64_t)context->stream_size : AVERROR(ENOSYS);
+        /* Return 0 (not AVERROR(ENOSYS)) when size is unknown: FFmpeg 3.4.14
+         * mp3_parse_info_tag() casts avio_size() to uint64_t, so a negative
+         * error underflows to ~2^64 and wrongly zeroes mp3->frames / end_pad. */
+        return context->stream_size >= 0 ? (int64_t)context->stream_size : (int64_t)0;
     }
     if (!context->source_seekable) return AVERROR(ENOSYS);
     if ((whence & 0xFFFF) == SEEK_SET) {
@@ -1693,7 +1696,7 @@ static int pm_ff_open_streaming_internal(const pm_source_callbacks *source,
                                      context,
                                      pm_ff_stream_read,
                                      NULL,
-                                     context->source_seekable ? pm_ff_stream_seek : NULL);
+                                     pm_ff_stream_seek);
     if (context->io == NULL) {
         pm_ff_error(error_text, error_text_bytes, "FFmpeg streaming AVIO creation failed");
         pm_ff_cleanup(context);
@@ -2571,6 +2574,13 @@ static int pm_ff_decode_pump(pmedia_ffmpeg *context,
             packet.data = NULL;
             packet.size = 0;
             result = av_read_frame(context->format, &packet);
+            if (result >= 0 && context->streaming_io && context->stream_would_block) {
+                /* Partial avio_read hit WOULD_BLOCK after returning >0 bytes;
+                 * clear sticky eof_reached/error so subsequent reads continue. */
+                context->stream_would_block = 0;
+                context->io->eof_reached = 0;
+                context->io->error = 0;
+            }
             if (result < 0) {
                 av_packet_unref(&packet);
                 if (context->streaming_io && context->stream_would_block) {
@@ -3096,6 +3106,13 @@ static int pm_ff_pump_sync_av(pmedia_ffmpeg *context,
             packet.data = NULL;
             packet.size = 0;
             result = av_read_frame(context->format, &packet);
+            if (result >= 0 && context->streaming_io && context->stream_would_block) {
+                /* Partial avio_read hit WOULD_BLOCK after returning >0 bytes;
+                 * clear sticky eof_reached/error so subsequent reads continue. */
+                context->stream_would_block = 0;
+                context->io->eof_reached = 0;
+                context->io->error = 0;
+            }
             if (result < 0) {
                 av_packet_unref(&packet);
                 if (context->streaming_io && context->stream_would_block) {

@@ -436,6 +436,32 @@ static int accel_build_sibling_path(const WCHAR *filename, WCHAR *out_path,
     return 1;
 }
 
+static HMODULE accel_pin_resident_module(HMODULE resident, const WCHAR *dll_name)
+{
+    WCHAR mod_path[MAX_PATH];
+    HMODULE pinned;
+    DWORD len;
+
+    if (resident == NULL) {
+        return NULL;
+    }
+    len = GetModuleFileNameW(resident, mod_path, MAX_PATH);
+    if (len > 0UL && len < MAX_PATH) {
+        mod_path[len] = L'\0';
+        pinned = LoadLibraryW(mod_path);
+        if (pinned != NULL) {
+            return pinned;
+        }
+    }
+    if (dll_name != NULL && dll_name[0] != L'\0') {
+        pinned = LoadLibraryW(dll_name);
+        if (pinned != NULL) {
+            return pinned;
+        }
+    }
+    return NULL;
+}
+
 static int accel_try_load_named(const WCHAR *dll_name)
 {
     WCHAR path[MAX_PATH];
@@ -448,10 +474,14 @@ static int accel_try_load_named(const WCHAR *dll_name)
     }
 
     /* Fast path: if another Positron DLL in this process already loaded and
-     * verified this exact plugin, reuse it without extra disk I/O or Slot-0. */
+     * verified this exact plugin, pin our own LoadLibrary refcount on it so
+     * another module's FreeLibrary can never unmap code under our vtable,
+     * while still reusing the single Slot-0 mapping with zero disk I/O. */
     mod = GetModuleHandleW(dll_name);
     if (mod != NULL) {
-        int ok = accel_activate_module(mod, 0, dll_name);
+        HMODULE pinned = accel_pin_resident_module(mod, dll_name);
+        int ok = (pinned != NULL) ? accel_activate_module(pinned, 1, dll_name)
+                                  : accel_activate_module(mod, 0, dll_name);
         accel_append_probe(dll_name, g_accel_status.last_reason);
         return ok;
     }
@@ -517,7 +547,9 @@ static int accel_try_reuse_any_resident(void)
     for (i = 0; i < sizeof(candidates) / sizeof(candidates[0]); ++i) {
         HMODULE mod = GetModuleHandleW(candidates[i]);
         if (mod != NULL) {
-            if (accel_activate_module(mod, 0, candidates[i])) {
+            HMODULE pinned = accel_pin_resident_module(mod, candidates[i]);
+            if ((pinned != NULL) ? accel_activate_module(pinned, 1, candidates[i])
+                                 : accel_activate_module(mod, 0, candidates[i])) {
                 return 1;
             }
         }
@@ -709,6 +741,11 @@ const PositronAccelVTable *PositronAccel_GetVTable(void)
         PositronAccel_Init();
     }
     return &g_accel_vtable;
+}
+
+int PositronAccel_IsProcessDisabled(void)
+{
+    return accel_is_process_disabled();
 }
 
 void PositronAccel_GetStatus(PositronAccelStatus *out_status)
