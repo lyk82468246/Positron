@@ -18,7 +18,13 @@ set "VS90ROOT=%ProgramFiles(x86)%\Microsoft Visual Studio 9.0"
 if defined WM6SDKROOT goto :wm6sdkroot_ready
 set "WM6SDKROOT=%ProgramFiles(x86)%\Windows Mobile 6 SDK\PocketPC"
 :wm6sdkroot_ready
-if not defined C99CONV set "C99CONV=%ROOT%\third_party\c99-to-c89-1.0.3\c99conv.exe"
+if not defined C99CONV (
+    if exist "%ROOT%\third_party\c99-to-c89-1.0.3\c99conv.exe" (
+        set "C99CONV=%ROOT%\third_party\c99-to-c89-1.0.3\c99conv.exe"
+    ) else (
+        set "C99CONV=%ROOT%\tmp\c99-to-c89-1.0.3\c99conv.exe"
+    )
+)
 
 if exist "%VS90ROOT%\Common7\Tools\vsvars32.bat" goto :toolchain_ready
 echo Missing VS2008 toolchain: %VS90ROOT%
@@ -78,6 +84,8 @@ pushd "%ROOT%"
 git apply --no-index --whitespace=nowarn --directory="%BUILDREL%/source" third_party/ffmpeg-3.4.14/positron_patches/0001-avoid-vs2008-conditional-struct-initializer.patch
 if errorlevel 1 goto :patch_failed
 git apply --no-index --whitespace=nowarn --directory="%BUILDREL%/source" third_party/ffmpeg-3.4.14/positron_patches/0002-rename-flv-leave-label-for-c89-converter.patch
+if errorlevel 1 goto :patch_failed
+git apply --no-index --whitespace=nowarn --directory="%BUILDREL%/source" third_party/ffmpeg-3.4.14/positron_patches/0003-positron-accel-dsp-hooks.patch
 if errorlevel 1 goto :patch_failed
 popd
 

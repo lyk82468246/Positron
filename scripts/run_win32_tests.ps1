@@ -5,7 +5,7 @@
 param(
     [ValidateSet("Debug", "Release")]
     [string]$Configuration = "Release",
-    [string]$Tests = "8,80,81,82,86,1237,1238,1239,1314,1315,1316,1317,1318,1319,1325,1326,1327,1336,1341,1342,1350,1364,1365,1366,1367,1368,1369,1370,1371,1374,1377,1378,1379,1380,1381,1382,1383,1384,1385,1386,1388,1390,1391,1392,1393,1396,1397,1398,1399,1400,1401,1402,999",
+    [string]$Tests = "8,80,81,82,86,1237,1238,1239,1312,1314,1315,1316,1317,1318,1319,1325,1326,1327,1331,1336,1337,1341,1342,1350,1364,1365,1366,1367,1368,1369,1370,1371,1374,1377,1378,1379,1380,1381,1382,1383,1384,1385,1386,1388,1390,1391,1392,1393,1396,1397,1398,1399,1400,1401,1402,1403,1404,1405,1406,1408,999",
     [switch]$SkipBuild
 )
 
@@ -36,6 +36,10 @@ if (Test-Path -LiteralPath $accelDll) {
 Copy-Item -Force (Join-Path $repoRoot "test_host\bin\Win32\$Configuration\test_host.exe") $stage
 Copy-Item -Force (Join-Path $repoRoot "assets\fonts\*.ttf") "$stage\fonts"
 Copy-Item -Force (Join-Path $repoRoot "test_host\fixtures\*.*") "$stage\fixtures"
+$mediaFixtures = Join-Path $repoRoot "test_host\fixtures\media"
+if (Test-Path -LiteralPath $mediaFixtures) {
+    Copy-Item -Recurse -Force $mediaFixtures "$stage\fixtures\media"
+}
 
 @(
     "auto=1"

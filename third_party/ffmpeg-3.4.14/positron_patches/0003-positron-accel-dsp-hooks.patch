@@ -1,0 +1,97 @@
+diff --git a/libavcodec/h264chroma.c b/libavcodec/h264chroma.c
+index 1111111..2222222 100644
+--- a/libavcodec/h264chroma.c
++++ b/libavcodec/h264chroma.c
+@@ -37,6 +37,8 @@
+     c->avg_h264_chroma_pixels_tab[2] = avg_h264_chroma_mc2_ ## depth ## _c; \
+     c->avg_h264_chroma_pixels_tab[3] = avg_h264_chroma_mc1_ ## depth ## _c; \
+ 
++extern void positron_ff_h264chroma_init(H264ChromaContext *c, int bit_depth);
++
+ av_cold void ff_h264chroma_init(H264ChromaContext *c, int bit_depth)
+ {
+     if (bit_depth > 8 && bit_depth <= 16) {
+@@ -55,4 +57,6 @@ av_cold void ff_h264chroma_init(H264ChromaContext *c, int bit_depth)
+         ff_h264chroma_init_x86(c, bit_depth);
+     if (ARCH_MIPS)
+         ff_h264chroma_init_mips(c, bit_depth);
++
++    positron_ff_h264chroma_init(c, bit_depth);
+ }
+diff --git a/libavcodec/h264dsp.c b/libavcodec/h264dsp.c
+index 1111111..2222222 100644
+--- a/libavcodec/h264dsp.c
++++ b/libavcodec/h264dsp.c
+@@ -152,6 +152,8 @@ av_cold void ff_h264dsp_init(H264DSPContext *c, const int bit_depth,
+     }
+     c->startcode_find_candidate = ff_startcode_find_candidate_c;
+ 
++    { extern void positron_ff_h264dsp_init(H264DSPContext *c, int bit_depth, int chroma_format_idc);
++      positron_ff_h264dsp_init(c, bit_depth, chroma_format_idc); }
+     if (ARCH_AARCH64) ff_h264dsp_init_aarch64(c, bit_depth, chroma_format_idc);
+     if (ARCH_ARM) ff_h264dsp_init_arm(c, bit_depth, chroma_format_idc);
+     if (ARCH_PPC) ff_h264dsp_init_ppc(c, bit_depth, chroma_format_idc);
+diff --git a/libavcodec/idctdsp.c b/libavcodec/idctdsp.c
+index 1111111..2222222 100644
+--- a/libavcodec/idctdsp.c
++++ b/libavcodec/idctdsp.c
+@@ -234,6 +234,9 @@ static void ff_jref_idct1_add(uint8_t *dest, ptrdiff_t line_size, int16_t *block
+     dest[0] = av_clip_uint8(dest[0] + ((block[0] + 4)>>3));
+ }
+ 
++extern void positron_ff_idctdsp_init(IDCTDSPContext *c, AVCodecContext *avctx,
++                                     unsigned high_bit_depth);
++
+ av_cold void ff_idctdsp_init(IDCTDSPContext *c, AVCodecContext *avctx)
+ {
+     const unsigned high_bit_depth = avctx->bits_per_raw_sample > 8;
+@@ -307,6 +310,8 @@ av_cold void ff_idctdsp_init(IDCTDSPContext *c, AVCodecContext *avctx)
+     if (ARCH_MIPS)
+         ff_idctdsp_init_mips(c, avctx, high_bit_depth);
+ 
++    positron_ff_idctdsp_init(c, avctx, high_bit_depth);
++
+     ff_init_scantable_permutation(c->idct_permutation,
+                                   c->perm_type);
+ }
+diff --git a/libavcodec/mpegaudiodsp.c b/libavcodec/mpegaudiodsp.c
+index 1111111..2222222 100644
+--- a/libavcodec/mpegaudiodsp.c
++++ b/libavcodec/mpegaudiodsp.c
+@@ -27,6 +27,8 @@
+ static AVOnce mpadsp_float_table_init = AV_ONCE_INIT;
+ static AVOnce mpadsp_fixed_table_init = AV_ONCE_INIT;
+ 
++extern void positron_ff_mpadsp_init(MPADSPContext *s);
++
+ av_cold void ff_mpadsp_init(MPADSPContext *s)
+ {
+     DCTContext dct;
+@@ -51,4 +53,6 @@ av_cold void ff_mpadsp_init(MPADSPContext *s)
+     if (ARCH_X86)     ff_mpadsp_init_x86(s);
+     if (HAVE_MIPSFPU)   ff_mpadsp_init_mipsfpu(s);
+     if (HAVE_MIPSDSP) ff_mpadsp_init_mipsdsp(s);
++
++    positron_ff_mpadsp_init(s);
+ }
+diff --git a/libavutil/float_dsp.c b/libavutil/float_dsp.c
+index 1111111..2222222 100644
+--- a/libavutil/float_dsp.c
++++ b/libavutil/float_dsp.c
+@@ -122,6 +122,8 @@ float avpriv_scalarproduct_float_c(const float *v1, const float *v2, int len)
+     return p;
+ }
+ 
++extern void positron_ff_float_dsp_init(AVFloatDSPContext *fdsp);
++
+ av_cold AVFloatDSPContext *avpriv_float_dsp_alloc(int bit_exact)
+ {
+     AVFloatDSPContext *fdsp = av_mallocz(sizeof(AVFloatDSPContext));
+@@ -151,5 +153,7 @@ av_cold AVFloatDSPContext *avpriv_float_dsp_alloc(int bit_exact)
+         ff_float_dsp_init_x86(fdsp);
+     if (ARCH_MIPS)
+         ff_float_dsp_init_mips(fdsp);
++
++    positron_ff_float_dsp_init(fdsp);
+     return fdsp;
+ }

@@ -4,6 +4,7 @@
 #include "app_runtime_app.h"
 #include "positron_browser.h"
 #include "app_runtime_http.h"
+#include "app_runtime_media.h"
 #include "app_runtime_softkeys.h"
 typedef struct AppRuntimeClipboardCompletion {
     PBrowserServiceToken token;
@@ -26,9 +27,10 @@ typedef struct AppRuntimeServices {
     PBrowserServiceToken softkey_listener;
     unsigned long granted_permissions;
     AppRuntimeHttp *http;
+    AppRuntimeMedia *media;
     HWND clipboard_owner;
     char *sql_json;
-    const char *methods[5];
+    const char *methods[6];
     AppRuntimeClipboardCompletion clipboard[16];
     AppRuntimeClipboardCompletion softkey_completions[16]; /* succeeded=2: replaced listener */
     PRuntimeServiceResult result; /* fixed owner-UI copy, never a stack frame */

@@ -165,6 +165,9 @@ extern BOOL test1361_media_video_nal_contract(void (*progress)(const char *));
 extern BOOL test1362_media_video_return_contract(void (*progress)(const char *));
 extern BOOL test1387_media_mp4_nal_truncation_contract(void (*progress)(const char *));
 extern BOOL test1389_media_mp4_audio_boundary_contract(void (*progress)(const char *));
+extern BOOL test1403_media_streaming_io_contract(void (*progress)(const char *));
+extern BOOL test1404_media_waveout_sink_clock_contract(void (*progress)(const char *));
+extern BOOL test1405_media_rgb565_and_av_sync_contract(void (*progress)(const char *));
 extern BOOL test1313_core_image_pending_retry_contract(void);
 extern BOOL test1314_iana_svg_direct_render(void);
 extern const char *test1314_iana_svg_last_error(void);
@@ -194,6 +197,10 @@ extern BOOL test_runtime_v3_launch_mode(void);
 extern const char *test1401_runtime_v3_last_error(void);
 extern BOOL test1402_page_input_override_contract(void);
 extern const char *test1402_page_input_override_last_error(void);
+extern BOOL test1406_http_range_contract(void);
+extern const char *test1406_http_range_last_error(void);
+extern BOOL test1408_runtime_v4_media_contract(void);
+extern const char *test1408_runtime_v4_media_last_error(void);
 extern const char *test1399_browser_service_v2_last_error(void);
 extern BOOL test1342_http_stream_contract(void);
 extern BOOL test1398_http_stream_request_contract(void);
@@ -1485,6 +1492,57 @@ static BOOL test1389_media_contract_guarded(void)
     return ok;
 }
 
+static void test1403_log_progress(const char *phase)
+{
+    testbench_log_message("INFO", L"Media1403 phase", phase);
+}
+
+static BOOL test1403_media_contract_guarded(void)
+{
+    BOOL ok;
+    ok = FALSE;
+    __try {
+        ok = test1403_media_streaming_io_contract(test1403_log_progress);
+    } __except(media_log_exception(GetExceptionInformation())) {
+        ok = FALSE;
+    }
+    return ok;
+}
+
+static void test1404_log_progress(const char *phase)
+{
+    testbench_log_message("INFO", L"Media1404 phase", phase);
+}
+
+static BOOL test1404_media_contract_guarded(void)
+{
+    BOOL ok;
+    ok = FALSE;
+    __try {
+        ok = test1404_media_waveout_sink_clock_contract(test1404_log_progress);
+    } __except(media_log_exception(GetExceptionInformation())) {
+        ok = FALSE;
+    }
+    return ok;
+}
+
+static void test1405_log_progress(const char *phase)
+{
+    testbench_log_message("INFO", L"Media1405 phase", phase);
+}
+
+static BOOL test1405_media_contract_guarded(void)
+{
+    BOOL ok;
+    ok = FALSE;
+    __try {
+        ok = test1405_media_rgb565_and_av_sync_contract(test1405_log_progress);
+    } __except(media_log_exception(GetExceptionInformation())) {
+        ok = FALSE;
+    }
+    return ok;
+}
+
 static BOOL test1391_db_http_sync_e2e_guarded(void)
 {
     BOOL ok;
@@ -1545,7 +1603,7 @@ static BOOL test1395_image_arena_guarded(void)
     return ok;
 }
 
-#define TEST_MAX_NUMBER 1402
+#define TEST_MAX_NUMBER 1408
 #define TEST_COMPLETION_BEEP_NUMBER 999
 
 /* The Browser native-EDIT transaction stores input data in a bounded
@@ -118783,6 +118841,31 @@ static int run_configured_tests(const unsigned char *selected,
             ok = test1402_page_input_override_contract();
             if (ok) { show_info(L"TEST 1402 OK", "Page-level keyboard, pointer swipe and contextmenu override passed."); }
             else { show_error(L"TEST 1402 FAIL", test1402_page_input_override_last_error()); }
+            break;
+        case 1403:
+            ok = test1403_media_contract_guarded();
+            if (ok) { show_info(L"TEST 1403 OK", "Media ABI 1.4 streaming I/O, >16 MiB source, non-zero seek and WOULD_BLOCK contract passed."); }
+            else { show_error(L"TEST 1403 FAIL", test1332_media_last_error()); }
+            break;
+        case 1404:
+            ok = test1404_media_contract_guarded();
+            if (ok) { show_info(L"TEST 1404 OK", "Media ABI 1.5 generic WaveOut S16LE sink, hardware clock and volume contract passed."); }
+            else { show_error(L"TEST 1404 FAIL", test1332_media_last_error()); }
+            break;
+        case 1405:
+            ok = test1405_media_contract_guarded();
+            if (ok) { show_info(L"TEST 1405 OK", "Media ABI 1.6 RGB565 conversion, P4 accel A/B, and A/V sync contract passed."); }
+            else { show_error(L"TEST 1405 FAIL", test1332_media_last_error()); }
+            break;
+        case 1406:
+            ok = test1406_http_range_contract();
+            if (ok) { show_info(L"TEST 1406 OK", "HTTP Range/206 contract, fail-closed bounds, and Media streaming integration passed."); }
+            else { show_error(L"TEST 1406 FAIL", test1406_http_range_last_error()); }
+            break;
+        case 1408:
+            ok = test1408_runtime_v4_media_contract();
+            if (ok) { show_info(L"TEST 1408 OK", "Runtime API v4 media.playback permission and Browser service bridge contract passed."); }
+            else { show_error(L"TEST 1408 FAIL", test1408_runtime_v4_media_last_error()); }
             break;
         case 1342:
             ok = test1342_http_stream_contract();

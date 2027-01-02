@@ -5,6 +5,7 @@
 #include <stdio.h>
 
 #include "positron_media.h"
+#include "positron_accel_loader.h"
 
 typedef struct media_fixture_source {
     const unsigned char *data;
@@ -5543,5 +5544,1779 @@ fail:
     if (base_data != NULL) free(base_data);
     if (got != NULL) free(got);
     if (ref != NULL) free(ref);
+    return FALSE;
+}
+
+typedef struct media_virtual_wav_source {
+    pm_position total_bytes;
+    pm_position data_bytes;
+    pm_position pos;
+    pm_position total_read;
+    int sample_rate;
+    int channels;
+    int block_after_bytes;
+    int blocks_remaining;
+    int max_chunk;
+    int fail_io;
+    unsigned char header[44];
+} media_virtual_wav_source;
+
+static short media_virtual_wav_sample(pm_position frame_index, int channel)
+{
+    unsigned long v;
+    v = (unsigned long)((frame_index * 37 + channel * 13) & 0x7FFF);
+    return (short)((int)v - 16384);
+}
+
+static void media_virtual_wav_init(media_virtual_wav_source *src,
+                                   pm_position data_bytes,
+                                   int sample_rate,
+                                   int channels)
+{
+    unsigned long riff_size;
+    unsigned long byte_rate;
+    unsigned short block_align;
+    unsigned long data_u32;
+
+    memset(src, 0, sizeof(*src));
+    src->data_bytes = data_bytes;
+    src->total_bytes = data_bytes + 44;
+    src->sample_rate = sample_rate;
+    src->channels = channels;
+    block_align = (unsigned short)(channels * 2);
+    byte_rate = (unsigned long)sample_rate * (unsigned long)block_align;
+    riff_size = (unsigned long)(data_bytes + 36);
+    data_u32 = (unsigned long)data_bytes;
+
+    memcpy(src->header, "RIFF", 4);
+    src->header[4] = (unsigned char)(riff_size & 0xff);
+    src->header[5] = (unsigned char)((riff_size >> 8) & 0xff);
+    src->header[6] = (unsigned char)((riff_size >> 16) & 0xff);
+    src->header[7] = (unsigned char)((riff_size >> 24) & 0xff);
+    memcpy(src->header + 8, "WAVEfmt ", 8);
+    src->header[16] = 16; src->header[17] = 0; src->header[18] = 0; src->header[19] = 0;
+    src->header[20] = 1;  src->header[21] = 0;
+    src->header[22] = (unsigned char)channels; src->header[23] = 0;
+    src->header[24] = (unsigned char)(sample_rate & 0xff);
+    src->header[25] = (unsigned char)((sample_rate >> 8) & 0xff);
+    src->header[26] = (unsigned char)((sample_rate >> 16) & 0xff);
+    src->header[27] = (unsigned char)((sample_rate >> 24) & 0xff);
+    src->header[28] = (unsigned char)(byte_rate & 0xff);
+    src->header[29] = (unsigned char)((byte_rate >> 8) & 0xff);
+    src->header[30] = (unsigned char)((byte_rate >> 16) & 0xff);
+    src->header[31] = (unsigned char)((byte_rate >> 24) & 0xff);
+    src->header[32] = (unsigned char)(block_align & 0xff);
+    src->header[33] = (unsigned char)((block_align >> 8) & 0xff);
+    src->header[34] = 16; src->header[35] = 0;
+    memcpy(src->header + 36, "data", 4);
+    src->header[40] = (unsigned char)(data_u32 & 0xff);
+    src->header[41] = (unsigned char)((data_u32 >> 8) & 0xff);
+    src->header[42] = (unsigned char)((data_u32 >> 16) & 0xff);
+    src->header[43] = (unsigned char)((data_u32 >> 24) & 0xff);
+}
+
+static int media_virtual_wav_read(void *ctx, unsigned char *dst, int cap, int *out_read)
+{
+    media_virtual_wav_source *src;
+    pm_position remaining;
+    int amount;
+    int i;
+    int frame_bytes;
+
+    src = (media_virtual_wav_source *)ctx;
+    if (src == NULL || dst == NULL || out_read == NULL || cap < 0) return PMEDIA_ERROR_ARGUMENT;
+    *out_read = 0;
+    if (src->fail_io) return PMEDIA_ERROR_IO;
+    if (src->pos >= src->total_bytes) return PMEDIA_EOF;
+    if (src->blocks_remaining > 0 && src->block_after_bytes == 0) {
+        src->blocks_remaining--;
+        return PMEDIA_WOULD_BLOCK;
+    }
+    remaining = src->total_bytes - src->pos;
+    amount = remaining > (pm_position)cap ? cap : (int)remaining;
+    if (src->max_chunk > 0 && amount > src->max_chunk) amount = src->max_chunk;
+    if (src->blocks_remaining > 0 && src->block_after_bytes > 0 && amount > src->block_after_bytes) {
+        amount = src->block_after_bytes;
+    }
+    frame_bytes = src->channels * 2;
+    for (i = 0; i < amount; i++) {
+        pm_position p;
+        p = src->pos + i;
+        if (p < 44) {
+            dst[i] = src->header[(int)p];
+        } else {
+            pm_position rel;
+            pm_position frame_idx;
+            int ch;
+            int byte_in_sample;
+            short s;
+            rel = p - 44;
+            frame_idx = rel / (pm_position)frame_bytes;
+            ch = (int)((rel % (pm_position)frame_bytes) / 2);
+            byte_in_sample = (int)(rel & 1);
+            s = media_virtual_wav_sample(frame_idx, ch);
+            dst[i] = byte_in_sample == 0 ? (unsigned char)(s & 0xff)
+                                         : (unsigned char)(((unsigned short)s >> 8) & 0xff);
+        }
+    }
+    src->pos += amount;
+    src->total_read += amount;
+    if (src->blocks_remaining > 0 && src->block_after_bytes > 0) {
+        src->block_after_bytes -= amount;
+        if (src->block_after_bytes < 0) src->block_after_bytes = 0;
+    }
+    *out_read = amount;
+    return src->pos >= src->total_bytes ? PMEDIA_EOF : PMEDIA_OK;
+}
+
+static int media_virtual_wav_seek(void *ctx, pm_position offset, int origin, pm_position *out_pos)
+{
+    media_virtual_wav_source *src;
+    pm_position target;
+
+    src = (media_virtual_wav_source *)ctx;
+    if (src == NULL || out_pos == NULL) return PMEDIA_ERROR_ARGUMENT;
+    if (origin == PMEDIA_SEEK_SET) target = offset;
+    else if (origin == PMEDIA_SEEK_CUR) target = src->pos + offset;
+    else if (origin == PMEDIA_SEEK_END) target = src->total_bytes + offset;
+    else return PMEDIA_ERROR_ARGUMENT;
+    if (target < 0 || target > src->total_bytes) return PMEDIA_ERROR_IO;
+    src->pos = target;
+    *out_pos = target;
+    return PMEDIA_OK;
+}
+
+static int media_virtual_wav_tell(void *ctx, pm_position *out_pos)
+{
+    media_virtual_wav_source *src;
+    src = (media_virtual_wav_source *)ctx;
+    if (src == NULL || out_pos == NULL) return PMEDIA_ERROR_ARGUMENT;
+    *out_pos = src->pos;
+    return PMEDIA_OK;
+}
+
+static int media_virtual_wav_size(void *ctx, pm_position *out_size)
+{
+    media_virtual_wav_source *src;
+    src = (media_virtual_wav_source *)ctx;
+    if (src == NULL || out_size == NULL) return PMEDIA_ERROR_ARGUMENT;
+    *out_size = src->total_bytes;
+    return PMEDIA_OK;
+}
+
+typedef struct media_stream_test_sink {
+    int video_frames;
+    int audio_blocks;
+    int total_audio_samples;
+    unsigned long video_hash;
+    unsigned long audio_hash;
+    int error_events;
+    int eof_events;
+    pm_position last_audio_pts;
+    pm_position last_video_pts;
+    short first_samples[8];
+    int first_sample_count;
+} media_stream_test_sink;
+
+static unsigned long media_stream_fnv(unsigned long h, const unsigned char *p, int n)
+{
+    int i;
+    for (i = 0; i < n; i++) {
+        h ^= (unsigned long)p[i];
+        h *= 16777619UL;
+    }
+    return h;
+}
+
+static int media_stream_sink_audio(void *ctx, const pm_audio_block *block)
+{
+    media_stream_test_sink *s;
+    const short *pcm;
+    int i;
+
+    s = (media_stream_test_sink *)ctx;
+    if (s == NULL || block == NULL || block->data == NULL || block->bytes <= 0) return -1;
+    s->audio_blocks++;
+    s->total_audio_samples += block->samples;
+    s->last_audio_pts = block->pts_us;
+    s->audio_hash = media_stream_fnv(s->audio_hash, block->data, block->bytes);
+    pcm = (const short *)block->data;
+    s->first_sample_count = block->samples * block->channels;
+    if (s->first_sample_count > 8) s->first_sample_count = 8;
+    for (i = 0; i < s->first_sample_count; i++) {
+        s->first_samples[i] = pcm[i];
+    }
+    return PMEDIA_OK;
+}
+
+static int media_stream_sink_video(void *ctx, const pm_video_frame *frame)
+{
+    media_stream_test_sink *s;
+    int y;
+
+    s = (media_stream_test_sink *)ctx;
+    if (s == NULL || frame == NULL || frame->plane[0] == NULL) return -1;
+    s->video_frames++;
+    s->last_video_pts = frame->pts_us;
+    for (y = 0; y < frame->height; y++) {
+        s->video_hash = media_stream_fnv(s->video_hash,
+                                         frame->plane[0] + y * frame->stride[0],
+                                         frame->width);
+    }
+    return PMEDIA_OK;
+}
+
+static void media_stream_sink_event(void *ctx, int ev, int val)
+{
+    media_stream_test_sink *s;
+    (void)val;
+    s = (media_stream_test_sink *)ctx;
+    if (s == NULL) return;
+    if (ev == PMEDIA_EVENT_EOF) s->eof_events++;
+    if (ev == PMEDIA_EVENT_ERROR) s->error_events++;
+}
+
+typedef struct media_throttled_buf_source {
+    const unsigned char *data;
+    int bytes;
+    int pos;
+    int step_bytes;
+    int block_every_n_reads;
+    int read_count;
+    int blocked_total;
+    int force_io_error;
+} media_throttled_buf_source;
+
+static int media_throttled_read(void *ctx, unsigned char *dst, int cap, int *out_read)
+{
+    media_throttled_buf_source *src;
+    int remain;
+    int take;
+
+    src = (media_throttled_buf_source *)ctx;
+    if (src == NULL || dst == NULL || out_read == NULL || cap < 0) return PMEDIA_ERROR_ARGUMENT;
+    *out_read = 0;
+    if (src->force_io_error) return PMEDIA_ERROR_IO;
+    if (src->pos >= src->bytes) return PMEDIA_EOF;
+    src->read_count++;
+    if (src->block_every_n_reads > 0 && (src->read_count % src->block_every_n_reads) == 0) {
+        src->blocked_total++;
+        return PMEDIA_WOULD_BLOCK;
+    }
+    remain = src->bytes - src->pos;
+    take = remain > cap ? cap : remain;
+    if (src->step_bytes > 0 && take > src->step_bytes) take = src->step_bytes;
+    memcpy(dst, src->data + src->pos, (size_t)take);
+    src->pos += take;
+    *out_read = take;
+    return src->pos >= src->bytes ? PMEDIA_EOF : PMEDIA_OK;
+}
+
+static int media_throttled_seek(void *ctx, pm_position offset, int origin, pm_position *out_pos)
+{
+    media_throttled_buf_source *src;
+    pm_position target;
+
+    src = (media_throttled_buf_source *)ctx;
+    if (src == NULL || out_pos == NULL) return PMEDIA_ERROR_ARGUMENT;
+    if (origin == PMEDIA_SEEK_SET) target = offset;
+    else if (origin == PMEDIA_SEEK_CUR) target = (pm_position)src->pos + offset;
+    else if (origin == PMEDIA_SEEK_END) target = (pm_position)src->bytes + offset;
+    else return PMEDIA_ERROR_ARGUMENT;
+    if (target < 0 || target > (pm_position)src->bytes) return PMEDIA_ERROR_IO;
+    src->pos = (int)target;
+    *out_pos = target;
+    return PMEDIA_OK;
+}
+
+static int media_throttled_tell(void *ctx, pm_position *out_pos)
+{
+    media_throttled_buf_source *src;
+    src = (media_throttled_buf_source *)ctx;
+    if (src == NULL || out_pos == NULL) return PMEDIA_ERROR_ARGUMENT;
+    *out_pos = (pm_position)src->pos;
+    return PMEDIA_OK;
+}
+
+static int media_throttled_size(void *ctx, pm_position *out_size)
+{
+    media_throttled_buf_source *src;
+    src = (media_throttled_buf_source *)ctx;
+    if (src == NULL || out_size == NULL) return PMEDIA_ERROR_ARGUMENT;
+    *out_size = (pm_position)src->bytes;
+    return PMEDIA_OK;
+}
+
+BOOL test1403_media_streaming_io_contract(void (*progress)(const char *))
+{
+    media_virtual_wav_source vwav;
+    pm_source_callbacks src_cb;
+    pm_output_callbacks out_cb;
+    pm_open_options opts;
+    pm_probe_info pinfo;
+    pm_stream_info sinfo;
+    media_stream_test_sink sink;
+    pm_session session;
+    unsigned char *file_buf;
+    int file_bytes;
+    int res;
+    int i;
+    int wb_seen;
+    pm_position target_frame;
+    char phase[256];
+
+    session = NULL;
+    file_buf = NULL;
+    g_media_compressed_error = "streaming I/O ABI version check";
+
+    if ((pm_abi_version() >> 16) != 1UL || pm_abi_version() < 0x00010004UL) {
+        g_media_compressed_error = "pm_abi_version < 0x00010004UL";
+        goto fail;
+    }
+
+    /* 1. Argument/flag guards. */
+    media_virtual_wav_init(&vwav, (pm_position)(20 * 1024 * 1024), 44100, 2);
+    memset(&src_cb, 0, sizeof(src_cb));
+    src_cb.size = sizeof(src_cb);
+    src_cb.context = &vwav;
+    src_cb.read = media_virtual_wav_read;
+    src_cb.seek = media_virtual_wav_seek;
+    src_cb.tell = media_virtual_wav_tell;
+    src_cb.size_callback = media_virtual_wav_size;
+
+    memset(&pinfo, 0, sizeof(pinfo));
+    pinfo.size = sizeof(pinfo);
+    if (pm_probe_ex(&src_cb, 0x100UL, &pinfo) != PMEDIA_ERROR_ARGUMENT) {
+        g_media_compressed_error = "pm_probe_ex accepted unknown flag";
+        goto fail;
+    }
+
+    memset(&sink, 0, sizeof(sink));
+    sink.audio_hash = 2166136261UL;
+    sink.video_hash = 2166136261UL;
+    memset(&out_cb, 0, sizeof(out_cb));
+    out_cb.size = sizeof(out_cb);
+    out_cb.context = &sink;
+    out_cb.audio = media_stream_sink_audio;
+    out_cb.video = media_stream_sink_video;
+    out_cb.event = media_stream_sink_event;
+
+    memset(&opts, 0, sizeof(opts));
+    opts.size = sizeof(opts);
+    opts.backend = PMEDIA_BACKEND_SOFT;
+    opts.flags = PMEDIA_OPEN_STREAMING_IO | PMEDIA_OPEN_SCHEDULE_VIDEO;
+    if (pm_open(&src_cb, &opts, &out_cb, &session) != PMEDIA_ERROR_ARGUMENT || session != NULL) {
+        g_media_compressed_error = "pm_open accepted combined STREAMING_IO + SCHEDULE_VIDEO";
+        goto fail;
+    }
+    opts.backend = PMEDIA_BACKEND_NATIVE;
+    opts.flags = PMEDIA_OPEN_STREAMING_IO;
+    if (pm_open(&src_cb, &opts, &out_cb, &session) != PMEDIA_ERROR_UNSUPPORTED || session != NULL ||
+        sink.error_events != 1) {
+        g_media_compressed_error = "pm_open accepted NATIVE + STREAMING_IO";
+        goto fail;
+    }
+    memset(&sink, 0, sizeof(sink));
+    sink.audio_hash = 2166136261UL;
+    sink.video_hash = 2166136261UL;
+
+    /* 2. >16 MiB (20 MiB) virtual WAV: legacy pm_probe fails LIMIT,
+     *    streaming pm_probe_ex succeeds reading <4 KiB and restores pos. */
+    vwav.pos = 1234;
+    if (pm_probe(&src_cb, &pinfo) != PMEDIA_ERROR_LIMIT) {
+        g_media_compressed_error = "legacy pm_probe did not reject 20 MiB input with LIMIT";
+        goto fail;
+    }
+    vwav.pos = 777;
+    vwav.total_read = 0;
+    memset(&pinfo, 0, sizeof(pinfo));
+    pinfo.size = sizeof(pinfo);
+    res = pm_probe_ex(&src_cb, PMEDIA_OPEN_STREAMING_IO, &pinfo);
+    if (res != PMEDIA_OK || vwav.pos != 777 || vwav.total_read > 4096 ||
+        pinfo.stream.container != PMEDIA_CONTAINER_WAV ||
+        pinfo.stream.sample_rate != 44100 || pinfo.stream.channels != 2 ||
+        pinfo.stream.file_size != vwav.total_bytes) {
+        g_media_compressed_error = "pm_probe_ex STREAMING_IO failed on 20 MiB virtual WAV";
+        goto fail;
+    }
+    if (progress != NULL) progress("20MiB WAV streaming probe OK");
+
+    /* 3. Open 20 MiB WAV streaming, verify start samples, seek to 60s and >18 MiB,
+     *    inject mid-chunk WOULD_BLOCK, seek near EOF and drain cleanly. */
+    vwav.pos = 0;
+    vwav.total_read = 0;
+    opts.backend = PMEDIA_BACKEND_AUTO;
+    opts.flags = PMEDIA_OPEN_STREAMING_IO;
+    res = pm_open(&src_cb, &opts, &out_cb, &session);
+    if (res != PMEDIA_OK || session == NULL || pm_get_backend(session) != PMEDIA_BACKEND_SOFT) {
+        g_media_compressed_error = "pm_open STREAMING_IO failed on 20 MiB virtual WAV";
+        goto fail;
+    }
+    memset(&sinfo, 0, sizeof(sinfo));
+    sinfo.size = sizeof(sinfo);
+    if (pm_get_stream_info(session, &sinfo) != PMEDIA_OK || sinfo.file_size != vwav.total_bytes) {
+        g_media_compressed_error = "stream info mismatch on 20 MiB WAV";
+        goto fail;
+    }
+    if (pm_pump(session, 0, 0) != PMEDIA_OK || sink.audio_blocks != 1 ||
+        sink.last_audio_pts != 0 ||
+        sink.first_samples[0] != media_virtual_wav_sample(0, 0) ||
+        sink.first_samples[1] != media_virtual_wav_sample(0, 1)) {
+        g_media_compressed_error = "initial 20 MiB WAV block mismatch";
+        goto fail;
+    }
+
+    /* Seek to 60s (~10.5 MiB into file). */
+    if (pm_seek(session, (pm_position)60000000) != PMEDIA_OK) {
+        g_media_compressed_error = "seek to 60s failed on 20 MiB WAV";
+        goto fail;
+    }
+    target_frame = ((pm_position)60000000 * 44100) / 1000000;
+    if (pm_pump(session, 0, 0) != PMEDIA_OK ||
+        sink.first_samples[0] != media_virtual_wav_sample(target_frame, 0) ||
+        sink.first_samples[1] != media_virtual_wav_sample(target_frame, 1)) {
+        g_media_compressed_error = "60s seek sample verification mismatch";
+        goto fail;
+    }
+
+    /* Seek past 18 MiB (108s, well beyond old 16 MiB RAM limit) + mid-chunk WOULD_BLOCK. */
+    if (pm_seek(session, (pm_position)108000000) != PMEDIA_OK) {
+        g_media_compressed_error = "seek past 18 MiB failed on 20 MiB WAV";
+        goto fail;
+    }
+    target_frame = ((pm_position)108000000 * 44100) / 1000000;
+    vwav.block_after_bytes = 1000;
+    vwav.blocks_remaining = 2;
+    if (pm_pump(session, 0, 0) != PMEDIA_WOULD_BLOCK ||
+        pm_pump(session, 0, 0) != PMEDIA_WOULD_BLOCK ||
+        sink.error_events != 0) {
+        g_media_compressed_error = "mid-chunk WOULD_BLOCK did not suspend cleanly on 20 MiB WAV";
+        goto fail;
+    }
+    if (pm_pump(session, 0, 0) != PMEDIA_OK ||
+        sink.first_samples[0] != media_virtual_wav_sample(target_frame, 0) ||
+        sink.first_samples[1] != media_virtual_wav_sample(target_frame, 1)) {
+        g_media_compressed_error = "post-WOULD_BLOCK sample mismatch past 18 MiB";
+        goto fail;
+    }
+
+    /* Seek near EOF, drain to EOF, then rewind to 0 and verify replay. */
+    if (pm_seek(session, sinfo.duration_us - 20000) != PMEDIA_OK) {
+        g_media_compressed_error = "near-EOF seek failed on 20 MiB WAV";
+        goto fail;
+    }
+    for (i = 0; i < 64; i++) {
+        res = pm_pump(session, 0, 0);
+        if (res == PMEDIA_EOF) break;
+        if (res != PMEDIA_OK) {
+            g_media_compressed_error = "unexpected pump error draining 20 MiB WAV tail";
+            goto fail;
+        }
+    }
+    if (res != PMEDIA_EOF || sink.eof_events != 1) {
+        g_media_compressed_error = "20 MiB WAV did not reach EOF cleanly";
+        goto fail;
+    }
+    if (pm_seek(session, 0) != PMEDIA_OK || pm_pump(session, 0, 0) != PMEDIA_OK ||
+        sink.first_samples[0] != media_virtual_wav_sample(0, 0)) {
+        g_media_compressed_error = "rewind after EOF failed on 20 MiB WAV";
+        goto fail;
+    }
+    if (vwav.total_read > (pm_position)(256 * 1024)) {
+        g_media_compressed_error = "streaming 20 MiB WAV read unexpectedly large byte volume";
+        goto fail;
+    }
+    if (pm_close(session) != PMEDIA_OK) {
+        g_media_compressed_error = "pm_close failed on 20 MiB WAV";
+        goto fail;
+    }
+    session = NULL;
+    if (progress != NULL) progress("20MiB WAV seek/WOULD_BLOCK/EOF OK");
+
+    /* 4. Non-seekable forward-only streaming WAV:
+     *    (a) WOULD_BLOCK during open must fail immediately without hanging;
+     *    (b) WOULD_BLOCK during pump suspends cleanly and resumes to exact sample count. */
+    media_virtual_wav_init(&vwav, 16384, 8000, 1);
+    vwav.max_chunk = 333;
+    vwav.block_after_bytes = 0;
+    vwav.blocks_remaining = 3;
+    src_cb.seek = NULL;
+    src_cb.tell = NULL;
+    src_cb.size_callback = NULL;
+    memset(&sink, 0, sizeof(sink));
+    sink.audio_hash = 2166136261UL;
+    if (pm_open(&src_cb, &opts, &out_cb, &session) != PMEDIA_WOULD_BLOCK || session != NULL) {
+        g_media_compressed_error = "forward-only streaming WAV open did not reject WOULD_BLOCK";
+        goto fail;
+    }
+    media_virtual_wav_init(&vwav, 16384, 8000, 1);
+    vwav.max_chunk = 333;
+    vwav.block_after_bytes = 0;
+    vwav.blocks_remaining = 0;
+    memset(&sink, 0, sizeof(sink));
+    sink.audio_hash = 2166136261UL;
+    res = pm_open(&src_cb, &opts, &out_cb, &session);
+    if (res != PMEDIA_OK || session == NULL) {
+        g_media_compressed_error = "forward-only streaming WAV open failed";
+        goto fail;
+    }
+    if (pm_seek(session, 50000) != PMEDIA_ERROR_NOT_SEEKABLE) {
+        g_media_compressed_error = "forward-only WAV seek did not fail with NOT_SEEKABLE";
+        goto fail;
+    }
+    vwav.block_after_bytes = 500;
+    vwav.blocks_remaining = 3;
+    wb_seen = 0;
+    for (i = 0; i < 400; i++) {
+        res = pm_pump(session, 0, 0);
+        if (res == PMEDIA_WOULD_BLOCK) { wb_seen++; continue; }
+        if (res == PMEDIA_EOF) break;
+        if (res != PMEDIA_OK) {
+            g_media_compressed_error = "forward-only WAV pump failed";
+            goto fail;
+        }
+    }
+    if (res != PMEDIA_EOF || sink.total_audio_samples != 8192 || sink.error_events != 0) {
+        g_media_compressed_error = "forward-only WAV total samples mismatch";
+        goto fail;
+    }
+    pm_close(session);
+    session = NULL;
+    if (progress != NULL) progress("forward-only WAV streaming OK");
+
+    /* 5. Streaming WAV IMA ADPCM exact match + intra-block seek if fixture present. */
+    file_buf = media_compressed_load(L"ima-mono.wav", &file_bytes);
+    if (file_buf != NULL && file_bytes > 0) {
+        media_throttled_buf_source tsrc;
+        media_stream_test_sink ref_sink;
+        pm_output_callbacks ref_out;
+
+        memset(&ref_sink, 0, sizeof(ref_sink));
+        ref_sink.audio_hash = 2166136261UL;
+        memset(&ref_out, 0, sizeof(ref_out));
+        ref_out.size = sizeof(ref_out);
+        ref_out.context = &ref_sink;
+        ref_out.audio = media_stream_sink_audio;
+
+        memset(&tsrc, 0, sizeof(tsrc));
+        tsrc.data = file_buf;
+        tsrc.bytes = file_bytes;
+        memset(&src_cb, 0, sizeof(src_cb));
+        src_cb.size = sizeof(src_cb);
+        src_cb.context = &tsrc;
+        src_cb.read = media_throttled_read;
+        src_cb.seek = media_throttled_seek;
+        src_cb.tell = media_throttled_tell;
+        src_cb.size_callback = media_throttled_size;
+
+        opts.backend = PMEDIA_BACKEND_SOFT;
+        opts.flags = 0;
+        if (pm_open(&src_cb, &opts, &ref_out, &session) != PMEDIA_OK) {
+            g_media_compressed_error = "ima-mono.wav memory reference open failed";
+            goto fail;
+        }
+        while ((res = pm_pump(session, 0, 0)) == PMEDIA_OK) {}
+        if (res != PMEDIA_EOF) {
+            g_media_compressed_error = "ima-mono.wav memory reference EOF failed";
+            goto fail;
+        }
+        pm_close(session);
+        session = NULL;
+
+        tsrc.pos = 0;
+        tsrc.step_bytes = 64;
+        tsrc.block_every_n_reads = 5;
+        memset(&sink, 0, sizeof(sink));
+        sink.audio_hash = 2166136261UL;
+        opts.flags = PMEDIA_OPEN_STREAMING_IO;
+        /* Open without throttling during header parse, then throttle during pump. */
+        tsrc.block_every_n_reads = 0;
+        if (pm_open(&src_cb, &opts, &out_cb, &session) != PMEDIA_OK) {
+            g_media_compressed_error = "ima-mono.wav streaming open failed";
+            goto fail;
+        }
+        tsrc.block_every_n_reads = 4;
+        wb_seen = 0;
+        for (i = 0; i < 400; i++) {
+            res = pm_pump(session, 0, 0);
+            if (res == PMEDIA_WOULD_BLOCK) { wb_seen++; continue; }
+            if (res == PMEDIA_EOF) break;
+            if (res != PMEDIA_OK) {
+                g_media_compressed_error = "ima-mono.wav streaming pump failed";
+                goto fail;
+            }
+        }
+        if (res != PMEDIA_EOF || wb_seen < 1 ||
+            sink.total_audio_samples != ref_sink.total_audio_samples ||
+            sink.audio_hash != ref_sink.audio_hash) {
+            g_media_compressed_error = "ima-mono.wav streaming PCM hash/sample mismatch";
+            goto fail;
+        }
+        /* Intra-block seek check. */
+        tsrc.block_every_n_reads = 0;
+        if (pm_seek(session, 100000) != PMEDIA_OK || pm_pump(session, 0, 0) != PMEDIA_OK ||
+            sink.last_audio_pts < 95000 || sink.last_audio_pts > 105000) {
+            g_media_compressed_error = "ima-mono.wav streaming non-zero seek failed";
+            goto fail;
+        }
+        pm_close(session);
+        session = NULL;
+        free(file_buf);
+        file_buf = NULL;
+        if (progress != NULL) progress("IMA WAV streaming exact match + seek OK");
+    }
+
+    /* 6. FFmpeg streaming AVIO tests (active when FFmpeg backend is compiled in, e.g. ARMV4I). */
+    file_buf = media_compressed_load(L"baseline-aac.mp4", &file_bytes);
+    if (file_buf != NULL && file_bytes > 0) {
+        media_throttled_buf_source tsrc;
+        memset(&tsrc, 0, sizeof(tsrc));
+        tsrc.data = file_buf;
+        tsrc.bytes = file_bytes;
+        memset(&src_cb, 0, sizeof(src_cb));
+        src_cb.size = sizeof(src_cb);
+        src_cb.context = &tsrc;
+        src_cb.read = media_throttled_read;
+        src_cb.seek = media_throttled_seek;
+        src_cb.tell = media_throttled_tell;
+        src_cb.size_callback = media_throttled_size;
+
+        tsrc.pos = 123;
+        memset(&pinfo, 0, sizeof(pinfo));
+        pinfo.size = sizeof(pinfo);
+        res = pm_probe_ex(&src_cb, PMEDIA_OPEN_STREAMING_IO, &pinfo);
+        if (res == PMEDIA_OK) {
+            media_stream_test_sink ref_sink;
+            pm_output_callbacks ref_out;
+
+            if (tsrc.pos != 123 || pinfo.stream.container != PMEDIA_CONTAINER_MP4 ||
+                !pinfo.stream.has_video || !pinfo.stream.has_audio) {
+                g_media_compressed_error = "MP4 streaming probe metadata/position restore failed";
+                goto fail;
+            }
+
+            /* Reference memory decode. */
+            memset(&ref_sink, 0, sizeof(ref_sink));
+            ref_sink.audio_hash = 2166136261UL;
+            ref_sink.video_hash = 2166136261UL;
+            memset(&ref_out, 0, sizeof(ref_out));
+            ref_out.size = sizeof(ref_out);
+            ref_out.context = &ref_sink;
+            ref_out.audio = media_stream_sink_audio;
+            ref_out.video = media_stream_sink_video;
+            tsrc.pos = 0;
+            opts.backend = PMEDIA_BACKEND_SOFT;
+            opts.flags = 0;
+            if (pm_open(&src_cb, &opts, &ref_out, &session) != PMEDIA_OK) {
+                g_media_compressed_error = "MP4 memory reference open failed";
+                goto fail;
+            }
+            while ((res = pm_pump(session, 0, 0)) == PMEDIA_OK) {}
+            if (res != PMEDIA_EOF || ref_sink.video_frames < 1 || ref_sink.audio_blocks < 1) {
+                g_media_compressed_error = "MP4 memory reference decode failed";
+                goto fail;
+            }
+            pm_close(session);
+            session = NULL;
+
+            /* Streaming MP4 decode with frequent WOULD_BLOCK injection. */
+            tsrc.pos = 0;
+            tsrc.step_bytes = 256;
+            tsrc.block_every_n_reads = 0;
+            memset(&sink, 0, sizeof(sink));
+            sink.audio_hash = 2166136261UL;
+            sink.video_hash = 2166136261UL;
+            opts.backend = PMEDIA_BACKEND_SOFT;
+            opts.flags = PMEDIA_OPEN_STREAMING_IO;
+            if (pm_open(&src_cb, &opts, &out_cb, &session) != PMEDIA_OK) {
+                g_media_compressed_error = "MP4 streaming open failed";
+                goto fail;
+            }
+            tsrc.block_every_n_reads = 3;
+            wb_seen = 0;
+            for (i = 0; i < 800; i++) {
+                res = pm_pump(session, 0, 0);
+                if (res == PMEDIA_WOULD_BLOCK) { wb_seen++; continue; }
+                if (res == PMEDIA_EOF) break;
+                if (res != PMEDIA_OK) {
+                    g_media_compressed_error = "MP4 streaming pump failed under WOULD_BLOCK";
+                    goto fail;
+                }
+            }
+            if (res != PMEDIA_EOF || wb_seen < 1 ||
+                sink.video_frames != ref_sink.video_frames ||
+                sink.audio_blocks != ref_sink.audio_blocks ||
+                sink.video_hash != ref_sink.video_hash ||
+                sink.audio_hash != ref_sink.audio_hash) {
+                g_media_compressed_error = "MP4 streaming frame/audio hashes diverged from reference";
+                goto fail;
+            }
+
+            /* Non-zero seek + seek(0) on streaming MP4. */
+            tsrc.block_every_n_reads = 0;
+            if (pm_seek(session, 100000) != PMEDIA_OK) {
+                g_media_compressed_error = "MP4 streaming non-zero seek failed";
+                goto fail;
+            }
+            sink.video_frames = 0;
+            sink.audio_blocks = 0;
+            for (i = 0; i < 2000; i++) {
+                res = pm_pump(session, 0, 0);
+                if (res != PMEDIA_OK) break;
+            }
+            if (res != PMEDIA_EOF || sink.video_frames < 1 || sink.audio_blocks < 1) {
+                g_media_compressed_error = "MP4 streaming post-seek decode failed";
+                goto fail;
+            }
+            if (pm_seek(session, 0) != PMEDIA_OK) {
+                g_media_compressed_error = "MP4 streaming rewind to 0 failed";
+                goto fail;
+            }
+            sink.video_frames = 0;
+            sink.audio_blocks = 0;
+            for (i = 0; i < 2000; i++) {
+                res = pm_pump(session, 0, 0);
+                if (res != PMEDIA_OK) break;
+            }
+            if (res != PMEDIA_EOF || sink.video_frames != ref_sink.video_frames) {
+                g_media_compressed_error = "MP4 streaming rewind frame count mismatch";
+                goto fail;
+            }
+            pm_close(session);
+            session = NULL;
+            if (progress != NULL) progress("FFmpeg MP4 streaming + WOULD_BLOCK + seek OK");
+
+            /* Non-seekable forward MP3 stream with WOULD_BLOCK + IO error check. */
+            free(file_buf);
+            file_buf = media_compressed_load(L"mp3-mono.mp3", &file_bytes);
+            if (file_buf != NULL && file_bytes > 0) {
+                memset(&tsrc, 0, sizeof(tsrc));
+                tsrc.data = file_buf;
+                tsrc.bytes = file_bytes;
+                src_cb.seek = NULL;
+                src_cb.tell = NULL;
+                src_cb.size_callback = NULL;
+
+                /* Reference memory decode of mp3-mono.mp3. */
+                memset(&ref_sink, 0, sizeof(ref_sink));
+                ref_sink.audio_hash = 2166136261UL;
+                opts.flags = 0;
+                if (pm_open(&src_cb, &opts, &ref_out, &session) != PMEDIA_OK) {
+                    g_media_compressed_error = "mp3-mono.mp3 memory reference open failed";
+                    goto fail;
+                }
+                while ((res = pm_pump(session, 0, 0)) == PMEDIA_OK) {}
+                if (res != PMEDIA_EOF || ref_sink.total_audio_samples < 1) {
+                    g_media_compressed_error = "mp3-mono.mp3 memory reference EOF failed";
+                    goto fail;
+                }
+                pm_close(session);
+                session = NULL;
+
+                /* Forward-only streaming decode with WOULD_BLOCK. */
+                tsrc.pos = 0;
+                tsrc.step_bytes = 512;
+                tsrc.block_every_n_reads = 0;
+                memset(&sink, 0, sizeof(sink));
+                sink.audio_hash = 2166136261UL;
+                opts.flags = PMEDIA_OPEN_STREAMING_IO;
+                if (pm_open(&src_cb, &opts, &out_cb, &session) != PMEDIA_OK) {
+                    g_media_compressed_error = "mp3-mono.mp3 forward streaming open failed";
+                    goto fail;
+                }
+                if (pm_seek(session, 10000) != PMEDIA_ERROR_NOT_SEEKABLE) {
+                    g_media_compressed_error = "mp3-mono.mp3 forward seek did not fail NOT_SEEKABLE";
+                    goto fail;
+                }
+                tsrc.block_every_n_reads = 2;
+                wb_seen = 0;
+                for (i = 0; i < 600; i++) {
+                    res = pm_pump(session, 0, 0);
+                    if (res == PMEDIA_WOULD_BLOCK) { wb_seen++; continue; }
+                    if (res == PMEDIA_EOF) break;
+                    if (res != PMEDIA_OK) {
+                        g_media_compressed_error = "mp3-mono.mp3 forward streaming pump failed";
+                        goto fail;
+                    }
+                }
+                if (res != PMEDIA_EOF ||
+                    sink.total_audio_samples != ref_sink.total_audio_samples ||
+                    sink.audio_hash != ref_sink.audio_hash) {
+                    g_media_compressed_error = "mp3-mono.mp3 forward streaming hash mismatch";
+                    goto fail;
+                }
+                pm_close(session);
+                session = NULL;
+
+                /* IO error fail-closed during streaming pump. */
+                tsrc.pos = 0;
+                tsrc.step_bytes = 128;
+                tsrc.block_every_n_reads = 0;
+                memset(&sink, 0, sizeof(sink));
+                sink.audio_hash = 2166136261UL;
+                if (pm_open(&src_cb, &opts, &out_cb, &session) != PMEDIA_OK) {
+                    g_media_compressed_error = "mp3-mono.mp3 IO-error test open failed";
+                    goto fail;
+                }
+                tsrc.force_io_error = 1;
+                for (i = 0; i < 64; i++) {
+                    res = pm_pump(session, 0, 0);
+                    if (res < 0 || res == PMEDIA_EOF) break;
+                }
+                if (res != PMEDIA_ERROR_IO || sink.error_events < 1) {
+                    g_media_compressed_error = "streaming IO error did not fail closed with PMEDIA_ERROR_IO";
+                    goto fail;
+                }
+                pm_close(session);
+                session = NULL;
+                if (progress != NULL) progress("FFmpeg MP3 forward streaming + IO fail-closed OK");
+            }
+        } else if (res != PMEDIA_ERROR_UNSUPPORTED) {
+            g_media_compressed_error = "MP4 streaming probe returned unexpected error";
+            goto fail;
+        }
+        if (file_buf != NULL) { free(file_buf); file_buf = NULL; }
+    }
+
+    g_media_compressed_error = "Media ABI 1.4 streaming I/O, >16 MiB source, non-zero seek and WOULD_BLOCK contract passed";
+    if (progress != NULL) progress(g_media_compressed_error);
+    return TRUE;
+
+fail:
+    _snprintf(phase, sizeof(phase), "media1403 failure: %s (err=%s)",
+              g_media_compressed_error == NULL ? "unknown" : g_media_compressed_error,
+              session == NULL ? "no session" : pm_last_error(session));
+    phase[sizeof(phase) - 1] = '\0';
+    if (progress != NULL) progress(phase);
+    if (session != NULL) pm_close(session);
+    if (file_buf != NULL) free(file_buf);
+    return FALSE;
+}
+
+BOOL test1404_media_waveout_sink_clock_contract(void (*progress)(const char *))
+{
+    media_virtual_wav_source vwav;
+    pm_source_callbacks src_cb;
+    pm_output_callbacks out_cb;
+    pm_open_options opts;
+    media_stream_test_sink sink;
+    pm_session session;
+    pm_position clk1;
+    pm_position clk2;
+    pm_position clk_pause1;
+    pm_position clk_pause2;
+    pm_position clk_seek;
+    int vol;
+    int muted;
+    int res;
+    int i;
+    int wb_seen;
+    int rep;
+    unsigned char *file_buf;
+    int file_bytes;
+    char phase[256];
+
+    session = NULL;
+    file_buf = NULL;
+    g_media_compressed_error = "ABI 1.5 version check";
+
+    if (pm_abi_version() < 0x00010005UL) {
+        g_media_compressed_error = "pm_abi_version < 0x00010005UL";
+        goto fail;
+    }
+
+    /* 1. Flag and parameter validation guards (no audio hardware needed). */
+    media_virtual_wav_init(&vwav, (pm_position)(44100 * 4 * 6 / 10), 44100, 2);
+    memset(&src_cb, 0, sizeof(src_cb));
+    src_cb.size = sizeof(src_cb);
+    src_cb.context = &vwav;
+    src_cb.read = media_virtual_wav_read;
+    src_cb.seek = media_virtual_wav_seek;
+    src_cb.tell = media_virtual_wav_tell;
+    src_cb.size_callback = media_virtual_wav_size;
+
+    memset(&sink, 0, sizeof(sink));
+    sink.audio_hash = 2166136261UL;
+    memset(&out_cb, 0, sizeof(out_cb));
+    out_cb.size = sizeof(out_cb);
+    out_cb.context = &sink;
+    out_cb.audio = media_stream_sink_audio;
+    out_cb.video = media_stream_sink_video;
+    out_cb.event = media_stream_sink_event;
+
+    memset(&opts, 0, sizeof(opts));
+    opts.size = sizeof(opts);
+    opts.backend = PMEDIA_BACKEND_SOFT;
+    opts.flags = PMEDIA_OPEN_AUDIO_WAVEOUT | PMEDIA_OPEN_SCHEDULE_AUDIO;
+    if (pm_open(&src_cb, &opts, &out_cb, &session) != PMEDIA_ERROR_ARGUMENT || session != NULL) {
+        g_media_compressed_error = "pm_open accepted AUDIO_WAVEOUT | SCHEDULE_AUDIO";
+        goto fail;
+    }
+    opts.flags = PMEDIA_OPEN_AUDIO_WAVEOUT | PMEDIA_OPEN_SCHEDULE_VIDEO;
+    if (pm_open(&src_cb, &opts, &out_cb, &session) != PMEDIA_ERROR_ARGUMENT || session != NULL) {
+        g_media_compressed_error = "pm_open accepted AUDIO_WAVEOUT | SCHEDULE_VIDEO";
+        goto fail;
+    }
+    opts.flags = PMEDIA_OPEN_AUDIO_WAVEOUT | PMEDIA_OPEN_SCHEDULE_AV;
+    if (pm_open(&src_cb, &opts, &out_cb, &session) != PMEDIA_ERROR_ARGUMENT || session != NULL) {
+        g_media_compressed_error = "pm_open accepted AUDIO_WAVEOUT | SCHEDULE_AV";
+        goto fail;
+    }
+    opts.backend = PMEDIA_BACKEND_NATIVE;
+    opts.flags = PMEDIA_OPEN_AUDIO_WAVEOUT;
+    if (pm_open(&src_cb, &opts, &out_cb, &session) != PMEDIA_ERROR_UNSUPPORTED || session != NULL) {
+        g_media_compressed_error = "pm_open accepted NATIVE + AUDIO_WAVEOUT";
+        goto fail;
+    }
+
+    /* Volume/mute/clock argument guards on a plain SOFT session (no hardware). */
+    vwav.pos = 0;
+    opts.backend = PMEDIA_BACKEND_SOFT;
+    opts.flags = PMEDIA_OPEN_STREAMING_IO;
+    if (pm_open(&src_cb, &opts, &out_cb, &session) != PMEDIA_OK || session == NULL) {
+        g_media_compressed_error = "plain SOFT streaming open failed";
+        goto fail;
+    }
+    vol = -1;
+    muted = -1;
+    if (pm_get_volume(session, &vol) != PMEDIA_OK || vol != PMEDIA_VOLUME_MAX ||
+        pm_get_muted(session, &muted) != PMEDIA_OK || muted != 0 ||
+        pm_set_volume(session, -1) != PMEDIA_ERROR_ARGUMENT ||
+        pm_set_volume(session, PMEDIA_VOLUME_MAX + 1) != PMEDIA_ERROR_ARGUMENT ||
+        pm_set_volume(NULL, 0) != PMEDIA_ERROR_ARGUMENT ||
+        pm_get_volume(session, NULL) != PMEDIA_ERROR_ARGUMENT ||
+        pm_get_muted(session, NULL) != PMEDIA_ERROR_ARGUMENT ||
+        pm_get_playback_clock_us(session, NULL) != PMEDIA_ERROR_ARGUMENT ||
+        pm_get_playback_clock_us(session, &clk1) != PMEDIA_ERROR_UNSUPPORTED ||
+        pm_set_volume(session, 16384) != PMEDIA_OK ||
+        pm_get_volume(session, &vol) != PMEDIA_OK || vol != 16384 ||
+        pm_set_muted(session, 1) != PMEDIA_OK ||
+        pm_get_muted(session, &muted) != PMEDIA_OK || muted != 1) {
+        g_media_compressed_error = "volume/mute/clock parameter contract failed";
+        goto fail;
+    }
+    pm_close(session);
+    session = NULL;
+    if (progress != NULL) progress("ABI 1.5 guards and volume/mute getters OK");
+
+    /* 2. Real multi-buffered WaveOut S16LE playback (muted so test is silent)
+     *    combined with PMEDIA_OPEN_STREAMING_IO on a 0.6s 44.1kHz stereo WAV. */
+    vwav.pos = 0;
+    memset(&sink, 0, sizeof(sink));
+    sink.audio_hash = 2166136261UL;
+    opts.backend = PMEDIA_BACKEND_AUTO;
+    opts.flags = PMEDIA_OPEN_STREAMING_IO | PMEDIA_OPEN_AUDIO_WAVEOUT;
+    if (pm_open(&src_cb, &opts, &out_cb, &session) != PMEDIA_OK || session == NULL) {
+        g_media_compressed_error = "STREAMING_IO | AUDIO_WAVEOUT open failed";
+        goto fail;
+    }
+    if (pm_set_muted(session, 1) != PMEDIA_OK || pm_set_volume(session, 0) != PMEDIA_OK) {
+        g_media_compressed_error = "mute/zero volume before WaveOut playback failed";
+        goto fail;
+    }
+    /* Clock is unavailable before first queued audio block. */
+    if (pm_get_playback_clock_us(session, &clk1) != PMEDIA_ERROR_UNSUPPORTED) {
+        g_media_compressed_error = "playback clock reported before first block";
+        goto fail;
+    }
+
+    /* Fill all 4 WaveOut slots and confirm backpressure WOULD_BLOCK on 5th pump. */
+    wb_seen = 0;
+    for (i = 0; i < 6; i++) {
+        res = pm_pump(session, 0, 0);
+        if (res == PMEDIA_WOULD_BLOCK) { wb_seen++; break; }
+        if (res != PMEDIA_OK) {
+            g_media_compressed_error = "WaveOut sink initial queue fill failed";
+            goto fail;
+        }
+    }
+    if (wb_seen < 1 || sink.audio_blocks < 4) {
+        g_media_compressed_error = "4-slot WaveOut sink did not exercise backpressure";
+        goto fail;
+    }
+    clk1 = -1;
+    if (pm_get_playback_clock_us(session, &clk1) != PMEDIA_OK || clk1 < 0) {
+        g_media_compressed_error = "initial hardware playback clock query failed";
+        goto fail;
+    }
+
+    /* Advance ~160ms while pumping and verify monotonic hardware clock progress. */
+    clk2 = clk1;
+    for (i = 0; i < 20; i++) {
+        Sleep(10);
+        res = pm_pump(session, 0, 0);
+        if (res < 0) {
+            g_media_compressed_error = "WaveOut sink pump failed during active playback";
+            goto fail;
+        }
+        if (pm_get_playback_clock_us(session, &clk_seek) != PMEDIA_OK || clk_seek < clk2) {
+            g_media_compressed_error = "hardware playback clock moved backward";
+            goto fail;
+        }
+        clk2 = clk_seek;
+        if (clk2 > clk1 + 40000) break;
+    }
+    if (clk2 <= clk1) {
+        g_media_compressed_error = "hardware playback clock did not advance";
+        goto fail;
+    }
+
+    /* Pause/resume hardware clock stability check. */
+    if (pm_pause(session) != PMEDIA_OK || pm_pump(session, 0, 0) != PMEDIA_OK) {
+        g_media_compressed_error = "WaveOut sink pause failed";
+        goto fail;
+    }
+    if (pm_get_playback_clock_us(session, &clk_pause1) != PMEDIA_OK) {
+        g_media_compressed_error = "clock query while paused failed";
+        goto fail;
+    }
+    Sleep(45);
+    if (pm_get_playback_clock_us(session, &clk_pause2) != PMEDIA_OK ||
+        clk_pause2 < clk_pause1 || clk_pause2 > clk_pause1 + 30000) {
+        g_media_compressed_error = "hardware clock drifted unexpectedly while paused";
+        goto fail;
+    }
+    if (pm_resume(session) != PMEDIA_OK ||
+        pm_set_muted(session, 0) != PMEDIA_OK ||
+        pm_set_volume(session, 0) != PMEDIA_OK) {
+        g_media_compressed_error = "WaveOut sink resume or volume update failed";
+        goto fail;
+    }
+
+    /* Non-zero seek to 450ms resets WaveOut and re-anchors clock near 450ms. */
+    if (pm_seek(session, (pm_position)450000) != PMEDIA_OK) {
+        g_media_compressed_error = "WaveOut sink non-zero seek failed";
+        goto fail;
+    }
+    if (pm_get_playback_clock_us(session, &clk_seek) != PMEDIA_ERROR_UNSUPPORTED) {
+        g_media_compressed_error = "clock was not cleared after seek reset";
+        goto fail;
+    }
+    if (pm_pump(session, 0, 0) != PMEDIA_OK ||
+        pm_get_playback_clock_us(session, &clk_seek) != PMEDIA_OK ||
+        clk_seek < 440000 || clk_seek > 500000) {
+        g_media_compressed_error = "post-seek hardware clock anchor out of range";
+        goto fail;
+    }
+
+    /* Drain tail through hardware playback to clean EOF (only after buffers finish). */
+    wb_seen = 0;
+    res = PMEDIA_OK;
+    for (i = 0; i < 400; i++) {
+        res = pm_pump(session, 0, 0);
+        if (res == PMEDIA_EOF) break;
+        if (res == PMEDIA_WOULD_BLOCK) {
+            wb_seen++;
+            Sleep(10);
+            continue;
+        }
+        if (res != PMEDIA_OK) {
+            g_media_compressed_error = "WaveOut sink drain failed before EOF";
+            goto fail;
+        }
+    }
+    if (res != PMEDIA_EOF || wb_seen < 1 || sink.eof_events != 1 || sink.error_events != 0) {
+        g_media_compressed_error = "WaveOut sink did not drain cleanly to single EOF";
+        goto fail;
+    }
+    if (pm_stop(session) != PMEDIA_OK ||
+        pm_get_playback_clock_us(session, &clk1) != PMEDIA_ERROR_STATE) {
+        g_media_compressed_error = "stopped session clock state guard failed";
+        goto fail;
+    }
+    if (pm_close(session) != PMEDIA_OK) {
+        g_media_compressed_error = "WaveOut sink close failed";
+        goto fail;
+    }
+    session = NULL;
+    if (progress != NULL) progress("streaming WAV WaveOut sink + clock + pause + seek + drain OK");
+
+    /* 3. Repeated independent open/play/close cycles (zero waveOutClose deadlock/leak). */
+    for (rep = 0; rep < 3; rep++) {
+        vwav.pos = 0;
+        memset(&sink, 0, sizeof(sink));
+        if (pm_open(&src_cb, &opts, &out_cb, &session) != PMEDIA_OK || session == NULL) {
+            g_media_compressed_error = "repeated WaveOut sink open failed";
+            goto fail;
+        }
+        pm_set_muted(session, 1);
+        for (i = 0; i < 3; i++) {
+            res = pm_pump(session, 0, 0);
+            if (res < 0) {
+                g_media_compressed_error = "repeated WaveOut sink pump failed";
+                goto fail;
+            }
+        }
+        if (pm_close(session) != PMEDIA_OK) {
+            g_media_compressed_error = "repeated WaveOut sink close failed";
+            goto fail;
+        }
+        session = NULL;
+    }
+    if (progress != NULL) progress("repeated WaveOut sink open/close cycles OK");
+
+    /* 4. Compressed FFmpeg MP3 streaming + WaveOut sink when FFmpeg is compiled in. */
+    file_buf = media_compressed_load(L"mp3-mono.mp3", &file_bytes);
+    if (file_buf != NULL && file_bytes > 0) {
+        media_throttled_buf_source tsrc;
+        memset(&tsrc, 0, sizeof(tsrc));
+        tsrc.data = file_buf;
+        tsrc.bytes = file_bytes;
+        memset(&src_cb, 0, sizeof(src_cb));
+        src_cb.size = sizeof(src_cb);
+        src_cb.context = &tsrc;
+        src_cb.read = media_throttled_read;
+        src_cb.seek = media_throttled_seek;
+        src_cb.tell = media_throttled_tell;
+        src_cb.size_callback = media_throttled_size;
+
+        memset(&sink, 0, sizeof(sink));
+        opts.backend = PMEDIA_BACKEND_AUTO;
+        opts.flags = PMEDIA_OPEN_STREAMING_IO | PMEDIA_OPEN_AUDIO_WAVEOUT;
+        res = pm_open(&src_cb, &opts, &out_cb, &session);
+        if (res == PMEDIA_OK && session != NULL) {
+            pm_set_muted(session, 1);
+            for (i = 0; i < 400; i++) {
+                res = pm_pump(session, 0, 0);
+                if (res == PMEDIA_EOF) break;
+                if (res == PMEDIA_WOULD_BLOCK) { Sleep(10); continue; }
+                if (res != PMEDIA_OK) {
+                    g_media_compressed_error = "MP3 WaveOut sink pump failed";
+                    goto fail;
+                }
+            }
+            if (res != PMEDIA_EOF || sink.audio_blocks < 1 || sink.eof_events != 1) {
+                g_media_compressed_error = "MP3 WaveOut sink did not complete cleanly";
+                goto fail;
+            }
+            pm_close(session);
+            session = NULL;
+            if (progress != NULL) progress("FFmpeg MP3 streaming WaveOut sink OK");
+        } else if (res != PMEDIA_ERROR_UNSUPPORTED) {
+            g_media_compressed_error = "MP3 WaveOut sink open returned unexpected error";
+            goto fail;
+        }
+        free(file_buf);
+        file_buf = NULL;
+    }
+
+    g_media_compressed_error = "Media ABI 1.5 generic WaveOut S16LE sink, hardware clock and volume contract passed";
+    if (progress != NULL) progress(g_media_compressed_error);
+    return TRUE;
+
+fail:
+    _snprintf(phase, sizeof(phase), "media1404 failure: %s (err=%s)",
+              g_media_compressed_error == NULL ? "unknown" : g_media_compressed_error,
+              session == NULL ? "no session" : pm_last_error(session));
+    phase[sizeof(phase) - 1] = '\0';
+    if (progress != NULL) progress(phase);
+    if (session != NULL) pm_close(session);
+    if (file_buf != NULL) free(file_buf);
+    return FALSE;
+}
+
+static int media1405_clamp8(int v)
+{
+    int s = v >> 8;
+    if (s < 0) return 0;
+    if (s > 255) return 255;
+    return s;
+}
+
+static void media1405_ref_rgb565(unsigned short *dst, int dst_stride,
+                                 const unsigned char *y_plane, int y_stride,
+                                 const unsigned char *u_plane, int u_stride,
+                                 const unsigned char *v_plane, int v_stride,
+                                 int w, int h, int full_range)
+{
+    int y, x;
+    for (y = 0; y < h; y += 2) {
+        const unsigned char *y0 = y_plane + y * y_stride;
+        const unsigned char *y1 = (y + 1 < h) ? (y0 + y_stride) : NULL;
+        const unsigned char *up = u_plane + (y >> 1) * u_stride;
+        const unsigned char *vp = v_plane + (y >> 1) * v_stride;
+        unsigned short *d0 = dst + y * dst_stride;
+        unsigned short *d1 = (y1 != NULL) ? (d0 + dst_stride) : NULL;
+        for (x = 0; x < w; x += 2) {
+            int d = (int)up[x >> 1] - 128;
+            int e = (int)vp[x >> 1] - 128;
+            int r_off = full_range ? (359 * e) : (409 * e);
+            int g_off = full_range ? (-88 * d - 183 * e) : (-100 * d - 208 * e);
+            int b_off = full_range ? (454 * d) : (516 * d);
+            int yv, r, g, b;
+
+            yv = full_range ? (((int)y0[x] << 8) + 128) : (298 * ((int)y0[x] - 16) + 128);
+            r = media1405_clamp8(yv + r_off);
+            g = media1405_clamp8(yv + g_off);
+            b = media1405_clamp8(yv + b_off);
+            d0[x] = (unsigned short)(((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3));
+            if (x + 1 < w) {
+                yv = full_range ? (((int)y0[x + 1] << 8) + 128) : (298 * ((int)y0[x + 1] - 16) + 128);
+                r = media1405_clamp8(yv + r_off);
+                g = media1405_clamp8(yv + g_off);
+                b = media1405_clamp8(yv + b_off);
+                d0[x + 1] = (unsigned short)(((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3));
+            }
+            if (y1 != NULL) {
+                yv = full_range ? (((int)y1[x] << 8) + 128) : (298 * ((int)y1[x] - 16) + 128);
+                r = media1405_clamp8(yv + r_off);
+                g = media1405_clamp8(yv + g_off);
+                b = media1405_clamp8(yv + b_off);
+                d1[x] = (unsigned short)(((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3));
+                if (x + 1 < w) {
+                    yv = full_range ? (((int)y1[x + 1] << 8) + 128) : (298 * ((int)y1[x + 1] - 16) + 128);
+                    r = media1405_clamp8(yv + r_off);
+                    g = media1405_clamp8(yv + g_off);
+                    b = media1405_clamp8(yv + b_off);
+                    d1[x + 1] = (unsigned short)(((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3));
+                }
+            }
+        }
+    }
+}
+
+typedef struct media1405_video_sink {
+    int video_frames;
+    int audio_blocks;
+    int eof_events;
+    int error_events;
+    int rgb565_convert_ok;
+    unsigned long rgb565_hash;
+    pm_position last_video_pts;
+    unsigned short *rgb565_buf;
+    int rgb565_cap;
+} media1405_video_sink;
+
+static int media1405_on_video(void *opaque, const pm_video_frame *frame)
+{
+    media1405_video_sink *s;
+    s = (media1405_video_sink *)opaque;
+    if (s == NULL || frame == NULL) return -1;
+    s->video_frames++;
+    s->last_video_pts = frame->pts_us;
+    if (s->rgb565_buf != NULL && frame->width * frame->height <= s->rgb565_cap) {
+        if (pm_convert_video_rgb565(frame, s->rgb565_buf, frame->width) == PMEDIA_OK) {
+            int i;
+            unsigned long h;
+            h = 2166136261UL;
+            for (i = 0; i < frame->width * frame->height; i += 7) {
+                h ^= (unsigned long)s->rgb565_buf[i];
+                h *= 16777619UL;
+            }
+            s->rgb565_hash = h;
+            s->rgb565_convert_ok++;
+        }
+    }
+    return PMEDIA_OK;
+}
+
+static int media1405_on_audio(void *opaque, const pm_audio_block *block)
+{
+    media1405_video_sink *s;
+    s = (media1405_video_sink *)opaque;
+    if (s == NULL || block == NULL) return -1;
+    s->audio_blocks++;
+    return PMEDIA_OK;
+}
+
+static void media1405_on_event(void *opaque, int event, int value)
+{
+    media1405_video_sink *s;
+    (void)value;
+    s = (media1405_video_sink *)opaque;
+    if (s == NULL) return;
+    if (event == PMEDIA_EVENT_EOF) s->eof_events++;
+    else if (event == PMEDIA_EVENT_ERROR) s->error_events++;
+}
+
+BOOL test1405_media_rgb565_and_av_sync_contract(void (*progress)(const char *))
+{
+    unsigned char *y_buf;
+    unsigned char *u_buf;
+    unsigned char *v_buf;
+    unsigned short *dst_ref;
+    unsigned short *dst_base;
+    unsigned short *dst_accel;
+    unsigned short *vid_rgb;
+    unsigned char *file_buf;
+    int file_bytes;
+    pm_video_frame frame;
+    pm_sync_stats stats;
+    media_virtual_wav_source vwav;
+    pm_source_callbacks src_cb;
+    pm_output_callbacks out_cb;
+    pm_open_options opts;
+    media1405_video_sink vsink;
+    pm_session session;
+    int fr;
+    int i;
+    int res;
+    int wb_seen;
+    char phase[256];
+
+    y_buf = NULL;
+    u_buf = NULL;
+    v_buf = NULL;
+    dst_ref = NULL;
+    dst_base = NULL;
+    dst_accel = NULL;
+    vid_rgb = NULL;
+    file_buf = NULL;
+    session = NULL;
+
+    g_media_compressed_error = "ABI 1.6 version check";
+    if (pm_abi_version() != 0x00010006UL) {
+        g_media_compressed_error = "pm_abi_version != 0x00010006UL";
+        goto fail;
+    }
+
+    /* 1. pm_convert_video_rgb565 argument guards & bit-exact limited/full + P4 A/B. */
+    y_buf = (unsigned char *)malloc(256);
+    u_buf = (unsigned char *)malloc(128);
+    v_buf = (unsigned char *)malloc(128);
+    dst_ref = (unsigned short *)malloc(256 * sizeof(unsigned short));
+    dst_base = (unsigned short *)malloc(256 * sizeof(unsigned short));
+    dst_accel = (unsigned short *)malloc(256 * sizeof(unsigned short));
+    if (y_buf == NULL || u_buf == NULL || v_buf == NULL ||
+        dst_ref == NULL || dst_base == NULL || dst_accel == NULL) {
+        g_media_compressed_error = "OOM allocating RGB565 test buffers";
+        goto fail;
+    }
+    for (i = 0; i < 256; i++) y_buf[i] = (unsigned char)((i * 37 + 13) & 0xFF);
+    for (i = 0; i < 128; i++) {
+        u_buf[i] = (unsigned char)((i * 71 + 29) & 0xFF);
+        v_buf[i] = (unsigned char)((i * 113 + 7) & 0xFF);
+    }
+
+    memset(&frame, 0, sizeof(frame));
+    frame.size = sizeof(frame);
+    frame.format = PMEDIA_PIXEL_I420;
+    frame.width = 7;
+    frame.height = 5;
+    frame.stride[0] = 11;
+    frame.stride[1] = 6;
+    frame.stride[2] = 7;
+    frame.plane[0] = y_buf;
+    frame.plane[1] = u_buf;
+    frame.plane[2] = v_buf;
+
+    if (pm_convert_video_rgb565(NULL, dst_base, 13) != PMEDIA_ERROR_ARGUMENT ||
+        pm_convert_video_rgb565(&frame, NULL, 13) != PMEDIA_ERROR_ARGUMENT ||
+        pm_convert_video_rgb565(&frame, dst_base, 6) != PMEDIA_ERROR_ARGUMENT) {
+        g_media_compressed_error = "pm_convert_video_rgb565 arg guard failed";
+        goto fail;
+    }
+    frame.format = 99;
+    if (pm_convert_video_rgb565(&frame, dst_base, 13) != PMEDIA_ERROR_UNSUPPORTED) {
+        g_media_compressed_error = "pm_convert_video_rgb565 format guard failed";
+        goto fail;
+    }
+    frame.format = PMEDIA_PIXEL_I420;
+    frame.stride[1] = 3; /* < (7+1)/2 == 4 */
+    if (pm_convert_video_rgb565(&frame, dst_base, 13) != PMEDIA_ERROR_ARGUMENT) {
+        g_media_compressed_error = "pm_convert_video_rgb565 chroma stride guard failed";
+        goto fail;
+    }
+    frame.stride[1] = 6;
+
+    /* Odd 7x5 with non-tight strides + canary outside [0..width-1] + P4 A/B. */
+    for (fr = 0; fr <= 1; fr++) {
+        frame.flags = fr ? PMEDIA_FRAME_FULL_RANGE : 0UL;
+        for (i = 0; i < 256; i++) {
+            dst_ref[i] = 0x5AA5U;
+            dst_base[i] = 0x5AA5U;
+            dst_accel[i] = 0x5AA5U;
+        }
+        media1405_ref_rgb565(dst_ref, 13, y_buf, 11, u_buf, 6, v_buf, 7, 7, 5, fr);
+
+        PositronAccel_SelectMode(POSITRON_ACCEL_MODE_NONE);
+        if (pm_convert_video_rgb565(&frame, dst_base, 13) != PMEDIA_OK) {
+            PositronAccel_SelectMode(POSITRON_ACCEL_MODE_AUTO);
+            g_media_compressed_error = "pm_convert_video_rgb565 baseline failed";
+            goto fail;
+        }
+        PositronAccel_SelectMode(POSITRON_ACCEL_MODE_AUTO);
+        if (pm_convert_video_rgb565(&frame, dst_accel, 13) != PMEDIA_OK) {
+            g_media_compressed_error = "pm_convert_video_rgb565 accel failed";
+            goto fail;
+        }
+        if (memcmp(dst_ref, dst_base, 256 * sizeof(unsigned short)) != 0 ||
+            memcmp(dst_ref, dst_accel, 256 * sizeof(unsigned short)) != 0) {
+            g_media_compressed_error = "pm_convert_video_rgb565 odd 7x5 bit-exact mismatch";
+            goto fail;
+        }
+    }
+
+    /* Even 16x8 full sweep limited & full range. */
+    frame.width = 16;
+    frame.height = 8;
+    frame.stride[0] = 16;
+    frame.stride[1] = 8;
+    frame.stride[2] = 8;
+    for (fr = 0; fr <= 1; fr++) {
+        frame.flags = fr ? PMEDIA_FRAME_FULL_RANGE : 0UL;
+        memset(dst_ref, 0xCC, 256 * sizeof(unsigned short));
+        memset(dst_accel, 0xCC, 256 * sizeof(unsigned short));
+        media1405_ref_rgb565(dst_ref, 16, y_buf, 16, u_buf, 8, v_buf, 8, 16, 8, fr);
+        if (pm_convert_video_rgb565(&frame, dst_accel, 16) != PMEDIA_OK ||
+            memcmp(dst_ref, dst_accel, 128 * sizeof(unsigned short)) != 0) {
+            g_media_compressed_error = "pm_convert_video_rgb565 16x8 bit-exact mismatch";
+            goto fail;
+        }
+    }
+    if (progress != NULL) progress("pm_convert_video_rgb565 guards + odd/even limited/full + P4 A/B OK");
+
+    /* 2. PMEDIA_OPEN_SYNC_AV flag guards & pm_get_sync_stats on WAV + WaveOut. */
+    media_virtual_wav_init(&vwav, (pm_position)(44100 * 4 * 5 / 10), 44100, 2);
+    memset(&src_cb, 0, sizeof(src_cb));
+    src_cb.size = sizeof(src_cb);
+    src_cb.context = &vwav;
+    src_cb.read = media_virtual_wav_read;
+    src_cb.seek = media_virtual_wav_seek;
+    src_cb.tell = media_virtual_wav_tell;
+    src_cb.size_callback = media_virtual_wav_size;
+
+    memset(&vsink, 0, sizeof(vsink));
+    memset(&out_cb, 0, sizeof(out_cb));
+    out_cb.size = sizeof(out_cb);
+    out_cb.context = &vsink;
+    out_cb.video = media1405_on_video;
+    out_cb.audio = media1405_on_audio;
+    out_cb.event = media1405_on_event;
+
+    memset(&opts, 0, sizeof(opts));
+    opts.size = sizeof(opts);
+    opts.backend = PMEDIA_BACKEND_SOFT;
+    opts.flags = PMEDIA_OPEN_SYNC_AV | PMEDIA_OPEN_SCHEDULE_VIDEO;
+    if (pm_open(&src_cb, &opts, &out_cb, &session) != PMEDIA_ERROR_ARGUMENT || session != NULL) {
+        g_media_compressed_error = "pm_open accepted SYNC_AV | SCHEDULE_VIDEO";
+        goto fail;
+    }
+    opts.flags = PMEDIA_OPEN_SYNC_AV | PMEDIA_OPEN_SCHEDULE_AUDIO;
+    if (pm_open(&src_cb, &opts, &out_cb, &session) != PMEDIA_ERROR_ARGUMENT || session != NULL) {
+        g_media_compressed_error = "pm_open accepted SYNC_AV | SCHEDULE_AUDIO";
+        goto fail;
+    }
+    opts.flags = PMEDIA_OPEN_SYNC_AV | PMEDIA_OPEN_SCHEDULE_AV;
+    if (pm_open(&src_cb, &opts, &out_cb, &session) != PMEDIA_ERROR_ARGUMENT || session != NULL) {
+        g_media_compressed_error = "pm_open accepted SYNC_AV | SCHEDULE_AV";
+        goto fail;
+    }
+    opts.backend = PMEDIA_BACKEND_NATIVE;
+    opts.flags = PMEDIA_OPEN_SYNC_AV;
+    if (pm_open(&src_cb, &opts, &out_cb, &session) != PMEDIA_ERROR_UNSUPPORTED || session != NULL) {
+        g_media_compressed_error = "pm_open accepted NATIVE + SYNC_AV";
+        goto fail;
+    }
+
+    /* pm_get_sync_stats rejects non-SYNC_AV sessions. */
+    vwav.pos = 0;
+    opts.backend = PMEDIA_BACKEND_SOFT;
+    opts.flags = PMEDIA_OPEN_STREAMING_IO;
+    if (pm_open(&src_cb, &opts, &out_cb, &session) != PMEDIA_OK || session == NULL) {
+        g_media_compressed_error = "non-SYNC_AV open failed";
+        goto fail;
+    }
+    memset(&stats, 0, sizeof(stats));
+    stats.size = sizeof(stats);
+    if (pm_get_sync_stats(NULL, &stats) != PMEDIA_ERROR_ARGUMENT ||
+        pm_get_sync_stats(session, NULL) != PMEDIA_ERROR_ARGUMENT ||
+        pm_get_sync_stats(session, &stats) != PMEDIA_ERROR_UNSUPPORTED) {
+        g_media_compressed_error = "pm_get_sync_stats non-SYNC_AV guard failed";
+        goto fail;
+    }
+    stats.size = 4;
+    if (pm_get_sync_stats(session, &stats) != PMEDIA_ERROR_ARGUMENT) {
+        g_media_compressed_error = "pm_get_sync_stats size guard failed";
+        goto fail;
+    }
+    pm_close(session);
+    session = NULL;
+
+    /* WAV + STREAMING_IO | AUDIO_WAVEOUT | SYNC_AV muted clock & seek reset. */
+    vwav.pos = 0;
+    memset(&vsink, 0, sizeof(vsink));
+    opts.backend = PMEDIA_BACKEND_AUTO;
+    opts.flags = PMEDIA_OPEN_STREAMING_IO | PMEDIA_OPEN_AUDIO_WAVEOUT | PMEDIA_OPEN_SYNC_AV;
+    if (pm_open(&src_cb, &opts, &out_cb, &session) != PMEDIA_OK || session == NULL) {
+        g_media_compressed_error = "WAV SYNC_AV | AUDIO_WAVEOUT open failed";
+        goto fail;
+    }
+    pm_set_muted(session, 1);
+    if (pm_pump(session, -1, 0) != PMEDIA_ERROR_ARGUMENT) {
+        g_media_compressed_error = "SYNC_AV accepted negative clock_us";
+        goto fail;
+    }
+    if (pm_pump(session, 10000, 0) != PMEDIA_OK ||
+        pm_pump(session, 5000, 0) != PMEDIA_ERROR_ARGUMENT) {
+        g_media_compressed_error = "SYNC_AV accepted backward clock_us";
+        goto fail;
+    }
+    for (i = 0; i < 6; i++) {
+        res = pm_pump(session, 10000 + (pm_position)i * 10000, 0);
+        if (res < 0) {
+            g_media_compressed_error = "WAV SYNC_AV pump failed";
+            goto fail;
+        }
+    }
+    Sleep(35);
+    memset(&stats, 0, sizeof(stats));
+    stats.size = sizeof(stats);
+    if (pm_get_sync_stats(session, &stats) != PMEDIA_OK ||
+        stats.master_clock_us <= 0 || stats.suggested_wait_ms != 0) {
+        g_media_compressed_error = "WAV SYNC_AV master clock stats failed";
+        goto fail;
+    }
+    if (pm_seek(session, 200000) != PMEDIA_OK) {
+        g_media_compressed_error = "WAV SYNC_AV seek failed";
+        goto fail;
+    }
+    memset(&stats, 0, sizeof(stats));
+    stats.size = sizeof(stats);
+    if (pm_get_sync_stats(session, &stats) != PMEDIA_OK ||
+        stats.master_clock_us != 0 || stats.last_video_pts_us != -1) {
+        g_media_compressed_error = "WAV SYNC_AV post-seek stats did not reset";
+        goto fail;
+    }
+    pm_close(session);
+    session = NULL;
+    if (progress != NULL) progress("SYNC_AV guards + WAV audio-master stats OK");
+
+    /* 3. FFmpeg MP4 (baseline-aac.mp4: 3 video frames @ 0/200/400ms + 29 AAC)
+     *    tests early hold, on-time presentation, RGB565 conversion of real
+     *    H.264 I420 frame, Tier 1/Tier 2 late-frame dropping, seek re-anchor,
+     *    and muted Audio-Master WaveOut playback when FFmpeg is compiled in. */
+    file_buf = media_compressed_load(L"baseline-aac.mp4", &file_bytes);
+    if (file_buf != NULL && file_bytes > 0) {
+        media_throttled_buf_source tsrc;
+        unsigned long prev_dropped;
+        unsigned long prev_presented;
+
+        memset(&tsrc, 0, sizeof(tsrc));
+        tsrc.data = file_buf;
+        tsrc.bytes = file_bytes;
+        memset(&src_cb, 0, sizeof(src_cb));
+        src_cb.size = sizeof(src_cb);
+        src_cb.context = &tsrc;
+        src_cb.read = media_throttled_read;
+        src_cb.seek = media_throttled_seek;
+        src_cb.tell = media_throttled_tell;
+        src_cb.size_callback = media_throttled_size;
+
+        vid_rgb = (unsigned short *)malloc(320 * 240 * sizeof(unsigned short));
+        if (vid_rgb == NULL) {
+            g_media_compressed_error = "OOM allocating 320x240 RGB565 buffer";
+            goto fail;
+        }
+        memset(&vsink, 0, sizeof(vsink));
+        vsink.rgb565_buf = vid_rgb;
+        vsink.rgb565_cap = 320 * 240;
+
+        opts.backend = PMEDIA_BACKEND_SOFT;
+        opts.flags = PMEDIA_OPEN_STREAMING_IO | PMEDIA_OPEN_SYNC_AV;
+        res = pm_open(&src_cb, &opts, &out_cb, &session);
+        if (res == PMEDIA_OK && session != NULL) {
+            /* 3a. Pump at clock=0 until frame 0 is presented (and RGB565 converted). */
+            for (i = 0; i < 64 && vsink.video_frames < 1; i++) {
+                res = pm_pump(session, 0, 0);
+                if (res < 0) {
+                    g_media_compressed_error = "MP4 SYNC_AV frame 0 pump failed";
+                    goto fail;
+                }
+            }
+            if (vsink.video_frames != 1 || vsink.rgb565_convert_ok != 1 ||
+                vsink.last_video_pts != 0) {
+                g_media_compressed_error = "MP4 SYNC_AV frame 0 presentation/RGB565 failed";
+                goto fail;
+            }
+
+            /* 3b. Pump at clock=50ms: frame 1 (pts=200ms, diff=+150ms > +15ms) must HOLD. */
+            wb_seen = 0;
+            for (i = 0; i < 64; i++) {
+                res = pm_pump(session, 50000, 0);
+                if (res == PMEDIA_WOULD_BLOCK) { wb_seen++; break; }
+                if (res < 0) {
+                    g_media_compressed_error = "MP4 SYNC_AV early hold pump failed";
+                    goto fail;
+                }
+            }
+            memset(&stats, 0, sizeof(stats));
+            stats.size = sizeof(stats);
+            if (wb_seen < 1 || vsink.video_frames != 1 ||
+                pm_get_sync_stats(session, &stats) != PMEDIA_OK ||
+                stats.frames_presented != 1 ||
+                stats.suggested_wait_ms < 1 || stats.suggested_wait_ms > 50) {
+                g_media_compressed_error = "MP4 SYNC_AV early frame was not held with suggested_wait_ms";
+                goto fail;
+            }
+
+            /* 3c. Advance clock to 195ms (diff=+5ms <= +15ms): frame 1 presents on time! */
+            for (i = 0; i < 16 && vsink.video_frames < 2; i++) {
+                res = pm_pump(session, 195000, 0);
+                if (res < 0) {
+                    g_media_compressed_error = "MP4 SYNC_AV on-time frame 1 pump failed";
+                    goto fail;
+                }
+            }
+            if (vsink.video_frames != 2 || vsink.last_video_pts != 200000) {
+                g_media_compressed_error = "MP4 SYNC_AV frame 1 did not present at 195ms";
+                goto fail;
+            }
+
+            /* 3d. Seek to 0, present frame 0, then jump clock to 300ms -> frame 1
+             *     (pts=200ms, diff=-100ms in [-250ms, -40ms)) MUST render-drop! */
+            if (pm_seek(session, 0) != PMEDIA_OK) {
+                g_media_compressed_error = "MP4 SYNC_AV seek(0) failed";
+                goto fail;
+            }
+            memset(&stats, 0, sizeof(stats));
+            stats.size = sizeof(stats);
+            if (pm_get_sync_stats(session, &stats) != PMEDIA_OK ||
+                stats.suggested_wait_ms != 0 || stats.last_video_pts_us != -1) {
+                g_media_compressed_error = "MP4 SYNC_AV post-seek stats did not reset";
+                goto fail;
+            }
+            prev_presented = stats.frames_presented;
+            prev_dropped = stats.frames_dropped_render;
+            vsink.video_frames = 0;
+            for (i = 0; i < 64 && vsink.video_frames < 1; i++) {
+                res = pm_pump(session, 0, 0);
+                if (res < 0) {
+                    g_media_compressed_error = "MP4 SYNC_AV post-seek frame 0 failed";
+                    goto fail;
+                }
+            }
+            if (vsink.video_frames != 1) {
+                g_media_compressed_error = "MP4 SYNC_AV post-seek frame 0 not presented";
+                goto fail;
+            }
+            /* Jump clock to 300ms -> frame 1 (200ms) drops, frame 2 (400ms) holds! */
+            wb_seen = 0;
+            for (i = 0; i < 64; i++) {
+                res = pm_pump(session, 300000, 0);
+                if (res == PMEDIA_WOULD_BLOCK) { wb_seen++; break; }
+                if (res < 0) {
+                    g_media_compressed_error = "MP4 SYNC_AV Tier 1 drop pump failed";
+                    goto fail;
+                }
+            }
+            memset(&stats, 0, sizeof(stats));
+            stats.size = sizeof(stats);
+            if (pm_get_sync_stats(session, &stats) != PMEDIA_OK ||
+                stats.frames_dropped_render < prev_dropped + 1 ||
+                stats.frames_presented != prev_presented + 1 ||
+                vsink.video_frames != 1) {
+                g_media_compressed_error = "MP4 SYNC_AV Tier 1 late frame was not render-dropped";
+                goto fail;
+            }
+
+            /* Advance clock to 400ms -> frame 2 (400ms) presents cleanly! */
+            for (i = 0; i < 64 && vsink.video_frames < 2; i++) {
+                res = pm_pump(session, 400000, 0);
+                if (res < 0) {
+                    g_media_compressed_error = "MP4 SYNC_AV recovery frame 2 failed";
+                    goto fail;
+                }
+            }
+            if (vsink.video_frames != 2 || vsink.last_video_pts != 400000) {
+                g_media_compressed_error = "MP4 SYNC_AV did not recover on frame 2";
+                goto fail;
+            }
+
+            /* 3e. Seek to 0, jump clock to 900ms -> Tier 2 severe late (<-250ms) drops & EOF. */
+            if (pm_seek(session, 0) != PMEDIA_OK) {
+                g_media_compressed_error = "MP4 SYNC_AV Tier 2 seek(0) failed";
+                goto fail;
+            }
+            vsink.video_frames = 0;
+            for (i = 0; i < 64 && vsink.video_frames < 1; i++) {
+                res = pm_pump(session, 0, 0);
+                if (res < 0) {
+                    g_media_compressed_error = "MP4 SYNC_AV Tier 2 frame 0 failed";
+                    goto fail;
+                }
+            }
+            res = PMEDIA_OK;
+            for (i = 0; i < 200; i++) {
+                res = pm_pump(session, 900000, 0);
+                if (res == PMEDIA_EOF) break;
+                if (res < 0) {
+                    g_media_compressed_error = "MP4 SYNC_AV Tier 2 severe late failed";
+                    goto fail;
+                }
+            }
+            if (res != PMEDIA_EOF || vsink.video_frames != 1) {
+                g_media_compressed_error = "MP4 SYNC_AV Tier 2 did not drop late frames to EOF";
+                goto fail;
+            }
+            pm_close(session);
+            session = NULL;
+            if (progress != NULL) progress("FFmpeg MP4 SYNC_AV early-hold + Tier1/Tier2 drop + RGB565 OK");
+
+            /* 3f. Real Audio-Master WaveOut + SYNC_AV muted playback on baseline-aac.mp4. */
+            tsrc.pos = 0;
+            memset(&vsink, 0, sizeof(vsink));
+            vsink.rgb565_buf = vid_rgb;
+            vsink.rgb565_cap = 320 * 240;
+            opts.backend = PMEDIA_BACKEND_AUTO;
+            opts.flags = PMEDIA_OPEN_STREAMING_IO | PMEDIA_OPEN_AUDIO_WAVEOUT | PMEDIA_OPEN_SYNC_AV;
+            if (pm_open(&src_cb, &opts, &out_cb, &session) != PMEDIA_OK || session == NULL) {
+                g_media_compressed_error = "MP4 Audio-Master WaveOut + SYNC_AV open failed";
+                goto fail;
+            }
+            pm_set_muted(session, 1);
+            res = PMEDIA_OK;
+            for (i = 0; i < 400; i++) {
+                res = pm_pump(session, 0, 0);
+                if (res == PMEDIA_EOF) break;
+                if (res == PMEDIA_WOULD_BLOCK) { Sleep(10); continue; }
+                if (res < 0) {
+                    g_media_compressed_error = "MP4 Audio-Master WaveOut + SYNC_AV pump failed";
+                    goto fail;
+                }
+            }
+            memset(&stats, 0, sizeof(stats));
+            stats.size = sizeof(stats);
+            if (res != PMEDIA_EOF || vsink.eof_events != 1 || vsink.error_events != 0 ||
+                vsink.video_frames < 1 || vsink.audio_blocks < 1 ||
+                pm_get_sync_stats(session, &stats) != PMEDIA_OK ||
+                stats.frames_presented < 1) {
+                g_media_compressed_error = "MP4 Audio-Master WaveOut + SYNC_AV completion failed";
+                goto fail;
+            }
+            pm_close(session);
+            session = NULL;
+            if (progress != NULL) progress("FFmpeg MP4 Audio-Master WaveOut + SYNC_AV muted playback OK");
+        } else if (res != PMEDIA_ERROR_UNSUPPORTED) {
+            g_media_compressed_error = "MP4 SYNC_AV open returned unexpected error";
+            goto fail;
+        }
+        free(vid_rgb);
+        vid_rgb = NULL;
+        free(file_buf);
+        file_buf = NULL;
+    }
+
+    free(y_buf); free(u_buf); free(v_buf);
+    free(dst_ref); free(dst_base); free(dst_accel);
+    g_media_compressed_error = "Media ABI 1.6 RGB565 conversion, P4 accel A/B, and A/V sync contract passed";
+    if (progress != NULL) progress(g_media_compressed_error);
+    return TRUE;
+
+fail:
+    _snprintf(phase, sizeof(phase), "media1405 failure: %s (err=%s)",
+              g_media_compressed_error == NULL ? "unknown" : g_media_compressed_error,
+              session == NULL ? "no session" : pm_last_error(session));
+    phase[sizeof(phase) - 1] = '\0';
+    if (progress != NULL) progress(phase);
+    if (session != NULL) pm_close(session);
+    if (vid_rgb != NULL) free(vid_rgb);
+    if (file_buf != NULL) free(file_buf);
+    if (y_buf != NULL) free(y_buf);
+    if (u_buf != NULL) free(u_buf);
+    if (v_buf != NULL) free(v_buf);
+    if (dst_ref != NULL) free(dst_ref);
+    if (dst_base != NULL) free(dst_base);
+    if (dst_accel != NULL) free(dst_accel);
     return FALSE;
 }

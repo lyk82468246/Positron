@@ -6,7 +6,7 @@
 
 Positron 为 CE 5.0 / WM 5.0 / WM 6.x ARMV4I 提供十一个资源有界、稳定 C ABI 的公共 DLL 及独立消费者 positron.exe（单二进制 `5.00`、动态 `aygshell.dll`/纯 CE5 `CommandBar` 及免 `commdlg.dll` 选择器）。Runtime 具备元数据/app 引用、开发目录/只读资源及受限开发存储，JSON 提供严格解析/标量编码；产品语义属于 DLL，test_host 只拥有 fixture/接线/断言。旧 ABI 与 v1–v4 表保留，EXE 主库 v5–v9 引入安装、更新登记、`app_preferences_ui`（SIP 开关）、`app_preferences_viewport`（网页视口倍率）与 `app_preferences_instance`（默认单实例、可选多实例）；目录空资源、SQL 队列与 SDK 已过自动门，Notes Debug 人工基本通过。
 
-Media 的 WAV PCM8/16 与 IMA、短小 H.264/AAC/MJPEG/MP3、TS/PS MPEG/MP2 与 AMR-NB/WB、MPEG-4 Part 2、AVI H.263、FLV H.264/AAC 和 H.264 Annex-B 解码/守卫合同已有双配置设备证据；单流时钟、固定 ADTS 变化拒绝与有界 MP4 混合源时钟保持，实际设备音频时钟同步仍未实现。Fragment CSS 坐标和 DB 契约验收继续有效。既有 EXE 人工门仍为 About 章节位置、Debug 构建时间和 Release CAB 安装版本，分别验收，不改变打包版本规则。
+Media 既有解码/守卫与旧时钟基线保持；Stage M0–M4B（ABI 1.6、P4 FFmpeg ARMv6/ARMv7 `d0–d15` NEON 汇编、`positron_http` Range/206、`app_media_source`、`positron.exe` 懒加载 `positron_media.dll` + 内置播放器、Runtime API v4 `media.playback` + `app_runtime_media` + SDK v4、`TEST 1403–1406/1408`）已过 Win32 61/61、CeGCC 双反汇编门与 ARMV4I 构建/PE 门，待 ARMV4I 设备门（下一步 M4C HTML5 `<audio>`/`<video>`）。Fragment CSS 坐标与 DB 契约验收有效；既有 EXE 人工门仍为 About 章节位置、Debug 构建时间和 Release CAB 安装版本。
 
 用户已确认 WinWorld 菜单展开/收起、SVG 与作者按钮外观正常；性能修正后的实际展开/收起不超过约 2 秒，期间地址栏与菜单可响应。不要恢复旧的“按钮无响应/图标仍损坏”假设；Release 点按耗时对照仍未完成，不把 Debug 体验扩大为全部设备的保证。
 
@@ -193,13 +193,9 @@ EXE 已建立 GET 文档 Browser identity 绑定，同文档片段跳转保留 D
 
 Debug 增量时间头由 `build.bat` 调 `write_build_time.ps1 -IfDirty` 刷新（`.vcproj` 保 `-IfMissing`），连编同步重编 `app_version.obj`、空增量零重编、Release 排除；`app_internal_pages.c`/`app_settings_store_debug.c` 自检修复过 `app_settings_gate`（20261127-142519）与 `app_downloads_gate`（20261127-142914）。
 
-### Media 视频参数恢复与 MP4 音视频截断/坏样本/PTS 边界已验收
+### Media 既有短媒体与 MP4 边界已验收
 
-ABI 1.3、上游/archive 与既有合同不变。调用与范围见 [Media README](../positron_media/README.md)、[能力矩阵](../docs/CAPABILITIES.md)；夹具来源见 [媒体夹具](../test_host/fixtures/media/README.md)。
-
-MP4 H.264 与 AAC 现均启用 `AV_EF_BITSTREAM|AV_EF_BUFFER|AV_EF_EXPLODE`、损坏帧拒绝、`AV_PKT_FLAG_CORRUPT`/空包与越过 `input_bytes` 的未读 sample 核验（避免把截断误报为 EOF），H.264 另查 AVCC NAL 长度 framing，且 `PMEDIA_OPEN_SCHEDULE_AV` 双游标对各自未用流设 `AVDISCARD_ALL` 避免跨流提早触发尾部截断，默认/调度均锁存 `PMEDIA_ERROR_STATE`。TEST1362 保护九帧恢复；TEST1387 覆盖视频坏 NAL/截断/B 帧控制；TEST1389 覆盖音频零 CTTS 控制、6 组音频截断/损坏 AAC 帧与音频负/回退 PTS。
-
-Debug `tmp/device-runs/20261127-203735-media-mp4-audio-debug/` 与 Release `tmp/device-runs/20261127-204434-media-mp4-audio-release/` 均为 25/25 PASS（1312,1331–1335,1337,1344,1347–1349,1352–1362,1387,1389,999）：唯一 PASS、零 ERROR/FAIL、完整日志/Core/crash PASS、holders=0 unavailable=0、0 新增 dump、回收后已删当前远端目录。首轮 `20261127-202109` 检出 `schedule_av` 未设 `AVDISCARD_ALL` 的跨流截断干扰，修复后双配置全过。C89/审计与串行 Debug/Release+CAB 0 错误通过；其他恢复/故障/峰值和 DirectShow 同步仍待门，tmp 不入 Git。
+ABI 1.6 兼容既有 1.3–1.5 合同，调用与范围见 [Media README](../positron_media/README.md)、[能力矩阵](../docs/CAPABILITIES.md)；夹具见 [媒体夹具](../test_host/fixtures/media/README.md)。MP4 H.264/AAC 严格错误检测与既有双配置 25/25 验收保持。Stage M0–M4B（流式 AVIO/WaveOut 主时钟/RGB565/A-V 同步、FFmpeg ARMv6+ARMv7 `d0–d15` NEON 汇编、`positron_http` Range/206、`app_media_*`、Runtime v4 `media.playback` 与 `TEST 1403–1406/1408`）已过 Win32 61/61、CeGCC 双反汇编门与 ARMV4I 构建/PE 门，待真机/WM6 设备门；M4C–M5 见 [ROADMAP](ROADMAP.md)。
 
 ### Core Fragment DPI 已验收与应用人工门
 
@@ -292,9 +288,9 @@ WMDC 连接由用户手动完成，只使用当前唯一目标；新部署不覆
 
 ## 路线图复核与唯一下一步
 
-路线图已复核（含 P0 UI/UX、v7–v9 设置、Core 统一聚焦、`TEST1391` DB 同步、EXE Cookie Jar、`TEST1392`–`1397` 性能/渲染/多 ISA 加速、P3C CE 5.0 / WM 5.0 兼容及 Runtime v2 / ChatBox PXI 底座）。HTTP Cookie 见 [Cookie 验收](../docs/history/HTTP_COOKIE_ACCEPTANCE.md)；EXE 共享 jar Debug `114313` `PASS`。
+路线图已复核（含 P0 UI/UX、v7–v9 设置、Core 统一聚焦、`TEST1391` DB 同步、EXE Cookie Jar、`TEST1392`–`1397` 性能/渲染/多 ISA 加速、P3C CE 5.0 / WM 5.0 兼容、Runtime v2/v3 / ChatBox / 2048 PXI 底座及 Media 完整音视频接入路线 Stage M0–M5）。HTTP Cookie 见 [Cookie 验收](../docs/history/HTTP_COOKIE_ACCEPTANCE.md)；EXE 共享 jar Debug `114313` `PASS`。
 
-P4 多 ISA 加速已落地：纯 C89 ABI v1（`compat/positron_accel_abi.h`，9 核含 TLS 1 KiB `FT0` `aes_ecb_encrypt` 与 4×32 位 `gcm_mult`）与 SEH 加载器（`compat/positron_accel_loader.c`，含 `probe_log`/同进程共享/零泄漏卸载），交付 `armv5te`/`x86` 与 CeGCC `armv6`/`armv7`，接入 `tls`（`bignum`/`sha256`/`aes`/`gcm`）/`image`/`archive`/`media`、`--accel=`、`about#system`、CAB/ZIP 与 `TEST 1397`（`rk_fips128` 预置 `.rdata` 规避 VS2008 ARM `/Ot` 展开误编译）。Win32 Rel 25/25、ARMV4I Rel 15+3 PE 门过；ARM920T `seh_reject=3` 零崩溃；PA690 命中 `armv7_simd_vfp3d16`（`probed_ok=3`、`crc_ms=10/1`）；H-21（MSM7225 ARM1136 无 VFP / WM 6.5）命中 `armv6_simd`、`TEST 1388/1392/1397/999` 全过（`probed_ok=2 seh_reject=1`、`mpi=5/3`、`crc=32/4`、`aes=33/10`、`gcm=9/7`），`winworldpc.com/` `res_ready=13/13`。待 S3C6410 实测。
+P4 多 ISA 加速已扩至 ABI v1 10 核 + `PositronAccelMediaDsp` FFmpeg 解码挂钩（`compat/positron_accel_abi.h`）：ARMv6 插件编入 FFmpeg 3.4 官方 `simple_idct_armv6`/`idctdsp_armv6`/`mpegaudiodsp_fixed_armv6`，ARMv7 插件（`armv7_neon_d16`）在此基础上增补仅用 `d0–d15/q0–q7` 的手写 NEON `yuv420_to_rgb565`/`pcm_fltp_to_s16le`/H.264 IDCT/Chroma MC8 & MC4/AAC Float DSP（CeGCC `objdump` + VS2008 `dumpbin` 双门禁锁零 `d16–d31`/`setend`）；SEH 加载器、4 插件与 `TEST 1397` 已过 Win32 与 ARMV4I 构建/PE 门，既往实机证据（ARM920T/PA690/H-21）保留，待真机复测。
 
 CE 5.0 / WM 5.0 单二进制（P3C）、硬件 Back 键切换与多平台发行已落地：16 个 ARMV4I 工程切 `/subsystem:windowsce,5.00`（CAB `positron-nightly-wm-ce5-armv4i.cab`、`OSVersionMin=5.00`；`nightly` 双包 ARMV4I + 静态 CRT Win32 与 `SHA256SUMS.txt`），去静态 `aygshell`/`imaging`/`wininet`/`toolhelp`，补纯 C `MulDiv`、动态壳（CE5 `CommandBar`/`--force-ce5-shell`）、免 `commdlg` 选择器与 `HI_RES_AWARE`；`verify_arm_binaries.ps1` 硬锁 `5.00` 与零 CE5 缺失序数。Back 键非编辑态切焦点/滚动、连按 3 次退出。WM 5.0 PPC/SP（`5.1.1700`）实测通过；纯 CE5/WM5 SP 实体按键留人工。
 

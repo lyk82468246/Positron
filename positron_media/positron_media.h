@@ -22,7 +22,7 @@ extern "C" {
 #define PMEDIA_API __declspec(dllimport)
 #endif
 
-#define PMEDIA_ABI_VERSION 0x00010003UL
+#define PMEDIA_ABI_VERSION 0x00010006UL
 #define PMEDIA_STRUCT_VERSION 1UL
 #define PMEDIA_MAX_PLANES 3
 
@@ -44,6 +44,24 @@ typedef void *pm_session;
  * Compressed packet guard is after demux, not an FFmpeg allocation ceiling. */
 #define PMEDIA_OPEN_SCHEDULE_AV 4UL
 #define PMEDIA_SCHEDULE_AV_PACKET_BYTES 262144
+/* Stream/on-demand source I/O via host pm_source_callbacks without copying the
+ * entire input into memory (lifts the 16 MiB RAM copy limit).  Mutually
+ * exclusive with legacy memory-cached SCHEDULE_* flags.  Supports >16 MiB
+ * seekable sources, container-level non-zero pm_seek(), and transient
+ * PMEDIA_WOULD_BLOCK retries during pm_pump(). */
+#define PMEDIA_OPEN_STREAMING_IO 8UL
+#define PMEDIA_STREAMING_MAX_PACKET_BYTES 524288
+/* Route decoded S16LE audio directly to a session-owned multi-buffered WaveOut
+ * sink (supports all software-decoded audio formats).  May be combined with
+ * PMEDIA_OPEN_STREAMING_IO and/or PMEDIA_OPEN_SYNC_AV; mutually exclusive with
+ * legacy SCHEDULE_* flags. */
+#define PMEDIA_OPEN_AUDIO_WAVEOUT 16UL
+#define PMEDIA_VOLUME_MAX 65535
+/* Audio-master A/V synchronization and tiered late-frame dropping for
+ * software-decoded playback.  May be combined with PMEDIA_OPEN_STREAMING_IO
+ * and/or PMEDIA_OPEN_AUDIO_WAVEOUT; mutually exclusive with legacy SCHEDULE_*
+ * flags. */
+#define PMEDIA_OPEN_SYNC_AV 32UL
 
 enum {
     PMEDIA_OK = 0,
@@ -238,8 +256,22 @@ typedef struct pm_probe_info {
     pm_capabilities capabilities;
 } pm_probe_info;
 
+typedef struct pm_sync_stats {
+    unsigned long size;
+    unsigned long frames_presented;
+    unsigned long frames_dropped_render;
+    unsigned long frames_dropped_decode;
+    pm_position master_clock_us;
+    pm_position last_video_pts_us;
+    pm_position last_av_diff_us;
+    int suggested_wait_ms;
+} pm_sync_stats;
+
 PMEDIA_API unsigned long pm_abi_version(void);
 PMEDIA_API int pm_probe(const pm_source_callbacks *source, pm_probe_info *out_info);
+PMEDIA_API int pm_probe_ex(const pm_source_callbacks *source,
+                           unsigned long flags,
+                           pm_probe_info *out_info);
 PMEDIA_API int pm_open(const pm_source_callbacks *source,
                        const pm_open_options *options,
                        const pm_output_callbacks *output,
@@ -254,6 +286,24 @@ PMEDIA_API int pm_get_stream_info(pm_session session, pm_stream_info *out_info);
 PMEDIA_API int pm_get_capabilities(pm_session session, pm_capabilities *out_capabilities);
 PMEDIA_API int pm_get_backend(pm_session session);
 PMEDIA_API const char *pm_last_error(pm_session session);
+
+/* ABI 1.5 additive audio playback controls and hardware clock query.
+ * Volume uses software fixed-point scaling (0..65535) and never mutates
+ * system-wide mixer volume. */
+PMEDIA_API int pm_set_volume(pm_session session, int volume);
+PMEDIA_API int pm_get_volume(pm_session session, int *out_volume);
+PMEDIA_API int pm_set_muted(pm_session session, int muted);
+PMEDIA_API int pm_get_muted(pm_session session, int *out_muted);
+PMEDIA_API int pm_get_playback_clock_us(pm_session session,
+                                        pm_position *out_clock_us);
+
+/* ABI 1.6 additive I420 -> RGB565 conversion (dispatches to P4 acceleration
+ * when available, with bit-exact C89 BT.601 fallback) and A/V sync stats. */
+PMEDIA_API int pm_convert_video_rgb565(const pm_video_frame *frame,
+                                       unsigned short *dst_rgb565,
+                                       int dst_stride_pixels);
+PMEDIA_API int pm_get_sync_stats(pm_session session,
+                                 pm_sync_stats *out_stats);
 
 #ifdef __cplusplus
 }

@@ -183,7 +183,7 @@ static int manifests1400(void)
     int ok;
     ok = 0; m = NULL;
     for (i = 0; i < 9; i++) {
-        api = i < 2 || i == 8 ? 1U : i == 7 ? 4U : 2U;
+        api = i < 2 || i == 8 ? 1U : i == 7 ? 5U : 2U;
         manifest1400(json, api, 1, permissions[i], i == 6 ? "[{\"version\":1,\"file\":\"one.sql\"}]" : "[]");
         CHECK1400(PRuntime_ManifestCreate(json, (unsigned int)strlen(json), &m) == expected[i]);
         if (m) {
@@ -412,12 +412,12 @@ static int directory1400(unsigned int v3)
         CHECK1400(PRuntime_DevelopmentDirectoryOpen("\\budget-root", 12, &provider, &directory) == PRUNTIME_OK);
         CHECK1400(PRuntime_DirectoryGetApiVersion(directory, &api) == PRUNTIME_OK && api == (mode ? (v3 ? 3U : 2U) : 1U));
         if (v3 && mode) CHECK1400(PRuntime_DirectoryGetLaunchMode(directory) == PRUNTIME_LAUNCH_STANDALONE);
-        options.granted_permissions = migration.granted_permissions = v3 && mode ? PRUNTIME_PERMISSION_ALL : BUDGET_V2_PERMISSIONS;
+        options.granted_permissions = migration.granted_permissions = v3 && mode ? PRUNTIME_PERMISSION_V3_ALL : BUDGET_V2_PERMISSIONS;
         if (mode) {
             options.granted_permissions |= v3 ? 16UL : 8UL; migration.granted_permissions |= v3 ? 16UL : 8UL;
             CHECK1400(PRuntime_DevelopmentStorageOpen(directory, &options, &location, &storage, NULL) == PRUNTIME_UNSUPPORTED && !storage);
             CHECK1400(PRuntime_DirectoryPrepareMigrations(directory, &migration, &plan) == PRUNTIME_UNSUPPORTED && !plan);
-            options.granted_permissions = migration.granted_permissions = v3 ? PRUNTIME_PERMISSION_ALL : BUDGET_V2_PERMISSIONS;
+            options.granted_permissions = migration.granted_permissions = v3 ? PRUNTIME_PERMISSION_V3_ALL : BUDGET_V2_PERMISSIONS;
         }
         if (!mode) {
             CHECK1400(PRuntime_DevelopmentStorageOpen(directory, &options, &location, &storage, NULL) == PRUNTIME_UNSUPPORTED && !storage);
@@ -490,7 +490,7 @@ static int lifecycle1400(unsigned int api)
     installed.open = installed_open1400; installed.refresh = installed_refresh1400; installed.close = registry_close1400;
     memset(&data_options, 0, sizeof(data_options)); data_options.size = sizeof(data_options); data_options.version = 1; data_options.vm_budget = 100000;
     memset(&storage_options, 0, sizeof(storage_options)); storage_options.size = sizeof(storage_options); storage_options.version = 1;
-    storage_options.granted_permissions = api == 3 ? PRUNTIME_PERMISSION_ALL : BUDGET_V2_PERMISSIONS; storage_options.vm_budget = 100000;
+    storage_options.granted_permissions = api == 3 ? PRUNTIME_PERMISSION_V3_ALL : BUDGET_V2_PERMISSIONS; storage_options.vm_budget = 100000;
     memset(&update_options, 0, sizeof(update_options)); update_options.size = sizeof(update_options); update_options.version = 1; update_options.confirmed = 1;
     memset(&publication, 0, sizeof(publication)); publication.size = sizeof(publication); publication.version = 1; publication.user_data = &f;
     publication.read = pair_read1400; publication.compare_exchange = pair_cas1400;
@@ -512,7 +512,7 @@ static int lifecycle1400(unsigned int api)
         for (step = 0, rc = 0; step < 32 && !rc; step++) rc = PRuntime_InstallIntentStep(intent);
         CHECK1400(rc == PRUNTIME_INTENT_DONE && f.record.approval.runtime_api_version == api &&
             f.record.approval.approved_permissions == (api == 3 ? (mode == 2 ? 0UL : mode ?
-            PRUNTIME_PERMISSION_SOFTKEYS : PRUNTIME_PERMISSION_ALL) : mode ? PRUNTIME_PERMISSION_HTTP : BUDGET_V2_PERMISSIONS));
+            PRUNTIME_PERMISSION_SOFTKEYS : PRUNTIME_PERMISSION_V3_ALL) : mode ? PRUNTIME_PERMISSION_HTTP : BUDGET_V2_PERMISSIONS));
         if (!mode) {
             CHECK1400(path1400(&f, L"installed", mode)); owned = 1;
             CHECK1400(PRuntime_InstallDataBegin(intent, &data_options, &location, &data) == PRUNTIME_OK);

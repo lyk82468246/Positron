@@ -25,15 +25,35 @@ if [ -z "$CC" ]; then
     exit 2
 fi
 
+OBJ_FF_IDCT="/tmp/pacc_ff_simple_idct_v6_$$.o"
+OBJ_FF_IDCTDSP="/tmp/pacc_ff_idctdsp_v6_$$.o"
+OBJ_FF_MPA="/tmp/pacc_ff_mpadsp_v6_$$.o"
+OBJ_V6_C="/tmp/pacc_armv6_c_$$.o"
+OBJ_V7_C="/tmp/pacc_armv7_c_$$.o"
+OBJ_V7_ASM="/tmp/pacc_armv7_neon_$$.o"
+OBJ_V7_FF_NEON="/tmp/pacc_armv7_ff_neon_$$.o"
+trap 'rm -f "$OBJ_FF_IDCT" "$OBJ_FF_IDCTDSP" "$OBJ_FF_MPA" "$OBJ_V6_C" "$OBJ_V7_C" "$OBJ_V7_ASM" "$OBJ_V7_FF_NEON"' EXIT
+
+echo "Assembling official FFmpeg 3.4.14 ARMv6 integer DSP sources ..."
+FF_ASM_INC="-I$REPO_ROOT/positron_accel/cegcc/ff_asm_config -I$REPO_ROOT/third_party/ffmpeg-3.4.14"
+"$CC" -march=armv6 -mfloat-abi=soft $FF_ASM_INC -c "$REPO_ROOT/third_party/ffmpeg-3.4.14/libavcodec/arm/simple_idct_armv6.S" -o "$OBJ_FF_IDCT"
+"$CC" -march=armv6 -mfloat-abi=soft $FF_ASM_INC -c "$REPO_ROOT/third_party/ffmpeg-3.4.14/libavcodec/arm/idctdsp_armv6.S" -o "$OBJ_FF_IDCTDSP"
+"$CC" -march=armv6 -mfloat-abi=soft $FF_ASM_INC -c "$REPO_ROOT/third_party/ffmpeg-3.4.14/libavcodec/arm/mpegaudiodsp_fixed_armv6.S" -o "$OBJ_FF_MPA"
+
 echo "Building positron_accel_armv6.dll using $CC ..."
 "$CC" \
     -march=armv6 -mfloat-abi=soft -mno-unaligned-access -mword-relocations \
     -fno-math-errno -fno-zero-initialized-in-bss -fno-common -fno-builtin \
     -O3 -Wall -Wextra -Wno-unused-function -DNDEBUG -D_WIN32_WCE=0x500 -DUNDER_CE \
     -I"$REPO_ROOT/compat" -I"$REPO_ROOT/positron_accel/common" \
+    -c "$REPO_ROOT/positron_accel/cegcc/accel_armv6.c" \
+    -o "$OBJ_V6_C"
+
+"$CC" \
+    -march=armv6 -mfloat-abi=soft \
     -shared -nostdlib -Wl,--entry=DllMain \
     -Wl,-T,"$REPO_ROOT/positron_accel/cegcc/wince_dll.ld" \
-    "$REPO_ROOT/positron_accel/cegcc/accel_armv6.c" \
+    "$OBJ_V6_C" "$OBJ_FF_IDCT" "$OBJ_FF_IDCTDSP" "$OBJ_FF_MPA" \
     "$REPO_ROOT/positron_accel/cegcc/accel_armv6.def" \
     -o "$OUT_REL/positron_accel_armv6.dll" \
     -lgcc -Wl,--subsystem,wince:5.00 -Wl,--strip-all
@@ -41,18 +61,67 @@ echo "Building positron_accel_armv6.dll using $CC ..."
 python3 "$REPO_ROOT/scripts/fix_cegcc_pe.py" "$OUT_REL/positron_accel_armv6.dll"
 cp -f "$OUT_REL/positron_accel_armv6.dll" "$OUT_DBG/positron_accel_armv6.dll"
 
-echo "Building positron_accel_armv7.dll using $CC ..."
+echo "Building positron_accel_armv7.dll using $CC (C: vfpv3-d16, ASM: FFmpeg ARMv6 + neon d0-d15 only) ..."
 "$CC" \
     -march=armv7-a -mfpu=vfpv3-d16 -mfloat-abi=softfp -mno-unaligned-access -mword-relocations \
     -fno-math-errno -fno-zero-initialized-in-bss -fno-common -fno-builtin \
     -O3 -Wall -Wextra -Wno-unused-function -DNDEBUG -D_WIN32_WCE=0x500 -DUNDER_CE \
     -I"$REPO_ROOT/compat" -I"$REPO_ROOT/positron_accel/common" \
+    -c "$REPO_ROOT/positron_accel/cegcc/accel_armv7.c" \
+    -o "$OBJ_V7_C"
+
+"$CC" \
+    -march=armv7-a -mfpu=neon -mfloat-abi=softfp \
+    -c "$REPO_ROOT/positron_accel/cegcc/accel_armv7_neon_d16.S" \
+    -o "$OBJ_V7_ASM"
+
+"$CC" \
+    -march=armv7-a -mfpu=neon -mfloat-abi=softfp \
+    -c "$REPO_ROOT/positron_accel/cegcc/accel_armv7_ffmpeg_neon_d16.S" \
+    -o "$OBJ_V7_FF_NEON"
+
+"$CC" \
+    -march=armv7-a -mfpu=vfpv3-d16 -mfloat-abi=softfp \
     -shared -nostdlib -Wl,--entry=DllMain \
     -Wl,-T,"$REPO_ROOT/positron_accel/cegcc/wince_dll.ld" \
-    "$REPO_ROOT/positron_accel/cegcc/accel_armv7.c" \
+    "$OBJ_V7_C" "$OBJ_V7_ASM" "$OBJ_V7_FF_NEON" "$OBJ_FF_IDCT" "$OBJ_FF_IDCTDSP" "$OBJ_FF_MPA" \
     "$REPO_ROOT/positron_accel/cegcc/accel_armv7.def" \
     -o "$OUT_REL/positron_accel_armv7.dll" \
     -lgcc -Wl,--subsystem,wince:5.00 -Wl,--strip-all
+
+OBJDUMP="${CC%gcc}objdump"
+if ! command -v "$OBJDUMP" >/dev/null 2>&1; then
+    echo "ERROR: $OBJDUMP not found for disassembly audit!" >&2
+    exit 3
+fi
+echo "Auditing unstripped ARMv6 & ARMv7 object disassemblies via $OBJDUMP ..."
+DIS_V6="$("$OBJDUMP" -d "$OBJ_V6_C" "$OBJ_FF_IDCT" "$OBJ_FF_IDCTDSP" "$OBJ_FF_MPA" | awk -F'\t' 'NF>=3 { print $3 "\t" $4 }' | grep -v '<UNPREDICTABLE>')"
+if printf '%s\n' "$DIS_V6" | grep -Eqi '^\s*(setend|vldr|vstr|vld1|vst1|vmul\.|vadd\.|vsub\.|vcvt\.|fmuls|fadds|flds|fsts)\b'; then
+    echo "ERROR: FORBIDDEN setend/VFP/NEON instruction detected in ARMv6 objects!" >&2
+    exit 3
+fi
+if ! printf '%s\n' "$DIS_V6" | grep -Eqi '\bsmlsd\b'; then
+    echo "ERROR: expected FFmpeg simple_idct_armv6 smlsd instruction in ARMv6 objects!" >&2
+    exit 3
+fi
+DIS_V7="$("$OBJDUMP" -d "$OBJ_V7_C" "$OBJ_V7_ASM" "$OBJ_V7_FF_NEON" "$OBJ_FF_IDCT" "$OBJ_FF_IDCTDSP" "$OBJ_FF_MPA" | awk -F'\t' 'NF>=3 { print $3 "\t" $4 }' | grep -v '<UNPREDICTABLE>')"
+if printf '%s\n' "$DIS_V7" | grep -Eqi '\b(d1[6-9]|d2[0-9]|d3[01]|q[89]|q1[0-5]|setend)\b'; then
+    echo "ERROR: FORBIDDEN d16-d31 / q8-q15 / setend usage detected in ARMv7 objects!" >&2
+    exit 3
+fi
+if ! printf '%s\n' "$DIS_V7" | grep -Eqi '\bvqshrun\.s32\b'; then
+    echo "ERROR: expected NEON vqshrun.s32 in ARMv7 objects!" >&2
+    exit 3
+fi
+if ! printf '%s\n' "$DIS_V7" | grep -Eqi '\bvrshrn\.i16\b|\bvrshrn\.u16\b'; then
+    echo "ERROR: expected FFmpeg H.264 Chroma MC NEON vrshrn in ARMv7 objects!" >&2
+    exit 3
+fi
+if ! printf '%s\n' "$DIS_V7" | grep -Eqi '\bvst2\.16\b'; then
+    echo "ERROR: expected NEON vst2.16 in ARMv7 objects!" >&2
+    exit 3
+fi
+echo "CeGCC objdump audit OK: FFmpeg ARMv6 + NEON q0-q7 verified, ZERO d16-d31/q8-q15/setend."
 
 python3 "$REPO_ROOT/scripts/fix_cegcc_pe.py" "$OUT_REL/positron_accel_armv7.dll"
 cp -f "$OUT_REL/positron_accel_armv7.dll" "$OUT_DBG/positron_accel_armv7.dll"

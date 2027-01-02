@@ -15,6 +15,9 @@ typedef struct stream_request {
     int sensitive_headers;
     int custom_user_agent;
     int general_request;
+    int has_requested_range;
+    __int64 requested_range_start;
+    __int64 requested_range_end;
     char method[8];
     unsigned char* body;
     unsigned long body_bytes;
@@ -171,7 +174,7 @@ static int stream_decimal(const char* text, __int64* result)
 static int stream_headers(stream_reader* reader, int* chunked, char* location)
 {
     static const char* SINGLETON[] = { "Content-Length", "Transfer-Encoding", "Content-Type",
-        "Content-Disposition", "Content-Encoding", "Location" };
+        "Content-Disposition", "Content-Encoding", "Content-Range", "Location" };
     stream_request* request;
     char line[1024];
     char duplicate[1024];
@@ -399,6 +402,137 @@ static int stream_identity(const char* headers, char* etag,
     rc = stream_field(headers, "Last-Modified", 0, modified, 128);
     return rc == PHTTP_STREAM_STATE ? PHTTP_STREAM_OK : rc;
 }
+static int stream_accept_ranges_bytes(const char* headers)
+{
+    char value[256];
+    const char* p;
+    const char* start;
+    const char* end;
+    unsigned long occ;
+    int rc;
+    int saw_bytes;
+    int saw_none;
+    saw_bytes = 0; saw_none = 0;
+    for (occ = 0; occ < PHTTP_STREAM_MAX_HEADER_FIELDS; occ++) {
+        rc = stream_field(headers, "Accept-Ranges", occ, value, sizeof(value));
+        if (rc == PHTTP_STREAM_STATE) { break; }
+        if (rc != PHTTP_STREAM_OK) { return -1; }
+        p = value;
+        for (;;) {
+            while (*p == ' ' || *p == '\t' || *p == ',') { p++; }
+            if (*p == '\0') { break; }
+            start = p;
+            while (*p != '\0' && *p != ',') { p++; }
+            end = p;
+            while (end > start && (end[-1] == ' ' || end[-1] == '\t')) { end--; }
+            if ((size_t)(end - start) == 5 && stream_ci(start, "bytes", 5)) { saw_bytes = 1; }
+            else if ((size_t)(end - start) == 4 && stream_ci(start, "none", 4)) { saw_none = 1; }
+        }
+    }
+    return (saw_bytes && !saw_none) ? 1 : 0;
+}
+static int stream_parse_decimal_span(const char* start, const char* end, __int64* out)
+{
+    __int64 value;
+    const char* p;
+    if (start >= end) { return 0; }
+    value = 0;
+    for (p = start; p < end; p++) {
+        if (*p < '0' || *p > '9' || value > (9223372036854775807i64 - 9) / 10) { return 0; }
+        value = value * 10 + (*p - '0');
+    }
+    *out = value;
+    return 1;
+}
+static int stream_parse_content_range(const char* text, __int64* out_start,
+        __int64* out_end, __int64* out_total, int* out_unsatisfied)
+{
+    const char* p;
+    const char* dash;
+    const char* slash;
+    const char* end_ptr;
+    __int64 start;
+    __int64 end;
+    __int64 total;
+    if (text == NULL || strlen(text) < 8 || !stream_ci(text, "bytes ", 6)) { return 0; }
+    p = text + 6;
+    end_ptr = p + strlen(p);
+    if (p[0] == '*' && p[1] == '/') {
+        if (!stream_parse_decimal_span(p + 2, end_ptr, &total)) { return 0; }
+        *out_start = -1; *out_end = -1; *out_total = total; *out_unsatisfied = 1;
+        return 1;
+    }
+    dash = strchr(p, '-');
+    if (dash == NULL) { return 0; }
+    slash = strchr(dash + 1, '/');
+    if (slash == NULL) { return 0; }
+    if (!stream_parse_decimal_span(p, dash, &start) ||
+            !stream_parse_decimal_span(dash + 1, slash, &end)) { return 0; }
+    if (start < 0 || end < start || (end - start) >= 9223372036854775807i64) { return 0; }
+    if (slash + 1 < end_ptr && slash[1] == '*' && slash + 2 == end_ptr) {
+        total = -1;
+    } else {
+        if (!stream_parse_decimal_span(slash + 1, end_ptr, &total)) { return 0; }
+        if (end >= total) { return 0; }
+    }
+    *out_start = start; *out_end = end; *out_total = total; *out_unsatisfied = 0;
+    return 1;
+}
+static int stream_parse_range_from_block(const char* headers, int status_code,
+        __int64 content_length, PHttpRangeInfo* out_info)
+{
+    PHttpRangeInfo info;
+    char duplicate[256];
+    char range_text[256];
+    __int64 start;
+    __int64 end;
+    __int64 total;
+    int unsatisfied;
+    int accept_rc;
+    int rc;
+    memset(&info, 0, sizeof(info));
+    info.size = sizeof(info);
+    info.version = PHTTP_RANGE_VERSION;
+    info.status_code = status_code;
+    info.start = -1; info.end = -1; info.total = -1;
+    if (stream_field(headers, "Content-Range", 1, duplicate, sizeof(duplicate)) != PHTTP_STREAM_STATE) {
+        return PHTTP_STREAM_PROTOCOL;
+    }
+    accept_rc = stream_accept_ranges_bytes(headers);
+    if (accept_rc < 0) { return PHTTP_STREAM_LIMIT; }
+    if (accept_rc > 0) { info.flags |= PHTTP_RANGE_FLAG_ACCEPT_BYTES; }
+    rc = stream_field(headers, "Content-Range", 0, range_text, sizeof(range_text));
+    if (rc == PHTTP_STREAM_LIMIT) { return PHTTP_STREAM_LIMIT; }
+    if (rc == PHTTP_STREAM_OK) {
+        if (!stream_parse_content_range(range_text, &start, &end, &total, &unsatisfied)) {
+            return PHTTP_STREAM_PROTOCOL;
+        }
+        if (status_code == 206) {
+            if (unsatisfied) { return PHTTP_STREAM_PROTOCOL; }
+            if (content_length >= 0 && (end - start + 1) != content_length) {
+                return PHTTP_STREAM_PROTOCOL;
+            }
+            info.flags |= PHTTP_RANGE_FLAG_HAS_RANGE;
+            info.start = start;
+            info.end = end;
+            if (total >= 0) {
+                info.flags |= PHTTP_RANGE_FLAG_TOTAL_KNOWN;
+                info.total = total;
+            }
+        } else if (status_code == 416) {
+            if (!unsatisfied) { return PHTTP_STREAM_PROTOCOL; }
+            info.flags |= PHTTP_RANGE_FLAG_UNSATISFIABLE | PHTTP_RANGE_FLAG_TOTAL_KNOWN;
+            info.total = total;
+        }
+    } else if (rc == PHTTP_STREAM_STATE) {
+        if (status_code == 206) { return PHTTP_STREAM_PROTOCOL; }
+        if (status_code == 416) { info.flags |= PHTTP_RANGE_FLAG_UNSATISFIABLE; }
+    } else {
+        return rc;
+    }
+    *out_info = info;
+    return PHTTP_STREAM_OK;
+}
 static int stream_execute(HANDLE handle, int probe_only)
 {
     stream_request* request;
@@ -546,6 +680,21 @@ static int stream_execute(HANDLE handle, int probe_only)
             if (rc == PHTTP_STREAM_OK && (request->result.status_code < 200 ||
                     request->result.status_code >= 300)) rc = PHTTP_PROBE_HTTP_STATUS;
             break; /* discard bounded read-ahead, never parse/deliver body */
+        }
+        if (request->has_requested_range && request->result.status_code == 206) {
+            PHttpRangeInfo range_info;
+            rc = stream_parse_range_from_block(request->response_headers, 206,
+                    request->result.total, &range_info);
+            if (rc != PHTTP_STREAM_OK) { break; }
+            if (range_info.start != request->requested_range_start ||
+                    (request->requested_range_end >= 0 &&
+                    range_info.end > request->requested_range_end)) {
+                rc = PHTTP_STREAM_PROTOCOL; break;
+            }
+            if (!chunked && request->result.total < 0 &&
+                    (range_info.end - range_info.start + 1) > (__int64)request->options.body_limit) {
+                rc = PHTTP_STREAM_LIMIT; break;
+            }
         }
         if (request->options.headers != NULL && request->options.headers(request->options.user_data,
                 &request->result, request->response_headers, request->response_header_bytes) != 0) { rc = PHTTP_STREAM_SINK; break; }
@@ -779,4 +928,109 @@ PHTTP_API int PHttp_ProbeMatchFinalHeaders(const PHttpProbeResult* probe,
         return PHTTP_PROBE_CHANGED;
     }
     return PHTTP_STREAM_OK;
+}
+PHTTP_API int PHttp_ParseRangeHeaders(const PHttpStreamResult* metadata,
+        const char* headers, unsigned long header_bytes,
+        PHttpRangeInfo* out_info)
+{
+    char* copy;
+    PHttpRangeInfo parsed;
+    int rc;
+    if (metadata == NULL || headers == NULL || out_info == NULL ||
+            metadata->size != sizeof(*metadata) || metadata->version != PHTTP_STREAM_VERSION ||
+            metadata->status_code < 100 || metadata->status_code > 599 ||
+            metadata->total < -1 ||
+            out_info->size != sizeof(*out_info) || out_info->version != PHTTP_RANGE_VERSION ||
+            header_bytes < 16) {
+        return PHTTP_STREAM_ARGUMENT;
+    }
+    if (header_bytes > PHTTP_STREAM_HEADERS_MAX_BYTES) { return PHTTP_STREAM_LIMIT; }
+    if (memchr(headers, '\0', header_bytes) != NULL) { return PHTTP_STREAM_PROTOCOL; }
+    copy = (char*)malloc(header_bytes + 1);
+    if (copy == NULL) { return PHTTP_STREAM_MEMORY; }
+    memcpy(copy, headers, header_bytes); copy[header_bytes] = '\0';
+    rc = probe_header_block(copy, header_bytes, metadata->status_code);
+    if (rc == PHTTP_STREAM_OK) {
+        rc = stream_parse_range_from_block(copy, metadata->status_code,
+                metadata->total, &parsed);
+    }
+    free(copy);
+    if (rc == PHTTP_STREAM_OK) { *out_info = parsed; }
+    return rc;
+}
+PHTTP_API int PHttp_StreamCreateRangeGet(const char* url,
+        __int64 start, __int64 end, const char** headers,
+        const PHttpStreamOptions* options, HANDLE* out_request)
+{
+    PHttpStreamRequestOptions req;
+    const char* merged[33];
+    char range_header[96];
+    stream_request* obj;
+    unsigned long i;
+    size_t colon;
+    int written;
+    int rc;
+    if (!phttp_stream_initialized()) { return PHTTP_STREAM_STATE; }
+    if (url == NULL || url[0] == '\0' || start < 0 ||
+            (end != -1 && end < start) ||
+            (end >= 0 && (end - start) >= 9223372036854775807i64) ||
+            options == NULL || out_request == NULL) {
+        return PHTTP_STREAM_ARGUMENT;
+    }
+    i = 0;
+    if (headers != NULL) {
+        while (headers[i] != NULL) {
+            if (i == 31) { return PHTTP_STREAM_LIMIT; }
+            if (stream_header_name(headers[i], &colon) &&
+                    colon == 5 && stream_ci(headers[i], "Range", 5)) {
+                return PHTTP_STREAM_ARGUMENT;
+            }
+            merged[i] = headers[i];
+            i++;
+        }
+    }
+    if (end < 0) {
+        written = _snprintf(range_header, sizeof(range_header), "Range: bytes=%I64d-", start);
+    } else {
+        written = _snprintf(range_header, sizeof(range_header), "Range: bytes=%I64d-%I64d", start, end);
+    }
+    if (written < 0 || written >= (int)sizeof(range_header)) { return PHTTP_STREAM_ARGUMENT; }
+    merged[i++] = range_header;
+    merged[i] = NULL;
+    memset(&req, 0, sizeof(req));
+    req.size = sizeof(req);
+    req.version = PHTTP_STREAM_REQUEST_VERSION;
+    req.method = "GET";
+    req.url = url;
+    req.headers = merged;
+    rc = stream_create(url, merged, options, out_request, 0, &req);
+    if (rc == PHTTP_STREAM_OK) {
+        obj = (stream_request*)(*out_request);
+        obj->has_requested_range = 1;
+        obj->requested_range_start = start;
+        obj->requested_range_end = end;
+    }
+    return rc;
+}
+PHTTP_API int PHttp_StreamGetRangeInfo(HANDLE handle, PHttpRangeInfo* out_info)
+{
+    stream_request* request;
+    PHttpRangeInfo parsed;
+    int rc;
+    request = (stream_request*)handle;
+    if (request == NULL || out_info == NULL ||
+            out_info->size != sizeof(*out_info) ||
+            out_info->version != PHTTP_RANGE_VERSION) {
+        return PHTTP_STREAM_ARGUMENT;
+    }
+    EnterCriticalSection(&request->lock);
+    if (request->state != 2 || request->probe_only || request->response_header_bytes == 0) {
+        LeaveCriticalSection(&request->lock);
+        return PHTTP_STREAM_STATE;
+    }
+    rc = stream_parse_range_from_block(request->response_headers,
+            request->result.status_code, request->result.total, &parsed);
+    LeaveCriticalSection(&request->lock);
+    if (rc == PHTTP_STREAM_OK) { *out_info = parsed; }
+    return rc;
 }

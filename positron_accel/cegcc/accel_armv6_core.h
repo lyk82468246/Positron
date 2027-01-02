@@ -55,6 +55,13 @@ static __inline__ int pacc_v6_ssat16(int x)
     return out;
 }
 
+static __inline__ unsigned int pacc_v6_usat8_asr8(int x)
+{
+    unsigned int out;
+    __asm__("usat %0, #8, %1, asr #8" : "=r"(out) : "r"(x));
+    return out;
+}
+
 static __inline__ unsigned int pacc_v6_clz(unsigned int x)
 {
     unsigned int out;
@@ -106,6 +113,10 @@ static int pacc_v6_isa_probe(void)
         return 0;
     }
     if (pacc_v6_ssat16(50000) != 32767 || pacc_v6_ssat16(-50000) != -32768) {
+        return 0;
+    }
+    if (pacc_v6_usat8_asr8(-500) != 0U || pacc_v6_usat8_asr8(70000) != 255U ||
+        pacc_v6_usat8_asr8(128 * 256) != 128U) {
         return 0;
     }
     if (pacc_v6_clz(0x00100000U) != 11U) {
@@ -432,6 +443,109 @@ static void pacc_v6_gcm_mult(const unsigned int hh_u32[32],
         output[13] = (unsigned char) ((zl_lo >> 16) & 0xFFU);
         output[14] = (unsigned char) ((zl_lo >> 8) & 0xFFU);
         output[15] = (unsigned char) (zl_lo & 0xFFU);
+    }
+}
+
+/* Domain D2: ARMv6/ARMv7 branchless USAT8_ASR8 I420 -> RGB565 kernel.
+ * Uses 2x2 chroma reuse and aligned 32-bit dual-pixel stores when safe. */
+static __inline__ unsigned int pacc_v6_pack_rgb565(int yv, int r_off, int g_off, int b_off)
+{
+    unsigned int r = pacc_v6_usat8_asr8(yv + r_off);
+    unsigned int g = pacc_v6_usat8_asr8(yv + g_off);
+    unsigned int b = pacc_v6_usat8_asr8(yv + b_off);
+    return ((r & 0xF8U) << 8) | ((g & 0xFCU) << 3) | (b >> 3);
+}
+
+static void pacc_v6_yuv420_to_rgb565(unsigned short *dst_rgb565,
+        int dst_stride_pixels,
+        const unsigned char *y_plane, int y_stride,
+        const unsigned char *u_plane, int u_stride,
+        const unsigned char *v_plane, int v_stride,
+        int width, int height, int full_range)
+{
+    int y;
+    int x;
+    int even_w;
+
+    if (dst_rgb565 == NULL || y_plane == NULL || u_plane == NULL || v_plane == NULL ||
+        width <= 0 || height <= 0 || dst_stride_pixels < width) {
+        return;
+    }
+    even_w = width & ~1;
+
+    for (y = 0; y < height; y += 2) {
+        const unsigned char *y0 = y_plane + y * y_stride;
+        const unsigned char *y1 = (y + 1 < height) ? (y0 + y_stride) : NULL;
+        const unsigned char *up = u_plane + (y >> 1) * u_stride;
+        const unsigned char *vp = v_plane + (y >> 1) * v_stride;
+        unsigned short *d0 = dst_rgb565 + y * dst_stride_pixels;
+        unsigned short *d1 = (y1 != NULL) ? (d0 + dst_stride_pixels) : NULL;
+        int d0_aligned = ((((size_t) d0) & 3U) == 0U);
+        int d1_aligned = (d1 != NULL && ((((size_t) d1) & 3U) == 0U));
+
+        for (x = 0; x < even_w; x += 2) {
+            int d = (int) up[x >> 1] - 128;
+            int e = (int) vp[x >> 1] - 128;
+            int r_off, g_off, b_off;
+            int yv0, yv1;
+            unsigned int p0, p1;
+
+            if (full_range) {
+                r_off = 359 * e;
+                g_off = -88 * d - 183 * e;
+                b_off = 454 * d;
+                yv0 = ((int) y0[x] << 8) + 128;
+                yv1 = ((int) y0[x + 1] << 8) + 128;
+            } else {
+                r_off = 409 * e;
+                g_off = -100 * d - 208 * e;
+                b_off = 516 * d;
+                yv0 = 298 * ((int) y0[x] - 16) + 128;
+                yv1 = 298 * ((int) y0[x + 1] - 16) + 128;
+            }
+            p0 = pacc_v6_pack_rgb565(yv0, r_off, g_off, b_off);
+            p1 = pacc_v6_pack_rgb565(yv1, r_off, g_off, b_off);
+            if (d0_aligned) {
+                ((unsigned int *) (void *) (d0 + x))[0] = p0 | (p1 << 16);
+            } else {
+                d0[x] = (unsigned short) p0;
+                d0[x + 1] = (unsigned short) p1;
+            }
+
+            if (y1 != NULL) {
+                if (full_range) {
+                    yv0 = ((int) y1[x] << 8) + 128;
+                    yv1 = ((int) y1[x + 1] << 8) + 128;
+                } else {
+                    yv0 = 298 * ((int) y1[x] - 16) + 128;
+                    yv1 = 298 * ((int) y1[x + 1] - 16) + 128;
+                }
+                p0 = pacc_v6_pack_rgb565(yv0, r_off, g_off, b_off);
+                p1 = pacc_v6_pack_rgb565(yv1, r_off, g_off, b_off);
+                if (d1_aligned) {
+                    ((unsigned int *) (void *) (d1 + x))[0] = p0 | (p1 << 16);
+                } else {
+                    d1[x] = (unsigned short) p0;
+                    d1[x + 1] = (unsigned short) p1;
+                }
+            }
+        }
+
+        if (even_w < width) {
+            int d = (int) up[even_w >> 1] - 128;
+            int e = (int) vp[even_w >> 1] - 128;
+            int r_off = full_range ? (359 * e) : (409 * e);
+            int g_off = full_range ? (-88 * d - 183 * e) : (-100 * d - 208 * e);
+            int b_off = full_range ? (454 * d) : (516 * d);
+            int yv = full_range ? (((int) y0[even_w] << 8) + 128)
+                                : (298 * ((int) y0[even_w] - 16) + 128);
+            d0[even_w] = (unsigned short) pacc_v6_pack_rgb565(yv, r_off, g_off, b_off);
+            if (y1 != NULL) {
+                yv = full_range ? (((int) y1[even_w] << 8) + 128)
+                                : (298 * ((int) y1[even_w] - 16) + 128);
+                d1[even_w] = (unsigned short) pacc_v6_pack_rgb565(yv, r_off, g_off, b_off);
+            }
+        }
     }
 }
 

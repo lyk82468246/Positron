@@ -220,8 +220,8 @@ Browser 的默认页面 JS 预算维持 `1.5 MiB`，应用级/上限已借 `0x42
 
 **状态：方法论与 P0–P4 路线见 [WM/CE 工程方法论与分步落地指南](../docs/WM_CE_ENGINEERING_PLAYBOOK.md)；P1（`dumpbin` PE/反汇编门禁与 32 位 RAPI 自举）、P2（21 工程 VS2008 `Win32` Debug/Release 双目标构建与 25 项宿主机回归）、P3B `--headless` 与 P3C（CE 5.0 / WM 5.0 单二进制 `5.00` 及动态壳/网络/选择器）均已落地。**
 
-- **P3 余项**：3A（下载/播放防休眠与写前 `GetDiskFreeSpaceExW`）及 3B `wceload.exe` CAB 升级留存门。
-- **P4（阶段 1–3 与 PA690 ARMv7 / Opticon H-21 ARMv6 实机已过，待 S3C6410 实测）**：ABI v1（9 核含 TLS `aes_ecb_encrypt`/`gcm_mult`）、SEH 加载器、4 插件与 `TEST 1397` 已过 Win32 25/25、ARM920T `seh_reject=3`、PA690 `armv7_simd_vfp3d16` 及 H-21（MSM7225 ARM1136）`armv6_simd`（`probed_ok=2`、`aes=33/10`、`gcm=9/7`）；待 S3C6410 实测后再定 `vfpv2` 与 Media YUV→RGB565。
+- **P3 余项**：3A 下载防休眠/写前空间守卫已由媒体源层落地 `AppMediaPower_KeepAwake` + `AppMediaStorage_HasFreeSpace`（8 MiB），下载层接线及 3B `wceload.exe` CAB 升级留存门待补。
+- **P4（阶段 1–3 已过 PA690/H-21 实机，已扩至 10 核 + `PositronAccelMediaDsp` FFmpeg 解码汇编）**：ABI v1、SEH 加载器、4 插件（ARMv6 编入 FFmpeg 官方 `simple_idct_armv6`/`idctdsp_armv6`/`mpegaudiodsp_fixed_armv6`；ARMv7 增补仅 `d0–d15/q0–q7` NEON `yuv420_to_rgb565`/`pcm_fltp_to_s16le`/H.264 IDCT/Chroma MC/AAC Float DSP，CeGCC `objdump` + `dumpbin` 双门禁锁零 `d16–d31`）与 `TEST 1397` 已过本地全量验证；待 PA690/H-21/S3C6410 真机实测。
 
 #### Runtime. 纯资源应用与隔离存储
 
@@ -239,43 +239,18 @@ Browser 的默认页面 JS 预算维持 `1.5 MiB`，应用级/上限已借 `0x42
 - **后续取舍：** 若真实站点冷启动首次加载大脚本仍阻塞体验，再另行设计“独立 compiler context”的线程/所有权/预算 ABI 合同或 task checkpoint 原子 drain；不公开任意外部 bytecode 输入，不移动 live session/Core 到 worker，不把 timeout 后重跑当 continuation。
 - **门：** C89、审计、串行正式 Debug/Release、ARMV4I 定向设备门（含 `TEST 1336`/`1338`/`1388`）与消费者真实加载响应对照；不能提高预算、删兼容行为或放宽断言。
 
-#### Media. ARMV4I FFmpeg 软解子集与 WM6 原生 source filter
+#### Media. 完整音视频接入路线（Stage M0–M5）
 
-**状态：有界解码、单流时钟、固定 ADTS 变化拒绝及 MP4 H.264/AAC 混合调度的固定起点/双向 EOF 尾部、视频 PTS 守卫、固定 AAC 描述变化拒绝和带内 SPS/外带 avcC 守卫子集已退出
-待开发范围，已验收边界见 [能力矩阵](../docs/CAPABILITIES.md)。**
-不把已完成的 codec 接入和生命周期门重新列为开发任务；编译集合、短媒体合同和真机性能
-是三个不同层次。默认合法解码保持，新 SPS 验证失败也锁存终态；源时钟调度不等于实际输出设备同步。
+**状态：短媒体解码与旧内存调度基线保持（见 [能力矩阵](../docs/CAPABILITIES.md)）；Stage M0–M4B（Media ABI 1.6、P4 FFmpeg ARMv6/ARMv7 `d0–d15` NEON 汇编、`positron_http` Range/206、`app_media_source`、`positron.exe` 懒加载 `positron_media.dll` + 内置播放器、Runtime API v4 `media.playback` + `app_runtime_media` + SDK v4、`TEST 1403–1406/1408`）已过 Win32 61/61、CeGCC 双反汇编门与 ARMV4I 构建/PE 门，待 ARMV4I 设备门。**
 
-MP4 坏 NAL 长度与音视频双侧截断/损坏 sample（含 `mdat` 中部/起始/前截断、有效长度内截断 slice/AAC 帧及混合音频负/回退 PTS）已过双配置 25/25 门并退出待办，不跳过坏包或重写 PTS。固定 AVC3/AVC1
-完整 Baseline→Main VGA→Baseline 恢复及四至两字节长度/带内 SPS 组合已退出待办；
-反向/一字节长度仍需独立输入，不能外推所有长度切换。
-固定 AVC3 带内和 AVC1 外带描述的相同参数重复、Baseline→Main VGA/B 帧及超限/profile/隔行变化子集不再作为
-待办；其他 PPS/恢复形状、分配失败仍须独立门。合法视频参数
-不一概冻结，不恢复只靠 AVFrame 隔行标志的路径。固定 AAC 描述的
-字节相同重复、48→44.1 kHz、mono↔stereo 及恢复原配置控制不再作为待办；其他 ASC/
-采样率切换形状仍需独立门。固定视频/音频负起点与实际呈现回退、重复/向前间隔和 best-effort
-选择 DTS 的控制也已完成；未知 PTS、其他
-edit-list 和 Main/B 帧偏移仍须独立取证，不能把原包 PTS 异常等同于 decoder 输出异常。
-复用既有帧/PCM 参考，不在 test_host 建同步器，
-不通过重写 PTS、丢块或放宽守卫让样本通过；保留共同起点、全局回调顺序、两路背压、
-缓存零点重建和一次性失败合同。只有这些边界和资源测量清楚后，才考虑其他 codec/容器组合。
+分阶段纵切（软解 + P4 多 ISA 加速 + 通用 WaveOut 统一基线，不以 DirectShow source filter 为阻塞前置）：
 
-之后取舍实际音频队列/设备时钟、迟到策略和 DirectShow callback source filter/native
-视频生命周期，须先确定固定资源预算及不可 seek 输入的无损回退；桌面格式表不作 codec
-保证。默认 pump 忽略 clock，budget 不可抢占 decoder/callback，不是硬墙钟上限。
+- **Stage M0–M4B（已本地实现，待 ARMV4I 设备门）**：M0–M2.5 落地 Media ABI 1.6（流式 AVIO/512 KiB/非零 seek/`WOULD_BLOCK`、4 槽 WaveOut S16LE 硬件主时钟与软件音量/静音、P4 `yuv420_to_rgb565` + `pm_convert_video_rgb565` + `SYNC_AV` 音频主时钟分级丢帧、P4 `PositronAccelMediaDsp` 挂载 FFmpeg 3.4 ARMv6 整数与 ARMv7 仅 `d0–d15` NEON H.264/AAC 核）；M3 落地 `positron_http` Range/206（`PHttp_StreamCreateRangeGet`/`ParseRangeHeaders`/`StreamGetRangeInfo`、`TEST 1406`）与 `app_media_source`（本地/256 KiB 滑动窗/8 MiB `GetDiskFreeSpaceExW`/P3A `SystemIdleTimerReset`）；M4A 落地 `app_media_loader`（按需 `LoadLibraryW("positron_media.dll")`、常态 0 B Slot-0 开销）与 `app_media_player`（双缓冲 RGB565 DIB + 独立解码泵线程 + `--play`/直链/本地媒体）；M4B 落地 Runtime API v4（`PRUNTIME_API_VERSION_4`、`PRUNTIME_PERMISSION_MEDIA` `"media.playback"`、`TEST 1408`）、`app_runtime_media`（双槽有界音频桥，同 ID 包资源或 `network.http` 许可远端流）与 `positron-sdk-v4.js`。
+- **Stage M4C（下一步）**：有界 HTML5 `<audio>`/`<video>`（Core + Browser + AppMedia，全进程 1 视频 + 2 音频，`TEST 1407`）。
+- **Stage M5**：CAB 打包策略定型、FFmpeg LGPLv2.1/专利合规审计与真机验收。
 
-- **Owner：** `positron_media.dll` 拥有 codec/container/session/timestamp/borrowed-buffer 语义；
-  宿主只拥有 source I/O、pump 时钟/预算、窗口和设备调度；`test_host` 只提供 fixture/断言。
-- **边界：** 16 MiB 输入上限、视频最多 640×480、无编码/网络/线程/DRM/字幕，AV1/HEVC/VP9
-  永不进入首版软解；native 与 soft 每 session 只选一个 backend。
-- **剩余 fixture：** MP3/其他 AAC 配置变化拒绝、极限 PCM 块与更多采样率/压缩双声道；非零 AAC seek 的 priming/PCM 保真，零点重建分配失败回滚与瞬时内存；混合未知 PTS/音频侧异常、其他视频参数变化及 AAC 描述形状、其他 edit-list、有效最大包和超过预算包的其他位置；FLV 内 MP3、损坏 tag/payload 及其他组合；H.263 其他容器/裸流、复杂编码工具与音视频组合；MPEG-4 Part 2 Qpel/GMC、坏 VOL 可选字段及码流内参数变化；IMA 其他采样率/容器布局（WAV 部分块明确不支持）；AMR 其他码率、DTX/丢失帧与 3GP；H.264 Annex-B VFR/SEI、其他 slice 工具/损坏模式与合法最大参数集；
-  其他容器参数变化拒绝、非零 FFmpeg seek、输入容量边界；native
-  codec 存在/缺失与 AUTO fallback；其他输入缺失起始 PTS/时长、显式时间轴跳变与推导溢出仍需独立断言；
-  全范围色阶标记之外的完整色彩 metadata/转换尚未公开。
-  既有 WAV/I/O、H.264/AAC、AVI/MJPEG/MP3、TS/PS MPEG 与 AMR 夹具作为相邻回归保留。
-- **门：** `test_c89ize.py`、`audit_repo.py`、Debug/Release ARMV4I、离线 host I/O/ABI 回归和
-  WM6 emulator/真实设备的无崩溃、时间戳、underrun、峰值内存与关闭耗时证据；发布前单独
-  审查 FFmpeg GPL 组合、AVC 专利和设备 codec/许可证义务。
+- **Owner & 边界：** `positron_media` 拥有解码/流式 AVIO/WaveOut/同步/RGB565；`positron_http` 拥有 Range/206；`core`/`browser`/`runtime` 拥有排版/DOM/PXI 权限；宿主只拥有线程/调度/窗口/防休眠。软解视频限 640×480、8-bit 4:2:0 渐进，不含 AV1/HEVC/VP9/编码/DRM/字幕。
+- **门：** `test_c89ize.py`、`audit_repo.py`、Win32/ARMV4I 构建、PE `5.00` 门、`TEST 1403–1408` 设备门与 PA690/H-21 真机验收。
 
 #### DB. REST fixture 与宿主同步 worker 集成
 

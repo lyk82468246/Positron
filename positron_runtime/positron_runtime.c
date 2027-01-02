@@ -17,7 +17,8 @@ static unsigned long runtime_permission_mask(unsigned int version)
 {
     return version == PRUNTIME_API_VERSION_1 ? PRUNTIME_PERMISSION_SQL :
         version == PRUNTIME_API_VERSION_2 ? (PRUNTIME_PERMISSION_SQL | PRUNTIME_PERMISSION_HTTP | PRUNTIME_PERMISSION_CLIPBOARD) :
-        version == PRUNTIME_API_VERSION_3 ? PRUNTIME_PERMISSION_ALL : 0;
+        version == PRUNTIME_API_VERSION_3 ? PRUNTIME_PERMISSION_V3_ALL :
+        version == PRUNTIME_API_VERSION_4 ? PRUNTIME_PERMISSION_ALL : 0;
 }
 BOOL WINAPI DllMain(HANDLE module, DWORD reason, LPVOID reserved)
 { (void)module; (void)reason; (void)reserved; return TRUE; }
@@ -183,9 +184,9 @@ PRUNTIME_API int PRuntime_ManifestCreate(const char* json, unsigned int bytes,
     if (!PJson_GetDouble(root, "runtimeApiVersion", &api_version) || api_version < -2147483648.0 ||
             api_version > 2147483647.0 || api_version != (double)(long)api_version) goto done;
     if (api_version != PRUNTIME_API_VERSION_1 && api_version != PRUNTIME_API_VERSION_2 &&
-            api_version != PRUNTIME_API_VERSION_3) { rc = PRUNTIME_UNSUPPORTED; goto done; }
+            api_version != PRUNTIME_API_VERSION_3 && api_version != PRUNTIME_API_VERSION_4) { rc = PRUNTIME_UNSUPPORTED; goto done; }
     manifest->runtime_api_version = (unsigned int)api_version;
-    if (manifest->runtime_api_version != PRUNTIME_API_VERSION_3) {
+    if (manifest->runtime_api_version < PRUNTIME_API_VERSION_3) {
         if (!runtime_keys(root, fields, 8)) goto done;
     } else {
         /* All original fields remain required; only these two are optional. */
@@ -235,6 +236,7 @@ PRUNTIME_API int PRuntime_ManifestCreate(const char* json, unsigned int bytes,
         else if (!strcmp(text, "network.http")) permission = PRUNTIME_PERMISSION_HTTP;
         else if (!strcmp(text, "clipboard.write")) permission = PRUNTIME_PERMISSION_CLIPBOARD;
         else if (!strcmp(text, "ui.softkeys")) permission = PRUNTIME_PERMISSION_SOFTKEYS;
+        else if (!strcmp(text, "media.playback")) permission = PRUNTIME_PERMISSION_MEDIA;
         else { rc = PRUNTIME_UNSUPPORTED; goto done; }
         if (!(permission & runtime_permission_mask(manifest->runtime_api_version))) { rc = PRUNTIME_UNSUPPORTED; goto done; }
         /* V3 browser (including omitted launchMode) softkeys fail INVALID,

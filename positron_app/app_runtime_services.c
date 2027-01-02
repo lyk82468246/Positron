@@ -160,6 +160,7 @@ void AppRuntimeServices_SetWake(AppRuntimeServices *services, HWND hwnd, UINT me
     if (!services) return;
     services->wake_hwnd = hwnd;
     services->wake_message = message;
+    if (services->media) AppRuntimeMedia_SetWake(services->media, hwnd, message);
 }
 
 int AppRuntimeServices_HasPendingWork(AppRuntimeServices *services)
@@ -170,6 +171,7 @@ int AppRuntimeServices_HasPendingWork(AppRuntimeServices *services)
     if (services->needs_pump) return 1;
     if (services->page && AppRuntimePage_HasPending(services->page)) return 1;
     if (services->http && AppRuntimeHttp_HasActiveWork(services->http)) return 1;
+    if (services->media && AppRuntimeMedia_HasActiveWork(services->media)) return 1;
     for (i = 0; i < 16; ++i) {
         if (services->clipboard[i].pending || services->softkey_completions[i].pending) return 1;
     }
@@ -189,6 +191,12 @@ static int app_runtime_submit(void *parameter, const PBrowserServiceRequest *sou
             source->page_generation != services->generation) return 1;
     if (!strcmp(source->method,"ui.softkeys")) {
         rc = app_runtime_softkeys(services,source);
+        if (!rc) { services->needs_pump = 1; app_runtime_services_wake(services); }
+        return rc;
+    }
+    if (services->api_version>=PRUNTIME_API_VERSION_4 && !strcmp(source->method,"media.playback")) {
+        rc = (services->granted_permissions & PRUNTIME_PERMISSION_MEDIA) ?
+                AppRuntimeMedia_Submit(services->media,source) : 1;
         if (!rc) { services->needs_pump = 1; app_runtime_services_wake(services); }
         return rc;
     }
@@ -234,6 +242,7 @@ static void app_runtime_cancel(void *parameter, const PBrowserServiceToken *toke
                 services->softkey_listener.request_id==token->request_id)
             memset(&services->softkey_listener,0,sizeof(services->softkey_listener));
         AppRuntimeHttp_Cancel(services->http,token->bridge_id,token->request_id);
+        AppRuntimeMedia_Cancel(services->media,token->bridge_id,token->request_id);
         for (i=0;i<16;++i) if (services->clipboard[i].pending &&
                 services->clipboard[i].token.bridge_id==token->bridge_id &&
                 services->clipboard[i].token.request_id==token->request_id) services->clipboard[i].pending=0;
@@ -263,6 +272,12 @@ int AppRuntimeServices_Begin(AppRuntimeServices *services, AppRuntimeApp *app,
     if (services->granted_permissions & PRUNTIME_PERMISSION_HTTP) {
         services->http=AppRuntimeHttp_Create();
         if (!services->http) { AppRuntimeServices_Revoke(services); return 1; }
+    }
+    if (services->api_version>=PRUNTIME_API_VERSION_4 &&
+            (services->granted_permissions & PRUNTIME_PERMISSION_MEDIA)) {
+        services->media=AppRuntimeMedia_Create(app,services->granted_permissions,
+                services->wake_hwnd,services->wake_message);
+        if (!services->media) { AppRuntimeServices_Revoke(services); return 1; }
     }
     return services->api_version>=PRUNTIME_API_VERSION_2 || services->page ? 0 : 1;
 }
@@ -305,6 +320,8 @@ int AppRuntimeServices_Prepare(AppRuntimeServices *services, HANDLE session)
         }
         if (services->granted_permissions & PRUNTIME_PERMISSION_CLIPBOARD) services->methods[count++]="clipboard.write";
         if (app_runtime_softkeys_enabled(services)) services->methods[count++]="ui.softkeys";
+        if (services->api_version>=PRUNTIME_API_VERSION_4 &&
+                (services->granted_permissions & PRUNTIME_PERMISSION_MEDIA)) services->methods[count++]="media.playback";
         memset(&options_ex,0,sizeof(options_ex)); options_ex.size=sizeof(options_ex); options_ex.version=2;
         options_ex.tab_id=services->tab_id; options_ex.page_generation=services->generation;
         options_ex.methods=services->methods; options_ex.method_count=count;
@@ -318,11 +335,12 @@ int AppRuntimeServices_Prepare(AppRuntimeServices *services, HANDLE session)
 #endif
             return -1;
         }
-        _snprintf(grants,sizeof(grants),"window.__positronGranted={sql:%d,http:%d,clipboard:%d,softkeys:%d};",
+        _snprintf(grants,sizeof(grants),"window.__positronGranted={sql:%d,http:%d,clipboard:%d,softkeys:%d,media:%d};",
                 (services->granted_permissions & PRUNTIME_PERMISSION_SQL)!=0,
                 (services->granted_permissions & PRUNTIME_PERMISSION_HTTP)!=0,
                 (services->granted_permissions & PRUNTIME_PERMISSION_CLIPBOARD)!=0,
-                app_runtime_softkeys_enabled(services)!=0);
+                app_runtime_softkeys_enabled(services)!=0,
+                (services->api_version>=PRUNTIME_API_VERSION_4 && (services->granted_permissions & PRUNTIME_PERMISSION_MEDIA)!=0));
         if (PBrowser_ScriptSessionEvaluate(session,grants,(int)strlen(grants))!=0) {
 #ifdef _DEBUG
             app_runtime_services_debug(services,"grants",-1);
@@ -333,7 +351,8 @@ int AppRuntimeServices_Prepare(AppRuntimeServices *services, HANDLE session)
     services->registered = 1;
     instance = GetModuleHandle(NULL);
     resource = FindResource(instance, MAKEINTRESOURCE(services->api_version==1 ?
-            IDR_APP_RUNTIME_SDK : (services->api_version==3 ? IDR_APP_RUNTIME_SDK_V3 : IDR_APP_RUNTIME_SDK_V2)), RT_RCDATA);
+            IDR_APP_RUNTIME_SDK : (services->api_version==4 ? IDR_APP_RUNTIME_SDK_V4 :
+            (services->api_version==3 ? IDR_APP_RUNTIME_SDK_V3 : IDR_APP_RUNTIME_SDK_V2))), RT_RCDATA);
     if (resource == NULL) return -1;
     bytes = SizeofResource(instance, resource);
     loaded = LoadResource(instance, resource);
@@ -415,6 +434,19 @@ int AppRuntimeServices_Pump(AppRuntimeServices *services)
         /* NOT_FOUND is an already-cancelled token; discard without revoking others. */
         if (rc!=PBROWSER_OK && rc!=PBROWSER_ERROR_NOT_FOUND) return 1;
     }
+    for (drained=0;drained<32;++drained) {
+        const AppRuntimeMediaMessage *mmsg;
+        mmsg=AppRuntimeMedia_Peek(services->media);
+        if (!mmsg) break;
+        had_work = 1;
+        token.bridge_id=mmsg->bridge_id; token.request_id=mmsg->request_id;
+        rc=mmsg->is_event ? PBrowser_ScriptSessionEmitServiceEvent(services->session,&token,
+                mmsg->json,mmsg->json_bytes) : PBrowser_ScriptSessionCompleteService(services->session,&token,
+                mmsg->succeeded,mmsg->json,mmsg->json_bytes);
+        if (rc==PBROWSER_ERROR_LIMIT) break;
+        AppRuntimeMedia_Consume(services->media);
+        if (rc!=PBROWSER_OK && rc!=PBROWSER_ERROR_NOT_FOUND) return 1;
+    }
     for (i=0;i<16;++i) if (services->clipboard[i].pending) {
         had_work = 1;
         _snprintf(clipboard_json,sizeof(clipboard_json)-1,
@@ -439,7 +471,7 @@ int AppRuntimeServices_Pump(AppRuntimeServices *services)
         if (rc!=PBROWSER_OK && rc!=PBROWSER_ERROR_NOT_FOUND) return 1;
     }
     if (!had_work) return 0;
-    if (services->api_version>=PRUNTIME_API_VERSION_2 && !(services->granted_permissions & (PRUNTIME_PERMISSION_SQL | PRUNTIME_PERMISSION_HTTP | PRUNTIME_PERMISSION_CLIPBOARD)) && !app_runtime_softkeys_enabled(services)) {
+    if (services->api_version>=PRUNTIME_API_VERSION_2 && !(services->granted_permissions & (PRUNTIME_PERMISSION_SQL | PRUNTIME_PERMISSION_HTTP | PRUNTIME_PERMISSION_CLIPBOARD | PRUNTIME_PERMISSION_MEDIA)) && !app_runtime_softkeys_enabled(services)) {
         services->needs_pump = 0;
         return 0;
     }
@@ -462,6 +494,7 @@ void AppRuntimeServices_Revoke(AppRuntimeServices *services)
     }
     services->session = NULL;
     AppRuntimeHttp_Destroy(services->http); services->http=NULL;
+    AppRuntimeMedia_Destroy(services->media); services->media=NULL;
     free(services->sql_json); services->sql_json=NULL;
     memset(services->clipboard,0,sizeof(services->clipboard));
     memset(services->softkey_completions,0,sizeof(services->softkey_completions));

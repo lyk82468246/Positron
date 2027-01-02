@@ -20,8 +20,14 @@ DirectShow、ACM、WaveOut、FFmpeg 的类型和生命周期都不暴露到公�
   时钟交付到期帧；`PMEDIA_OPEN_SCHEDULE_AUDIO` 则对选定纯音频按样本时钟交付 PCM。
   `PMEDIA_OPEN_SCHEDULE_AV` 对选定 MP4/MOV 混合流按共同源 PTS 交付。三个开关互斥，
   都不包含实际设备音频时钟纠偏或迟到丢帧。
-- 输入会在打开期间复制到 DLL 自己的内存，当前总上限为 16 MiB。软解因此不要求源可 seek，
-  但打开期间遇到 PMEDIA_WOULD_BLOCK 会直接失败，不会在 DLL 内等待或稍后重试。
+- ABI 1.5 新增 `PMEDIA_OPEN_AUDIO_WAVEOUT` 与 `pm_set/get_volume`、`pm_set/get_muted`、
+  `pm_get_playback_clock_us`：所有软解音频（MP3/AAC-LC/WAV/IMA/AMR/MP2）可直接经 4 缓冲
+  WaveOut S16LE 接收器实时输出，提供软件定点音量/静音（不改系统全局音量）与基于
+  `waveOutGetPosition` 的单调硬件播放主时钟。
+- `PMEDIA_OPEN_STREAMING_IO`（ABI 1.4）与 `pm_probe_ex()` 通过宿主回调的滑动窗口按需读取，
+  解除 16 MiB 内存拷贝上限并支持非零容器级 `pm_seek()` 与泵期间 `PMEDIA_WOULD_BLOCK`
+  挂起恢复；可与 `PMEDIA_OPEN_AUDIO_WAVEOUT`、`PMEDIA_OPEN_SYNC_AV` 组合使用。默认及旧调度模式保留 16 MiB 内存合同。
+- ABI 1.6 新增 `pm_convert_video_rgb565()`（按 P4 多 ISA 加速表自动分发，含 ARMv7 仅 `d0–d15` NEON / ARMv6 `USAT8` / C89 BT.601 位精确回退）、`PMEDIA_OPEN_SYNC_AV` 音频主时钟音画同步与分级迟到丢帧，以及 `pm_get_sync_stats()` 诊断快照。
 
 当前只承诺 decoder/playback，不承诺编码、DRM、字幕、直播协议、AV1、HEVC/H.265、VP9，
 或高于 640×480 的软件视频实时播放。DirectShow 目前只做 WM6 graph 创建性探测；公共
@@ -465,6 +471,49 @@ budget 只是双路处理量提示，不能抢占一个 decoder 或 callback。
 的输出不撤回。未知 PTS、音频侧时间轴异常、其他 edit-list 形状、其他视频参数变化和其他 AAC
 配置变化形状仍待独立门，
 不外推为完整播放器验收。
+
+## 可选的流式按需 I/O（ABI 1.4）
+
+此模式要求 ABI 主版本 1、次版本至少 4（`pm_abi_version() >= 0x00010004UL`），公共结构布局与旧入口不变，新增 `PMEDIA_OPEN_STREAMING_IO` 标志与 `pm_probe_ex(source, flags, out_info)`：
+
+~~~c
+if ((pm_abi_version() >> 16) != 1UL || pm_abi_version() < 0x00010004UL)
+    return PMEDIA_ERROR_UNSUPPORTED;
+options.backend = PMEDIA_BACKEND_SOFT; /* AUTO 亦可，自动选择 SOFT；NATIVE 拒绝 */
+options.flags = PMEDIA_OPEN_STREAMING_IO;
+~~~
+
+- **互斥与探测**：`PMEDIA_OPEN_STREAMING_IO` 与旧内存缓存调度开关（`SCHEDULE_VIDEO`/`SCHEDULE_AUDIO`/`SCHEDULE_AV`）互斥，组合或未知位返回 `PMEDIA_ERROR_ARGUMENT`；`pm_probe_ex(source, PMEDIA_OPEN_STREAMING_IO, &info)` 按需探测大源并恢复调用方原位置，旧 `pm_probe()` 保持 16 MiB 内存合同不变。
+- **解除 16 MiB 拷贝上限**：不在 `pm_open` 期间整文件读入内存；WAV 使用便携分块读取，压缩格式（启用 FFmpeg 时）使用 32 KiB AVIO + 64 KiB 滑动读窗（单压缩包硬顶 `PMEDIA_STREAMING_MAX_PACKET_BYTES` = 512 KiB）。
+- **非零 seek 与顺序流**：可 seek 源支持任意时间点 `pm_seek(session, pos_us)`（AAC/AMR 自动安全重建解码器清除历史）；不可 seek 源（`source->seek == NULL`）允许顺序流播放，调用 `pm_seek` 返回 `PMEDIA_ERROR_NOT_SEEKABLE` 且不破坏流状态。
+- **`PMEDIA_WOULD_BLOCK` 恢复**：打开期间遇阻塞仍直接失败；打开成功后在 `pm_pump` 期间遇 `PMEDIA_WOULD_BLOCK` 会保留已读前缀与解码器/解复用器状态并安全挂起，待宿主数据就绪后继续 `pm_pump` 无缝续播（含 MP4 sample 级预取守卫）。I/O 错误仍 fail closed 并锁存失败态。
+
+## 通用 WaveOut S16LE 播放与硬件主时钟（ABI 1.5）
+
+此模式要求 ABI 主版本 1、次版本至少 5（`pm_abi_version() >= 0x00010005UL`），新增 `PMEDIA_OPEN_AUDIO_WAVEOUT`（可与 `PMEDIA_OPEN_STREAMING_IO` 组合，但与旧 `SCHEDULE_*` 互斥且拒绝 `PMEDIA_BACKEND_NATIVE`）及音量/静音/硬件时钟查询入口：
+
+~~~c
+if ((pm_abi_version() >> 16) != 1UL || pm_abi_version() < 0x00010005UL)
+    return PMEDIA_ERROR_UNSUPPORTED;
+options.backend = PMEDIA_BACKEND_AUTO; /* 或 SOFT */
+options.flags = PMEDIA_OPEN_STREAMING_IO | PMEDIA_OPEN_AUDIO_WAVEOUT;
+~~~
+
+- **4 槽环形背压与排空**：所有软解输出的 S16LE PCM 自动写入 session 拥有的 4 槽 `WAVEHDR` 队列（同时仍先调用可选的用户 `output.audio` 观察回调）。四槽占满时 `pm_pump` 返回 `PMEDIA_WOULD_BLOCK`；解码到尾后继续等待硬件队列播完才发出 `PMEDIA_EVENT_EOF` 并返回 `PMEDIA_EOF`。
+- **软件定点音量/静音**：`pm_set_volume(session, 0..65535)` 与 `pm_set_muted(session, 0|1)` 使用纯定点缩放，不调用 `waveOutSetVolume` 修改系统全局音量。
+- **硬件播放主时钟**：`pm_get_playback_clock_us(session, &us)` 基于 `waveOutGetPosition`（兼容 `TIME_SAMPLES`/`TIME_BYTES`/`TIME_MS` 及驱动故障回退）加锚点 PTS 计算单调不回退的真实播放时间；未入队首块或刚完成 `pm_seek` 重置前返回 `PMEDIA_ERROR_UNSUPPORTED`，停止态返回 `PMEDIA_ERROR_STATE`。
+
+## RGB565 转换与音频主时钟音画同步（ABI 1.6）
+
+此模式要求 ABI 主版本 1、次版本至少 6（`pm_abi_version() >= 0x00010006UL`），新增 `pm_convert_video_rgb565()`、`PMEDIA_OPEN_SYNC_AV` 与 `pm_get_sync_stats()`：
+
+- **RGB565 色彩转换**：`pm_convert_video_rgb565(frame, dst_rgb565, dst_stride_pixels)` 接受 `PMEDIA_PIXEL_I420` 帧（按 `PMEDIA_FRAME_FULL_RANGE` 自动区分 BT.601 有限/全范围），支持奇偶尺寸与非紧凑行距；优先分发至 P4 加速表 `yuv420_to_rgb565`（ARMv7 仅用 `d0–d15/q0–q7` NEON、ARMv6 `USAT8`、ARMv5TE/x86），未加载插件时回退至位精确内置 C89 基线。
+- **音频主时钟音画同步与分级迟到丢帧**：`PMEDIA_OPEN_SYNC_AV` 可与 `PMEDIA_OPEN_STREAMING_IO` 和/或 `PMEDIA_OPEN_AUDIO_WAVEOUT` 组合（与旧 `SCHEDULE_*` 互斥、拒绝 `NATIVE`）。启用 `AUDIO_WAVEOUT` 时优先锚定 WaveOut 真实硬件时钟，否则锚定宿主单调 `clock_us`（暂停排除间隔）。视频相对主时钟偏移 `diff_us = pts - master` 按四段策略调度：
+  - `diff_us > +15 ms`：暂存独立 `AVFrame` 而不阻塞音频泵送，返回 `PMEDIA_WOULD_BLOCK` 并给出 `suggested_wait_ms`（1..50 ms）；
+  - `-40 ms <= diff_us <= +15 ms`：恢复 `AVDISCARD_DEFAULT` 并正常交付视频回调；
+  - `-250 ms <= diff_us < -40 ms`：保持参考帧完整，跳过视频渲染回调（`frames_dropped_render++`）；
+  - `diff_us < -250 ms`：启用 `AVDISCARD_NONREF` 跳过非参考帧解码（MJPEG 直接跳过过期帧，计入 `frames_dropped_decode`），追平至 `>= -40 ms` 或 `pm_seek` 后自动恢复。
+- **同步诊断**：`pm_get_sync_stats(session, &stats)` 返回已呈现帧数、渲染/解码丢帧数、主时钟、最后视频 PTS、音画差值与建议等待毫秒；未启用 `PMEDIA_OPEN_SYNC_AV` 时返回 `PMEDIA_ERROR_UNSUPPORTED`。
 
 ## Source 回调合同
 

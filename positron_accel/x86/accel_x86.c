@@ -32,6 +32,8 @@ int positron_accel_query(PositronAccelPluginInfo *out_info)
     g_x86_vtable.crc32_update             = pacc_c_crc32_update;
     g_x86_vtable.adler32_update           = pacc_c_adler32_update;
     g_x86_vtable.pcm_fltp_to_s16le        = pacc_c_pcm_fltp_to_s16le;
+    g_x86_vtable.yuv420_to_rgb565         = pacc_c_yuv420_to_rgb565;
+    g_x86_vtable.media_dsp                = NULL;
 
     out_info->abi_version       = POSITRON_ACCEL_ABI_VERSION;
     out_info->struct_size       = (unsigned int) sizeof(PositronAccelPluginInfo);

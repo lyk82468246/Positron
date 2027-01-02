@@ -62,7 +62,7 @@ static int manifests1401(void)
     CHECK1401(PRuntime_ManifestGetApiVersion(m, &api) == PRUNTIME_OK && api == 3);
     CHECK1401(PRuntime_ManifestGetLaunchMode(m) == PRUNTIME_LAUNCH_STANDALONE);
     info.size = sizeof(info); info.version = 1;
-    CHECK1401(PRuntime_ManifestGetInfo(m, &info) == PRUNTIME_OK && info.requested_permissions == PRUNTIME_PERMISSION_ALL);
+    CHECK1401(PRuntime_ManifestGetInfo(m, &info) == PRUNTIME_OK && info.requested_permissions == PRUNTIME_PERMISSION_V3_ALL);
     CHECK1401(PRuntime_ManifestGetIconPath(m, NULL, 0, &n) == PRUNTIME_OK && n == 14);
     CHECK1401(PRuntime_ManifestGetIconPath(m, out, 15, &n) == PRUNTIME_OK && n == 14 && !strcmp(out, "assets/app.ico"));
     memset(out, 0xa5, sizeof(out)); memcpy(before, out, sizeof(out)); n = 77;
@@ -99,7 +99,7 @@ static int manifests1401(void)
     CHECK1401(PRuntime_ManifestCreate(json, (unsigned int)strlen(json), &m) == PRUNTIME_INVALID && !m);
     manifest1401(json, 3, ",\"extra\":1", "[]");
     CHECK1401(PRuntime_ManifestCreate(json, (unsigned int)strlen(json), &m) == PRUNTIME_INVALID && !m);
-    manifest1401(json, 4, "", "[]");
+    manifest1401(json, 5, "", "[]");
     CHECK1401(PRuntime_ManifestCreate(json, (unsigned int)strlen(json), &m) == PRUNTIME_UNSUPPORTED && !m);
     ok = 1;
 done:

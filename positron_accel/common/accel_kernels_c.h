@@ -616,6 +616,100 @@ static void pacc_c_pcm_fltp_to_s16le(short *dst_interleaved,
     }
 }
 
+static int pacc_c_clamp8_asr8(int v)
+{
+    int s;
+    s = v >> 8;
+    if (s < 0) return 0;
+    if (s > 255) return 255;
+    return s;
+}
+
+/* Domain D2: BT.601 limited/full-range I420 -> RGB565 (2x2 chroma reuse,
+ * pure 32-bit fixed-point, zero float, zero division). */
+static void pacc_c_yuv420_to_rgb565(unsigned short *dst_rgb565,
+        int dst_stride_pixels,
+        const unsigned char *y_plane, int y_stride,
+        const unsigned char *u_plane, int u_stride,
+        const unsigned char *v_plane, int v_stride,
+        int width, int height, int full_range)
+{
+    int y;
+    int x;
+
+    if (dst_rgb565 == NULL || y_plane == NULL || u_plane == NULL || v_plane == NULL ||
+        width <= 0 || height <= 0 || dst_stride_pixels < width) {
+        return;
+    }
+
+    for (y = 0; y < height; y += 2) {
+        const unsigned char *y0 = y_plane + y * y_stride;
+        const unsigned char *y1 = (y + 1 < height) ? (y0 + y_stride) : NULL;
+        const unsigned char *up = u_plane + (y >> 1) * u_stride;
+        const unsigned char *vp = v_plane + (y >> 1) * v_stride;
+        unsigned short *d0 = dst_rgb565 + y * dst_stride_pixels;
+        unsigned short *d1 = (y1 != NULL) ? (d0 + dst_stride_pixels) : NULL;
+
+        for (x = 0; x < width; x += 2) {
+            int d = (int) up[x >> 1] - 128;
+            int e = (int) vp[x >> 1] - 128;
+            int r_off;
+            int g_off;
+            int b_off;
+            int yv;
+            int r, g, b;
+
+            if (full_range) {
+                r_off = 359 * e;
+                g_off = -88 * d - 183 * e;
+                b_off = 454 * d;
+            } else {
+                r_off = 409 * e;
+                g_off = -100 * d - 208 * e;
+                b_off = 516 * d;
+            }
+
+            /* Top-left pixel (x, y) */
+            yv = full_range ? (((int) y0[x] << 8) + 128)
+                            : (298 * ((int) y0[x] - 16) + 128);
+            r = pacc_c_clamp8_asr8(yv + r_off);
+            g = pacc_c_clamp8_asr8(yv + g_off);
+            b = pacc_c_clamp8_asr8(yv + b_off);
+            d0[x] = (unsigned short) (((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3));
+
+            /* Top-right pixel (x + 1, y) */
+            if (x + 1 < width) {
+                yv = full_range ? (((int) y0[x + 1] << 8) + 128)
+                                : (298 * ((int) y0[x + 1] - 16) + 128);
+                r = pacc_c_clamp8_asr8(yv + r_off);
+                g = pacc_c_clamp8_asr8(yv + g_off);
+                b = pacc_c_clamp8_asr8(yv + b_off);
+                d0[x + 1] = (unsigned short) (((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3));
+            }
+
+            if (y1 != NULL) {
+                /* Bottom-left pixel (x, y + 1) */
+                yv = full_range ? (((int) y1[x] << 8) + 128)
+                                : (298 * ((int) y1[x] - 16) + 128);
+                r = pacc_c_clamp8_asr8(yv + r_off);
+                g = pacc_c_clamp8_asr8(yv + g_off);
+                b = pacc_c_clamp8_asr8(yv + b_off);
+                d1[x] = (unsigned short) (((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3));
+
+                /* Bottom-right pixel (x + 1, y + 1) */
+                if (x + 1 < width) {
+                    yv = full_range ? (((int) y1[x + 1] << 8) + 128)
+                                    : (298 * ((int) y1[x + 1] - 16) + 128);
+                    r = pacc_c_clamp8_asr8(yv + r_off);
+                    g = pacc_c_clamp8_asr8(yv + g_off);
+                    b = pacc_c_clamp8_asr8(yv + b_off);
+                    d1[x + 1] = (unsigned short) (((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3));
+                }
+            }
+        }
+    }
+}
+
 /* Golden-vector self-test executed inside SEH by every plugin.
  * Returns 1 iff every populated kernel in vt matches known golden vectors. */
 static int pacc_verify_vtable_golden(const PositronAccelVTable *vt)
@@ -831,6 +925,166 @@ static int pacc_verify_vtable_golden(const PositronAccelVTable *vt)
             if (out[i] != expected[i]) {
                 return 110;
             }
+        }
+    }
+
+    if (vt->yuv420_to_rgb565 != NULL) {
+        static const unsigned char y_vec[16] = {
+            16, 235, 81, 145,  0, 255, 41, 210,
+            64, 128, 192, 240, 32, 96, 160, 224
+        };
+        static const unsigned char u_vec[4] = { 128, 90, 240, 54 };
+        static const unsigned char v_vec[4] = { 128, 240, 110, 34 };
+        unsigned short got[16];
+        unsigned short ref[16];
+        int fr;
+        int i;
+
+        for (fr = 0; fr <= 1; ++fr) {
+            for (i = 0; i < 16; ++i) { got[i] = 0; ref[i] = 0; }
+            pacc_c_yuv420_to_rgb565(ref, 4, y_vec, 4, u_vec, 2, v_vec, 2, 4, 4, fr);
+            vt->yuv420_to_rgb565(got, 4, y_vec, 4, u_vec, 2, v_vec, 2, 4, 4, fr);
+            for (i = 0; i < 16; ++i) {
+                if (got[i] != ref[i]) {
+                    return 111;
+                }
+            }
+        }
+    }
+
+    if (vt->media_dsp != NULL) {
+        const PositronAccelMediaDsp *md = vt->media_dsp;
+        if (md->struct_size != (unsigned int) sizeof(PositronAccelMediaDsp)) {
+            return 112;
+        }
+        /* #113: simple_idct DC-only (block[0]=800 -> every pixel = 100) + add_pixels_clamped */
+        if (md->simple_idct_put != NULL && md->simple_idct_add != NULL) {
+            short blk[64];
+            unsigned char dst[64];
+            int i;
+            for (i = 0; i < 64; ++i) { blk[i] = 0; dst[i] = 0; }
+            blk[0] = 800;
+            md->simple_idct_put(dst, 8, blk);
+            for (i = 0; i < 64; ++i) {
+                if (dst[i] < 99 || dst[i] > 101) {
+                    return 113;
+                }
+            }
+            for (i = 0; i < 64; ++i) blk[i] = 0;
+            blk[0] = 400;
+            md->simple_idct_add(dst, 8, blk);
+            for (i = 0; i < 64; ++i) {
+                if (dst[i] < 149 || dst[i] > 151) {
+                    return 113;
+                }
+            }
+        }
+        if (md->add_pixels_clamped != NULL) {
+            short blk[64];
+            unsigned char dst[64];
+            int i;
+            for (i = 0; i < 64; ++i) {
+                blk[i] = (short) ((i & 1) ? 200 : -200);
+                dst[i] = 100;
+            }
+            md->add_pixels_clamped(blk, dst, 8);
+            for (i = 0; i < 64; ++i) {
+                unsigned char exp = (unsigned char) ((i & 1) ? 255 : 0);
+                if (dst[i] != exp) {
+                    return 114;
+                }
+            }
+        }
+        /* #115: H.264 4x4 IDCT & DC Add + Chroma MC8/MC4 */
+        if (md->h264_idct_add != NULL && md->h264_idct_dc_add != NULL) {
+            short blk[16];
+            unsigned char dst[16];
+            int i;
+            for (i = 0; i < 16; ++i) { blk[i] = 0; dst[i] = 100; }
+            blk[0] = 640; /* (640 + 32) >> 6 == 10 */
+            md->h264_idct_dc_add(dst, blk, 4);
+            if (blk[0] != 0) return 115;
+            for (i = 0; i < 16; ++i) {
+                if (dst[i] != 110) return 115;
+            }
+            for (i = 0; i < 16; ++i) { blk[i] = 0; dst[i] = 50; }
+            blk[0] = 1280; /* +20 on all 16 pixels */
+            md->h264_idct_add(dst, blk, 4);
+            if (blk[0] != 0) return 115;
+            for (i = 0; i < 16; ++i) {
+                if (dst[i] != 70) return 115;
+            }
+        }
+        if (md->put_h264_chroma_mc8 != NULL && md->avg_h264_chroma_mc8 != NULL &&
+            md->put_h264_chroma_mc4 != NULL && md->avg_h264_chroma_mc4 != NULL) {
+            unsigned char src[16 * 6];
+            unsigned char dst[16 * 4];
+            int r, c;
+            for (r = 0; r < 6; ++r) {
+                for (c = 0; c < 16; ++c) {
+                    src[r * 16 + c] = (unsigned char) (20 + r * 8 + c * 4);
+                }
+            }
+            /* Test bilinear x=4, y=4 (0.5, 0.5 average of 2x2 neighborhood) */
+            md->put_h264_chroma_mc8(dst, src, 16, 4, 4, 4);
+            for (r = 0; r < 4; ++r) {
+                for (c = 0; c < 8; ++c) {
+                    unsigned int s00 = src[r * 16 + c];
+                    unsigned int s01 = src[r * 16 + c + 1];
+                    unsigned int s10 = src[(r + 1) * 16 + c];
+                    unsigned int s11 = src[(r + 1) * 16 + c + 1];
+                    unsigned char exp = (unsigned char) ((16U * s00 + 16U * s01 + 16U * s10 + 16U * s11 + 32U) >> 6);
+                    if (dst[r * 16 + c] != exp) return 116;
+                }
+            }
+            /* Test mc4 vertical-only x=0, y=4 and bilinear x=4, y=4 */
+            md->put_h264_chroma_mc4(dst, src, 16, 4, 0, 4);
+            for (r = 0; r < 4; ++r) {
+                for (c = 0; c < 4; ++c) {
+                    unsigned int s0 = src[r * 16 + c];
+                    unsigned int s1 = src[(r + 1) * 16 + c];
+                    unsigned char exp = (unsigned char) ((32U * s0 + 32U * s1 + 32U) >> 6);
+                    if (dst[r * 16 + c] != exp) return 117;
+                }
+            }
+            md->avg_h264_chroma_mc4(dst, src, 16, 4, 4, 4);
+            for (r = 0; r < 4; ++r) {
+                for (c = 0; c < 4; ++c) {
+                    unsigned int s00 = src[r * 16 + c];
+                    unsigned int s01 = src[r * 16 + c + 1];
+                    unsigned int s10 = src[(r + 1) * 16 + c];
+                    unsigned int s11 = src[(r + 1) * 16 + c + 1];
+                    unsigned int prev = (32U * s00 + 32U * s10 + 32U) >> 6;
+                    unsigned int cur = (16U * s00 + 16U * s01 + 16U * s10 + 16U * s11 + 32U) >> 6;
+                    unsigned char exp = (unsigned char) ((prev + cur + 1U) >> 1);
+                    if (dst[r * 16 + c] != exp) return 118;
+                }
+            }
+        }
+        /* #119: AAC-LC Float DSP sanity (exact powers-of-2 arithmetic) */
+        if (md->vector_fmul != NULL && md->vector_fmul_scalar != NULL &&
+            md->vector_fmac_scalar != NULL && md->vector_fmul_window != NULL &&
+            md->vector_fmul_add != NULL && md->vector_fmul_reverse != NULL &&
+            md->butterflies_float != NULL) {
+            float a[8] = { 1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f };
+            float b[8] = { 2.0f, 2.0f, 2.0f, 2.0f, 0.5f, 0.5f, 0.5f, 0.5f };
+            float c[8] = { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f };
+            float out[8];
+            md->vector_fmul(out, a, b, 8);
+            if (out[0] != 2.0f || out[3] != 8.0f || out[7] != 4.0f) return 119;
+            md->vector_fmul_scalar(out, a, 2.0f, 8);
+            if (out[0] != 2.0f || out[7] != 16.0f) return 120;
+            md->vector_fmac_scalar(out, a, 1.0f, 8);
+            if (out[0] != 3.0f || out[7] != 24.0f) return 121;
+            md->vector_fmul_add(out, a, b, c, 8);
+            if (out[0] != 3.0f || out[7] != 5.0f) return 122;
+            md->vector_fmul_reverse(out, a, b, 8);
+            if (out[0] != 0.5f || out[7] != 16.0f) return 123;
+            md->vector_fmul_window(out, a, b, c, 4);
+            /* dst[0] = a[0]*c[7] - b[3]*c[0] = 1 - 2 = -1; dst[7] = a[0]*c[0] + b[3]*c[7] = 1 + 2 = 3 */
+            if (out[0] != -1.0f || out[7] != 3.0f) return 124;
+            md->butterflies_float(a, b, 4);
+            if (a[0] != 3.0f || b[0] != -1.0f) return 125;
         }
     }
 

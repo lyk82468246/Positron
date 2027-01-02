@@ -16,6 +16,7 @@ IDI_PXI_ICON ICON "../assets/icons/pxi.ico"
 IDR_APP_RUNTIME_SDK RCDATA "resources/positron-sdk-v1.js"
 IDR_APP_RUNTIME_SDK_V2 RCDATA "resources/positron-sdk-v2.js"
 IDR_APP_RUNTIME_SDK_V3 RCDATA "resources/positron-sdk-v3.js"
+IDR_APP_RUNTIME_SDK_V4 RCDATA "resources/positron-sdk-v4.js"
 
 LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
 
@@ -156,6 +157,7 @@ BEGIN
     IDS_CAPABILITY_CLIPBOARD_EN "\n- clipboard.write: Write text to the system clipboard"
     IDS_CAPABILITY_SOFTKEYS_EN "\n- Customize window softkeys and menus\n"
     IDS_LAUNCH_STANDALONE_EN "\nLaunch mode: Independent application window\n"
+    IDS_CAPABILITY_MEDIA_EN "\n- media.playback: Play audio and video media"
 END
 
 /* UTF-8 templates are embedded; dynamic sections are filled by the EXE. */
@@ -307,6 +309,7 @@ BEGIN
     IDS_CAPABILITY_CLIPBOARD_ZH "\n- clipboard.write：向系统剪贴板写入文本"
     IDS_CAPABILITY_SOFTKEYS_ZH "\n- 自定义应用左右软键与菜单\n"
     IDS_LAUNCH_STANDALONE_ZH "\n启动模式：独立应用窗口\n"
+    IDS_CAPABILITY_MEDIA_ZH "\n- media.playback：播放音频和视频媒体"
 END
 
 IDR_APP_WELCOME_ZH RCDATA "resources/zh-CN/welcome.html"

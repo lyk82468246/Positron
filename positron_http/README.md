@@ -133,7 +133,9 @@ allocator、线程栈、TLS 和系统 socket 开销，不把固定缓冲预算�
 Sink、协议、预算、timeout、取消及 transport 错误有独立机器分类，保留底层 transport 分类。
 失败可能已有部分 sink bytes，宿主须丢弃或明确标为未完成；OK 只表示传输完成，不代表
 2xx、保存文件成功或页面提交。HTTPS 始终校验 chain/hostname，流式入口不受诊断用
-`PHttp_SetInsecure` 影响，不降级、不默默回退；不提供 Range 或下载管理。
+`PHttp_SetInsecure` 影响，不降级、不默默回退；不提供下载管理。
+
+有界单区间字节 Range（RFC 7233）可使用 additive 入口 `PHttp_StreamCreateRangeGet(url, start, end, headers, options, &req)`、`PHttp_ParseRangeHeaders` 与 `PHttp_StreamGetRangeInfo`（`PHttpRangeInfo`）：自动注入 `Range: bytes=start-end`（`end == -1` 为开放区间 `bytes=start-`），拒绝调用方重复提供 `Range` 头并沿用 300 s 期限与跨源敏感头拒收。收到 `206 Partial Content` 时在触发 `headers`/`sink` 回调前严格校验 `Content-Range` 语法、起点匹配、终点不越界及 `Content-Length == end - start + 1`，任何重复/畸形/越界区间在零正文交付前以 `PHTTP_STREAM_PROTOCOL` fail closed；服务端忽略 `Range` 返回 `200 OK` 或返回 `416 Range Not Satisfiable`（解析可选 `bytes */total`）则如实交付给调用方决定回退或结束。
 
 通用流式请求与 SSE 消费者可使用 additive 入口 `PHttp_StreamCreateRequest` / `PHttp_StreamExecute`（`PHttpStreamRequestOptions`），支持 `GET`/`POST`/`PUT`/`DELETE`/`PATCH`/`HEAD`、最多 256 KiB 请求正文、自定义请求头、最长 300 s 期限（依赖 `PTLS_TRANSPORT_VERSION_2`）、跨线程 `PHttp_StreamCancel` 与按块增量交付，同时处理 303/307/308 重定向并在跨 origin 重定向前拒绝携带 `Authorization`/`Cookie`/`x-api-key`/`api-key` 等敏感头。
 

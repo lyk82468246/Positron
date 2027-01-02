@@ -357,3 +357,444 @@ int pmedia_waveout_seek(pmedia_waveout *context, pm_position position_us)
     context->cursor = (int)frame;
     return PMEDIA_OK;
 }
+
+static int pm_waveout_query_hw_samples(HWAVEOUT device,
+                                       int sample_rate,
+                                       int block_align,
+                                       pm_position *out_samples)
+{
+    MMTIME mmt;
+    MMRESULT mr;
+
+    if (device == NULL || sample_rate <= 0 || block_align <= 0 || out_samples == NULL) {
+        return 0;
+    }
+    memset(&mmt, 0, sizeof(mmt));
+    mmt.wType = TIME_SAMPLES;
+    mr = waveOutGetPosition(device, &mmt, sizeof(mmt));
+    if (mr != MMSYSERR_NOERROR) return 0;
+    if (mmt.wType == TIME_SAMPLES) {
+        *out_samples = (pm_position)mmt.u.sample;
+        return 1;
+    }
+    if (mmt.wType == TIME_BYTES) {
+        *out_samples = (pm_position)(mmt.u.cb / (DWORD)block_align);
+        return 1;
+    }
+    if (mmt.wType == TIME_MS) {
+        *out_samples = ((pm_position)mmt.u.ms * (pm_position)sample_rate) / 1000;
+        return 1;
+    }
+    return 0;
+}
+
+int pmedia_waveout_get_clock_us(pmedia_waveout *context, pm_position *out_clock_us)
+{
+    pm_position hw_samples;
+    pm_position clock_us;
+
+    if (context == NULL || out_clock_us == NULL) return PMEDIA_ERROR_ARGUMENT;
+    if (context->device == NULL || context->sample_rate <= 0) {
+        return PMEDIA_ERROR_UNSUPPORTED;
+    }
+    if (pm_waveout_query_hw_samples(context->device, context->sample_rate,
+                                    context->block_align, &hw_samples)) {
+        clock_us = (hw_samples * 1000000) / (pm_position)context->sample_rate;
+        if (clock_us > ((pm_position)context->cursor * 1000000) / (pm_position)context->sample_rate) {
+            clock_us = ((pm_position)context->cursor * 1000000) / (pm_position)context->sample_rate;
+        }
+        *out_clock_us = clock_us;
+        return PMEDIA_OK;
+    }
+    *out_clock_us = ((pm_position)context->cursor * 1000000) / (pm_position)context->sample_rate;
+    return PMEDIA_OK;
+}
+
+/* =========================================================================
+ * Generic multi-buffered S16LE WaveOut sink (ABI 1.5, Stage M1)
+ * ========================================================================= */
+
+#define PMEDIA_SINK_BUFFERS 4
+#define PMEDIA_SINK_MAX_BYTES (8192 * 2 * 2)
+
+struct pmedia_waveout_sink {
+    HWAVEOUT device;
+    int opened;
+    int sample_rate;
+    int channels;
+    int block_align;
+    int paused;
+    int stopped;
+    int next_slot;
+    int prepared[PMEDIA_SINK_BUFFERS];
+    int pending[PMEDIA_SINK_BUFFERS];
+    int slot_samples[PMEDIA_SINK_BUFFERS];
+    WAVEHDR headers[PMEDIA_SINK_BUFFERS];
+    unsigned char *buffers[PMEDIA_SINK_BUFFERS];
+    int buffer_caps[PMEDIA_SINK_BUFFERS];
+    int clock_anchored;
+    pm_position base_pts_us;
+    pm_position queued_samples;
+    pm_position completed_samples;
+    pm_position last_clock_us;
+};
+
+void pmedia_waveout_scale_s16le(short *dst,
+                                const short *src,
+                                int total_samples,
+                                int volume,
+                                int muted)
+{
+    int gain;
+    int i;
+    int v;
+
+    if (dst == NULL || src == NULL || total_samples <= 0) return;
+    if (muted || volume <= 0) {
+        memset(dst, 0, (size_t)total_samples * sizeof(short));
+        return;
+    }
+    if (volume >= PMEDIA_VOLUME_MAX) {
+        if (dst != src) {
+            memcpy(dst, src, (size_t)total_samples * sizeof(short));
+        }
+        return;
+    }
+    gain = volume;
+    for (i = 0; i < total_samples; i++) {
+        v = ((int)src[i] * gain + 32768) >> 16;
+        if (v < -32768) v = -32768;
+        else if (v > 32767) v = 32767;
+        dst[i] = (short)v;
+    }
+}
+
+pmedia_waveout_sink *pmedia_waveout_sink_create(void)
+{
+    return (pmedia_waveout_sink *)calloc(1, sizeof(pmedia_waveout_sink));
+}
+
+static int pm_sink_reset_internal(pmedia_waveout_sink *sink)
+{
+    MMRESULT mr;
+    int slot;
+
+    if (sink == NULL) return PMEDIA_ERROR_ARGUMENT;
+    if (sink->opened && sink->device != NULL) {
+        mr = waveOutReset(sink->device);
+        if (mr != MMSYSERR_NOERROR) return PMEDIA_ERROR_NATIVE;
+        for (slot = 0; slot < PMEDIA_SINK_BUFFERS; slot++) {
+            if (sink->prepared[slot]) {
+                mr = waveOutUnprepareHeader(sink->device,
+                                            &sink->headers[slot],
+                                            sizeof(sink->headers[slot]));
+                if (mr != MMSYSERR_NOERROR) return PMEDIA_ERROR_NATIVE;
+                sink->prepared[slot] = 0;
+            }
+            sink->pending[slot] = 0;
+            sink->slot_samples[slot] = 0;
+            memset(&sink->headers[slot], 0, sizeof(sink->headers[slot]));
+        }
+        /* waveOutReset clears hardware pause state on Windows/WinCE. */
+        if (sink->paused) {
+            waveOutPause(sink->device);
+        }
+    }
+    sink->next_slot = 0;
+    sink->clock_anchored = 0;
+    sink->base_pts_us = 0;
+    sink->queued_samples = 0;
+    sink->completed_samples = 0;
+    sink->last_clock_us = 0;
+    return PMEDIA_OK;
+}
+
+void pmedia_waveout_sink_close(pmedia_waveout_sink *sink)
+{
+    int slot;
+
+    if (sink == NULL) return;
+    if (sink->opened && sink->device != NULL) {
+        waveOutReset(sink->device);
+        for (slot = 0; slot < PMEDIA_SINK_BUFFERS; slot++) {
+            if (sink->prepared[slot]) {
+                waveOutUnprepareHeader(sink->device,
+                                       &sink->headers[slot],
+                                       sizeof(sink->headers[slot]));
+                sink->prepared[slot] = 0;
+            }
+        }
+        waveOutClose(sink->device);
+        sink->device = NULL;
+        sink->opened = 0;
+    }
+    for (slot = 0; slot < PMEDIA_SINK_BUFFERS; slot++) {
+        if (sink->buffers[slot] != NULL) {
+            free(sink->buffers[slot]);
+            sink->buffers[slot] = NULL;
+        }
+    }
+    free(sink);
+}
+
+int pmedia_waveout_sink_collect(pmedia_waveout_sink *sink)
+{
+    MMRESULT mr;
+    int slot;
+
+    if (sink == NULL) return PMEDIA_ERROR_ARGUMENT;
+    if (!sink->opened || sink->device == NULL) return PMEDIA_OK;
+    for (slot = 0; slot < PMEDIA_SINK_BUFFERS; slot++) {
+        if (!sink->pending[slot]) continue;
+        if ((sink->headers[slot].dwFlags & WHDR_DONE) == 0) continue;
+        mr = waveOutUnprepareHeader(sink->device,
+                                    &sink->headers[slot],
+                                    sizeof(sink->headers[slot]));
+        if (mr != MMSYSERR_NOERROR) return PMEDIA_ERROR_NATIVE;
+        sink->completed_samples += (pm_position)sink->slot_samples[slot];
+        sink->slot_samples[slot] = 0;
+        sink->prepared[slot] = 0;
+        sink->pending[slot] = 0;
+        memset(&sink->headers[slot], 0, sizeof(sink->headers[slot]));
+    }
+    return PMEDIA_OK;
+}
+
+int pmedia_waveout_sink_has_free_slot(pmedia_waveout_sink *sink)
+{
+    int slot;
+
+    if (sink == NULL) return 0;
+    if (!sink->opened) return 1;
+    for (slot = 0; slot < PMEDIA_SINK_BUFFERS; slot++) {
+        if (!sink->pending[slot]) return 1;
+    }
+    return 0;
+}
+
+int pmedia_waveout_sink_is_busy(pmedia_waveout_sink *sink)
+{
+    int slot;
+
+    if (sink == NULL || !sink->opened) return 0;
+    for (slot = 0; slot < PMEDIA_SINK_BUFFERS; slot++) {
+        if (sink->pending[slot]) return 1;
+    }
+    return 0;
+}
+
+static int pm_sink_ensure_open(pmedia_waveout_sink *sink,
+                               int sample_rate,
+                               int channels,
+                               char *error_text,
+                               int error_text_bytes)
+{
+    WAVEFORMATEX format;
+    MMRESULT mr;
+
+    if (sample_rate <= 0 || (channels != 1 && channels != 2)) {
+        pm_waveout_error(error_text, error_text_bytes,
+                         "WaveOut sink requires 1-2 channels and positive sample rate");
+        return PMEDIA_ERROR_FORMAT;
+    }
+    if (sink->opened) {
+        if (sink->sample_rate != sample_rate || sink->channels != channels) {
+            pm_waveout_error(error_text, error_text_bytes,
+                             "WaveOut sink audio format changed mid-stream");
+            return PMEDIA_ERROR_FORMAT;
+        }
+        return PMEDIA_OK;
+    }
+    memset(&format, 0, sizeof(format));
+    format.wFormatTag = WAVE_FORMAT_PCM;
+    format.nChannels = (WORD)channels;
+    format.nSamplesPerSec = (DWORD)sample_rate;
+    format.wBitsPerSample = 16;
+    format.nBlockAlign = (WORD)(channels * 2);
+    format.nAvgBytesPerSec = (DWORD)(sample_rate * channels * 2);
+    mr = waveOutOpen(&sink->device, WAVE_MAPPER, &format, 0, 0, CALLBACK_NULL);
+    if (mr != MMSYSERR_NOERROR) {
+        pm_waveout_error(error_text, error_text_bytes,
+                         "WaveOut device rejected the S16LE audio format");
+        return PMEDIA_ERROR_NATIVE;
+    }
+    sink->opened = 1;
+    sink->sample_rate = sample_rate;
+    sink->channels = channels;
+    sink->block_align = channels * 2;
+    if (sink->paused) {
+        waveOutPause(sink->device);
+    }
+    return PMEDIA_OK;
+}
+
+int pmedia_waveout_sink_write(pmedia_waveout_sink *sink,
+                              const pm_audio_block *block,
+                              int volume,
+                              int muted,
+                              char *error_text,
+                              int error_text_bytes)
+{
+    int slot;
+    int i;
+    int res;
+    int expected_bytes;
+    MMRESULT mr;
+
+    if (sink == NULL || block == NULL || block->data == NULL ||
+        block->bytes <= 0 || block->samples <= 0) {
+        return PMEDIA_ERROR_ARGUMENT;
+    }
+    if (sink->stopped) return PMEDIA_ERROR_STATE;
+    if (block->bytes > PMEDIA_SINK_MAX_BYTES) {
+        pm_waveout_error(error_text, error_text_bytes,
+                         "WaveOut sink audio block exceeds 32 KiB limit");
+        return PMEDIA_ERROR_LIMIT;
+    }
+    res = pm_sink_ensure_open(sink, block->sample_rate, block->channels,
+                              error_text, error_text_bytes);
+    if (res != PMEDIA_OK) return res;
+
+    expected_bytes = block->samples * sink->block_align;
+    if (block->bytes != expected_bytes) {
+        pm_waveout_error(error_text, error_text_bytes,
+                         "WaveOut sink audio block byte size mismatch");
+        return PMEDIA_ERROR_FORMAT;
+    }
+    res = pmedia_waveout_sink_collect(sink);
+    if (res != PMEDIA_OK) return res;
+
+    slot = -1;
+    for (i = 0; i < PMEDIA_SINK_BUFFERS; i++) {
+        int cand;
+        cand = (sink->next_slot + i) % PMEDIA_SINK_BUFFERS;
+        if (!sink->pending[cand]) {
+            slot = cand;
+            break;
+        }
+    }
+    if (slot < 0) return PMEDIA_WOULD_BLOCK;
+
+    if (sink->buffer_caps[slot] < block->bytes) {
+        unsigned char *grown;
+        grown = (unsigned char *)realloc(sink->buffers[slot], (size_t)block->bytes);
+        if (grown == NULL) {
+            pm_waveout_error(error_text, error_text_bytes,
+                             "WaveOut sink slot allocation failed");
+            return PMEDIA_ERROR_MEMORY;
+        }
+        sink->buffers[slot] = grown;
+        sink->buffer_caps[slot] = block->bytes;
+    }
+
+    pmedia_waveout_scale_s16le((short *)sink->buffers[slot],
+                               (const short *)block->data,
+                               block->samples * sink->channels,
+                               volume, muted);
+
+    memset(&sink->headers[slot], 0, sizeof(sink->headers[slot]));
+    sink->headers[slot].lpData = (LPSTR)sink->buffers[slot];
+    sink->headers[slot].dwBufferLength = (DWORD)block->bytes;
+    mr = waveOutPrepareHeader(sink->device,
+                              &sink->headers[slot],
+                              sizeof(sink->headers[slot]));
+    if (mr != MMSYSERR_NOERROR) {
+        pm_waveout_error(error_text, error_text_bytes,
+                         "waveOutPrepareHeader failed");
+        return PMEDIA_ERROR_NATIVE;
+    }
+    sink->prepared[slot] = 1;
+    mr = waveOutWrite(sink->device,
+                      &sink->headers[slot],
+                      sizeof(sink->headers[slot]));
+    if (mr != MMSYSERR_NOERROR) {
+        waveOutUnprepareHeader(sink->device,
+                               &sink->headers[slot],
+                               sizeof(sink->headers[slot]));
+        sink->prepared[slot] = 0;
+        memset(&sink->headers[slot], 0, sizeof(sink->headers[slot]));
+        pm_waveout_error(error_text, error_text_bytes,
+                         "waveOutWrite failed");
+        return PMEDIA_ERROR_NATIVE;
+    }
+    if (!sink->clock_anchored) {
+        sink->base_pts_us = block->pts_us >= 0 ? block->pts_us : 0;
+        sink->last_clock_us = sink->base_pts_us;
+        sink->clock_anchored = 1;
+    }
+    sink->pending[slot] = 1;
+    sink->slot_samples[slot] = block->samples;
+    sink->queued_samples += (pm_position)block->samples;
+    sink->next_slot = (slot + 1) % PMEDIA_SINK_BUFFERS;
+    return PMEDIA_OK;
+}
+
+int pmedia_waveout_sink_pause(pmedia_waveout_sink *sink)
+{
+    if (sink == NULL) return PMEDIA_ERROR_ARGUMENT;
+    if (sink->opened && sink->device != NULL && !sink->paused) {
+        if (waveOutPause(sink->device) != MMSYSERR_NOERROR) {
+            return PMEDIA_ERROR_NATIVE;
+        }
+    }
+    sink->paused = 1;
+    return PMEDIA_OK;
+}
+
+int pmedia_waveout_sink_resume(pmedia_waveout_sink *sink)
+{
+    if (sink == NULL) return PMEDIA_ERROR_ARGUMENT;
+    if (sink->opened && sink->device != NULL && sink->paused) {
+        if (waveOutRestart(sink->device) != MMSYSERR_NOERROR) {
+            return PMEDIA_ERROR_NATIVE;
+        }
+    }
+    sink->paused = 0;
+    return PMEDIA_OK;
+}
+
+int pmedia_waveout_sink_reset(pmedia_waveout_sink *sink)
+{
+    return pm_sink_reset_internal(sink);
+}
+
+int pmedia_waveout_sink_stop(pmedia_waveout_sink *sink)
+{
+    int res;
+
+    if (sink == NULL) return PMEDIA_ERROR_ARGUMENT;
+    sink->paused = 0;
+    res = pm_sink_reset_internal(sink);
+    if (res != PMEDIA_OK) return res;
+    sink->stopped = 1;
+    return PMEDIA_OK;
+}
+
+int pmedia_waveout_sink_get_clock_us(pmedia_waveout_sink *sink,
+                                     pm_position *out_clock_us)
+{
+    pm_position hw_samples;
+    pm_position played_us;
+    pm_position max_us;
+
+    if (sink == NULL || out_clock_us == NULL) return PMEDIA_ERROR_ARGUMENT;
+    if (!sink->opened || !sink->clock_anchored || sink->sample_rate <= 0) {
+        return PMEDIA_ERROR_UNSUPPORTED;
+    }
+    (void)pmedia_waveout_sink_collect(sink);
+    max_us = sink->base_pts_us +
+             (sink->queued_samples * 1000000) / (pm_position)sink->sample_rate;
+    if (pm_waveout_query_hw_samples(sink->device, sink->sample_rate,
+                                    sink->block_align, &hw_samples)) {
+        played_us = sink->base_pts_us +
+                    (hw_samples * 1000000) / (pm_position)sink->sample_rate;
+    } else {
+        played_us = sink->base_pts_us +
+                    (sink->completed_samples * 1000000) / (pm_position)sink->sample_rate;
+    }
+    if (played_us > max_us) played_us = max_us;
+    if (played_us < sink->last_clock_us) played_us = sink->last_clock_us;
+    sink->last_clock_us = played_us;
+    *out_clock_us = played_us;
+    return PMEDIA_OK;
+}

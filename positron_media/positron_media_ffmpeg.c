@@ -34,10 +34,103 @@ extern int64_t llrint(double value);
 extern void abort(void);
 #include "libavutil/internal.h"
 #include "libavcodec/golomb.h"
+#ifndef av_restrict
+#define av_restrict
+#endif
+#include "libavcodec/idctdsp.h"
+#include "libavcodec/mpegaudiodsp.h"
+#include "libavcodec/h264dsp.h"
+#include "libavcodec/h264chroma.h"
+#include "libavutil/float_dsp.h"
 #include "libavutil/pixfmt.h"
 #include "libavutil/samplefmt.h"
 
+static const PositronAccelMediaDsp *pm_ff_get_media_dsp(void)
+{
+    const PositronAccelVTable *vt;
+    vt = PositronAccel_GetVTable();
+    if (vt == NULL || vt->media_dsp == NULL) return NULL;
+    if (vt->media_dsp->struct_size != (unsigned int)sizeof(PositronAccelMediaDsp)) {
+        return NULL;
+    }
+    return vt->media_dsp;
+}
+
+void positron_ff_idctdsp_init(IDCTDSPContext *c, AVCodecContext *avctx,
+                              unsigned high_bit_depth)
+{
+    const PositronAccelMediaDsp *md;
+    md = pm_ff_get_media_dsp();
+    if (md == NULL || c == NULL || avctx == NULL) return;
+    if (!avctx->lowres && !high_bit_depth &&
+        ((avctx->idct_algo == FF_IDCT_AUTO && !(avctx->flags & AV_CODEC_FLAG_BITEXACT)) ||
+         avctx->idct_algo == FF_IDCT_SIMPLEARMV6) &&
+        md->simple_idct != NULL && md->simple_idct_put != NULL &&
+        md->simple_idct_add != NULL) {
+        c->idct      = md->simple_idct;
+        c->idct_put  = md->simple_idct_put;
+        c->idct_add  = md->simple_idct_add;
+        c->perm_type = FF_IDCT_PERM_LIBMPEG2;
+    }
+    if (md->add_pixels_clamped != NULL) {
+        c->add_pixels_clamped = md->add_pixels_clamped;
+    }
+}
+
+void positron_ff_mpadsp_init(MPADSPContext *s)
+{
+    const PositronAccelMediaDsp *md;
+    md = pm_ff_get_media_dsp();
+    if (md == NULL || s == NULL) return;
+    if (md->mpadsp_apply_window_fixed != NULL) {
+        s->apply_window_fixed = md->mpadsp_apply_window_fixed;
+    }
+}
+
+void positron_ff_h264dsp_init(H264DSPContext *c, int bit_depth,
+                              int chroma_format_idc)
+{
+    const PositronAccelMediaDsp *md;
+    md = pm_ff_get_media_dsp();
+    if (md == NULL || c == NULL || bit_depth != 8) return;
+    if (md->h264_idct_add != NULL) c->h264_idct_add = md->h264_idct_add;
+    if (md->h264_idct_dc_add != NULL) c->h264_idct_dc_add = md->h264_idct_dc_add;
+    if (md->h264_idct_add16 != NULL) c->h264_idct_add16 = md->h264_idct_add16;
+    if (md->h264_idct_add16intra != NULL) c->h264_idct_add16intra = md->h264_idct_add16intra;
+    if (chroma_format_idc <= 1 && md->h264_idct_add8 != NULL) {
+        c->h264_idct_add8 = md->h264_idct_add8;
+    }
+}
+
+void positron_ff_h264chroma_init(H264ChromaContext *c, int bit_depth)
+{
+    const PositronAccelMediaDsp *md;
+    md = pm_ff_get_media_dsp();
+    if (md == NULL || c == NULL || bit_depth != 8) return;
+    if (md->put_h264_chroma_mc8 != NULL) c->put_h264_chroma_pixels_tab[0] = md->put_h264_chroma_mc8;
+    if (md->avg_h264_chroma_mc8 != NULL) c->avg_h264_chroma_pixels_tab[0] = md->avg_h264_chroma_mc8;
+    if (md->put_h264_chroma_mc4 != NULL) c->put_h264_chroma_pixels_tab[1] = md->put_h264_chroma_mc4;
+    if (md->avg_h264_chroma_mc4 != NULL) c->avg_h264_chroma_pixels_tab[1] = md->avg_h264_chroma_mc4;
+}
+
+void positron_ff_float_dsp_init(AVFloatDSPContext *fdsp)
+{
+    const PositronAccelMediaDsp *md;
+    md = pm_ff_get_media_dsp();
+    if (md == NULL || fdsp == NULL) return;
+    if (md->vector_fmul != NULL) fdsp->vector_fmul = md->vector_fmul;
+    if (md->vector_fmac_scalar != NULL) fdsp->vector_fmac_scalar = md->vector_fmac_scalar;
+    if (md->vector_fmul_scalar != NULL) fdsp->vector_fmul_scalar = md->vector_fmul_scalar;
+    if (md->vector_fmul_window != NULL) fdsp->vector_fmul_window = md->vector_fmul_window;
+    if (md->vector_fmul_add != NULL) fdsp->vector_fmul_add = md->vector_fmul_add;
+    if (md->vector_fmul_reverse != NULL) fdsp->vector_fmul_reverse = md->vector_fmul_reverse;
+    if (md->butterflies_float != NULL) fdsp->butterflies_float = md->butterflies_float;
+}
+
 #define PMEDIA_FFMPEG_IO_BYTES 4096
+#define PMEDIA_FFMPEG_STREAM_IO_BYTES 32768
+#define PMEDIA_FFMPEG_STREAM_WIN_DEFAULT 65536
+#define PMEDIA_FFMPEG_STREAM_PREFETCH_INIT 16384
 #define PMEDIA_FFMPEG_MAX_AUDIO_CHANNELS 2
 #define PMEDIA_FFMPEG_MAX_AUDIO_SAMPLES 8192
 
@@ -45,6 +138,20 @@ struct pmedia_ffmpeg {
     const unsigned char *input;
     int input_bytes;
     int input_position;
+    int streaming_io;
+    pm_source_callbacks source;
+    int source_seekable;
+    pm_position stream_size;
+    pm_position source_pos;
+    pm_position logical_pos;
+    int source_eof;
+    int stream_would_block;
+    int stream_io_error;
+    unsigned char *win_buf;
+    int win_cap;
+    pm_position win_start;
+    pm_position win_end;
+    int stream_min_prefetch;
     int max_video_width;
     int max_video_height;
     pm_output_callbacks output;
@@ -94,6 +201,21 @@ struct pmedia_ffmpeg {
     pm_position pump_clock_us;
     pm_video_frame pending_video;
     const char *clock_error;
+    int sync_av;
+    pmedia_ffmpeg_master_clock_fn sync_clock_fn;
+    void *sync_clock_opaque;
+    AVFrame *sync_video_frame;
+    pm_video_frame sync_pending_video;
+    int sync_video_pending;
+    int sync_audio_pending;
+    AVPacket sync_pending_pkt;
+    int sync_has_pending_pkt;
+    int sync_clock_anchored;
+    pm_position sync_clock_anchor_us;
+    pm_position sync_pts_anchor_us;
+    int sync_skip_nonref;
+    int sync_v_in_flight;
+    pm_sync_stats sync_stats;
 };
 
 static void pm_ff_error(char *error_text, int error_text_bytes,
@@ -159,6 +281,350 @@ static int64_t pm_ff_seek(void *opaque, int64_t offset, int whence)
         return AVERROR(EINVAL);
     }
     context->input_position = (int)position;
+    return position;
+}
+
+static int pm_ff_stream_grow_win(pmedia_ffmpeg *context, int needed)
+{
+    unsigned char *grown;
+    int next_cap;
+
+    if (needed <= context->win_cap) return PMEDIA_OK;
+    if (needed > PMEDIA_STREAMING_MAX_PACKET_BYTES) return PMEDIA_ERROR_LIMIT;
+    next_cap = context->win_cap > 0 ? context->win_cap : PMEDIA_FFMPEG_STREAM_WIN_DEFAULT;
+    while (next_cap < needed) {
+        next_cap *= 2;
+        if (next_cap > PMEDIA_STREAMING_MAX_PACKET_BYTES) {
+            next_cap = PMEDIA_STREAMING_MAX_PACKET_BYTES;
+            break;
+        }
+    }
+    grown = (unsigned char *)realloc(context->win_buf, (size_t)next_cap);
+    if (grown == NULL) return PMEDIA_ERROR_MEMORY;
+    context->win_buf = grown;
+    context->win_cap = next_cap;
+    return PMEDIA_OK;
+}
+
+static int pm_ff_stream_sync_source_pos(pmedia_ffmpeg *context, pm_position target)
+{
+    pm_position actual;
+    int res;
+
+    if (context->source_pos == target) return PMEDIA_OK;
+    if (!context->source_seekable || context->source.seek == NULL) {
+        context->stream_io_error = PMEDIA_ERROR_NOT_SEEKABLE;
+        return PMEDIA_ERROR_NOT_SEEKABLE;
+    }
+    actual = 0;
+    res = context->source.seek(context->source.context, target, PMEDIA_SEEK_SET, &actual);
+    if (res != PMEDIA_OK || actual != target) {
+        context->stream_io_error = PMEDIA_ERROR_NOT_SEEKABLE;
+        return PMEDIA_ERROR_NOT_SEEKABLE;
+    }
+    context->source_pos = target;
+    context->source_eof = 0;
+    return PMEDIA_OK;
+}
+
+static int pm_ff_stream_fill_seekable(pmedia_ffmpeg *context,
+                                      pm_position target_pos,
+                                      int min_bytes)
+{
+    int keep;
+    int want;
+    int space;
+    int got;
+    int res;
+
+    if (min_bytes < 1) min_bytes = 1;
+    if (min_bytes > PMEDIA_STREAMING_MAX_PACKET_BYTES) return PMEDIA_ERROR_LIMIT;
+    if (target_pos >= context->win_start &&
+        target_pos + (pm_position)min_bytes <= context->win_end) {
+        return PMEDIA_OK;
+    }
+    if (context->source_eof && target_pos >= context->win_start && target_pos <= context->win_end) {
+        return PMEDIA_OK;
+    }
+    res = pm_ff_stream_grow_win(context, min_bytes);
+    if (res != PMEDIA_OK) return res;
+
+    if (target_pos >= context->win_start && target_pos <= context->win_end) {
+        keep = (int)(context->win_end - target_pos);
+        if (keep > 0 && target_pos > context->win_start) {
+            memmove(context->win_buf,
+                    context->win_buf + (int)(target_pos - context->win_start),
+                    (size_t)keep);
+        }
+        context->win_start = target_pos;
+        context->win_end = target_pos + keep;
+    } else {
+        context->win_start = target_pos;
+        context->win_end = target_pos;
+    }
+
+    res = pm_ff_stream_sync_source_pos(context, context->win_end);
+    if (res != PMEDIA_OK) return res;
+
+    while (context->win_end - target_pos < (pm_position)min_bytes) {
+        space = context->win_cap - (int)(context->win_end - context->win_start);
+        if (space <= 0) break;
+        want = space > PMEDIA_FFMPEG_STREAM_IO_BYTES ? PMEDIA_FFMPEG_STREAM_IO_BYTES : space;
+        if (want < min_bytes - (int)(context->win_end - target_pos)) {
+            want = min_bytes - (int)(context->win_end - target_pos);
+            if (want > space) want = space;
+        }
+        got = 0;
+        res = context->source.read(context->source.context,
+                                   context->win_buf + (int)(context->win_end - context->win_start),
+                                   want, &got);
+        if (got < 0 || got > want) {
+            context->stream_io_error = PMEDIA_ERROR_IO;
+            return PMEDIA_ERROR_IO;
+        }
+        context->win_end += got;
+        context->source_pos += got;
+        if (res == PMEDIA_WOULD_BLOCK || (res == PMEDIA_OK && got == 0)) {
+            return PMEDIA_WOULD_BLOCK;
+        }
+        if (res != PMEDIA_OK && res != PMEDIA_EOF) {
+            context->stream_io_error = PMEDIA_ERROR_IO;
+            return PMEDIA_ERROR_IO;
+        }
+        if (res == PMEDIA_EOF) {
+            context->source_eof = 1;
+            break;
+        }
+    }
+    return PMEDIA_OK;
+}
+
+static int pm_ff_stream_fill_forward(pmedia_ffmpeg *context,
+                                     pm_position committed_pos,
+                                     int min_bytes)
+{
+    int keep;
+    int space;
+    int got;
+    int res;
+
+    if (min_bytes < 1) min_bytes = 1;
+    if (min_bytes > PMEDIA_STREAMING_MAX_PACKET_BYTES) return PMEDIA_ERROR_LIMIT;
+    if (committed_pos > context->win_start && committed_pos <= context->win_end) {
+        keep = (int)(context->win_end - committed_pos);
+        if (keep > 0) {
+            memmove(context->win_buf,
+                    context->win_buf + (int)(committed_pos - context->win_start),
+                    (size_t)keep);
+        }
+        context->win_start = committed_pos;
+        context->win_end = committed_pos + keep;
+    } else if (committed_pos > context->win_end) {
+        context->win_start = committed_pos;
+        context->win_end = committed_pos;
+    }
+    if (context->source_eof || context->win_end - committed_pos >= (pm_position)min_bytes) {
+        return PMEDIA_OK;
+    }
+    res = pm_ff_stream_grow_win(context, min_bytes);
+    if (res != PMEDIA_OK) return res;
+
+    while (context->win_end - committed_pos < (pm_position)min_bytes) {
+        space = context->win_cap - (int)(context->win_end - context->win_start);
+        if (space <= 0) break;
+        got = 0;
+        res = context->source.read(context->source.context,
+                                   context->win_buf + (int)(context->win_end - context->win_start),
+                                   space, &got);
+        if (got < 0 || got > space) {
+            context->stream_io_error = PMEDIA_ERROR_IO;
+            return PMEDIA_ERROR_IO;
+        }
+        context->win_end += got;
+        context->source_pos += got;
+        if (res == PMEDIA_WOULD_BLOCK || (res == PMEDIA_OK && got == 0)) {
+            if (context->win_end - committed_pos >= (pm_position)min_bytes) {
+                return PMEDIA_OK;
+            }
+            return PMEDIA_WOULD_BLOCK;
+        }
+        if (res != PMEDIA_OK && res != PMEDIA_EOF) {
+            context->stream_io_error = PMEDIA_ERROR_IO;
+            return PMEDIA_ERROR_IO;
+        }
+        if (res == PMEDIA_EOF) {
+            context->source_eof = 1;
+            break;
+        }
+    }
+    return PMEDIA_OK;
+}
+
+static int pm_ff_stream_read(void *opaque, unsigned char *buffer, int buffer_bytes)
+{
+    pmedia_ffmpeg *context;
+    pm_position avail;
+    int copy_bytes;
+    int want;
+    int got;
+    int res;
+
+    context = (pmedia_ffmpeg *)opaque;
+    if (context == NULL || buffer == NULL || buffer_bytes < 0) {
+        return AVERROR(EINVAL);
+    }
+    if (buffer_bytes == 0) return 0;
+
+    if (context->logical_pos >= context->win_start &&
+        context->logical_pos < context->win_end) {
+        avail = context->win_end - context->logical_pos;
+        copy_bytes = avail > (pm_position)buffer_bytes ? buffer_bytes : (int)avail;
+        memcpy(buffer,
+               context->win_buf + (int)(context->logical_pos - context->win_start),
+               (size_t)copy_bytes);
+        context->logical_pos += copy_bytes;
+        return copy_bytes;
+    }
+
+    if (context->source_seekable) {
+        if (context->stream_size >= 0 && context->logical_pos >= context->stream_size) {
+            context->source_eof = 1;
+            return AVERROR_EOF;
+        }
+        res = pm_ff_stream_sync_source_pos(context, context->logical_pos);
+        if (res != PMEDIA_OK) return AVERROR(EIO);
+        want = context->win_cap;
+        if (want > PMEDIA_FFMPEG_STREAM_WIN_DEFAULT) want = PMEDIA_FFMPEG_STREAM_WIN_DEFAULT;
+        if (want < buffer_bytes && buffer_bytes <= context->win_cap) want = buffer_bytes;
+        if (want <= 0) {
+            res = pm_ff_stream_grow_win(context, PMEDIA_FFMPEG_STREAM_WIN_DEFAULT);
+            if (res != PMEDIA_OK) return AVERROR(ENOMEM);
+            want = context->win_cap;
+        }
+        got = 0;
+        res = context->source.read(context->source.context, context->win_buf, want, &got);
+        if (got < 0 || got > want) {
+            context->stream_io_error = PMEDIA_ERROR_IO;
+            return AVERROR(EIO);
+        }
+        context->win_start = context->logical_pos;
+        context->win_end = context->logical_pos + got;
+        context->source_pos += got;
+        if (got > 0) {
+            if (res == PMEDIA_EOF) context->source_eof = 1;
+            copy_bytes = got > buffer_bytes ? buffer_bytes : got;
+            memcpy(buffer, context->win_buf, (size_t)copy_bytes);
+            context->logical_pos += copy_bytes;
+            return copy_bytes;
+        }
+        if (res == PMEDIA_EOF) {
+            context->source_eof = 1;
+            return AVERROR_EOF;
+        }
+        if (res == PMEDIA_WOULD_BLOCK || res == PMEDIA_OK) {
+            /* Never return AVERROR(EAGAIN) to FFmpeg: avformat_find_stream_info
+             * and av_seek_frame loop forever on EAGAIN once eof_reached is set.
+             * Return AVERROR(EIO) so FFmpeg aborts immediately while we distinguish
+             * transient suspension via context->stream_would_block. */
+            context->stream_would_block = 1;
+            return AVERROR(EIO);
+        }
+        context->stream_io_error = PMEDIA_ERROR_IO;
+        return AVERROR(EIO);
+    }
+
+    /* Forward-only stream: append to rolling window so we can replay on WOULD_BLOCK. */
+    if (context->source_eof) return AVERROR_EOF;
+    if (context->win_end - context->win_start >= (pm_position)context->win_cap) {
+        int next_need;
+        next_need = context->win_cap + PMEDIA_FFMPEG_STREAM_IO_BYTES;
+        res = pm_ff_stream_grow_win(context, next_need);
+        if (res != PMEDIA_OK) {
+            /* Discard bytes already consumed by logical_pos only as fallback. */
+            if (context->logical_pos > context->win_start &&
+                context->logical_pos <= context->win_end) {
+                int keep;
+                keep = (int)(context->win_end - context->logical_pos);
+                if (keep > 0) {
+                    memmove(context->win_buf,
+                            context->win_buf + (int)(context->logical_pos - context->win_start),
+                            (size_t)keep);
+                }
+                context->win_start = context->logical_pos;
+                context->win_end = context->logical_pos + keep;
+            } else {
+                context->stream_io_error = res;
+                return AVERROR(EIO);
+            }
+        }
+    }
+    want = context->win_cap - (int)(context->win_end - context->win_start);
+    if (want <= 0) {
+        context->stream_io_error = PMEDIA_ERROR_LIMIT;
+        return AVERROR(EIO);
+    }
+    if (want > PMEDIA_FFMPEG_STREAM_IO_BYTES) want = PMEDIA_FFMPEG_STREAM_IO_BYTES;
+    got = 0;
+    res = context->source.read(context->source.context,
+                               context->win_buf + (int)(context->win_end - context->win_start),
+                               want, &got);
+    if (got < 0 || got > want) {
+        context->stream_io_error = PMEDIA_ERROR_IO;
+        return AVERROR(EIO);
+    }
+    context->win_end += got;
+    context->source_pos += got;
+    if (got > 0) {
+        if (res == PMEDIA_EOF) context->source_eof = 1;
+        avail = context->win_end - context->logical_pos;
+        copy_bytes = avail > (pm_position)buffer_bytes ? buffer_bytes : (int)avail;
+        memcpy(buffer,
+               context->win_buf + (int)(context->logical_pos - context->win_start),
+               (size_t)copy_bytes);
+        context->logical_pos += copy_bytes;
+        return copy_bytes;
+    }
+    if (res == PMEDIA_EOF) {
+        context->source_eof = 1;
+        return AVERROR_EOF;
+    }
+    if (res == PMEDIA_WOULD_BLOCK || res == PMEDIA_OK) {
+        /* Never return AVERROR(EAGAIN) to FFmpeg (avformat_find_stream_info loops). */
+        context->stream_would_block = 1;
+        return AVERROR(EIO);
+    }
+    context->stream_io_error = PMEDIA_ERROR_IO;
+    return AVERROR(EIO);
+}
+
+static int64_t pm_ff_stream_seek(void *opaque, int64_t offset, int whence)
+{
+    pmedia_ffmpeg *context;
+    int64_t position;
+
+    context = (pmedia_ffmpeg *)opaque;
+    if (context == NULL) return AVERROR(EINVAL);
+    if (whence & AVSEEK_SIZE) {
+        return context->stream_size >= 0 ? (int64_t)context->stream_size : AVERROR(ENOSYS);
+    }
+    if (!context->source_seekable) return AVERROR(ENOSYS);
+    if ((whence & 0xFFFF) == SEEK_SET) {
+        position = offset;
+    } else if ((whence & 0xFFFF) == SEEK_CUR) {
+        position = (int64_t)context->logical_pos + offset;
+    } else if ((whence & 0xFFFF) == SEEK_END) {
+        if (context->stream_size < 0) return AVERROR(EINVAL);
+        position = (int64_t)context->stream_size + offset;
+    } else {
+        return AVERROR(EINVAL);
+    }
+    if (position < 0 || (context->stream_size >= 0 && position > (int64_t)context->stream_size)) {
+        return AVERROR(EINVAL);
+    }
+    context->logical_pos = (pm_position)position;
+    if (context->stream_size < 0 || position < (int64_t)context->stream_size) {
+        context->source_eof = 0;
+    }
     return position;
 }
 
@@ -282,7 +748,7 @@ static void pm_ff_fill_base_info(pmedia_ffmpeg *context,
     capabilities->abi_version = PMEDIA_ABI_VERSION;
     capabilities->max_video_width = context->max_video_width;
     capabilities->max_video_height = context->max_video_height;
-    info->file_size = context->input_bytes;
+    info->file_size = context->streaming_io ? context->stream_size : (pm_position)context->input_bytes;
     info->container = pm_ff_container(context->format->iformat == NULL ?
                                       NULL : context->format->iformat->name);
     for (i = 0; i < (int)context->format->nb_streams; i++) {
@@ -765,7 +1231,9 @@ static int pm_ff_validate_mpeg4(pmedia_ffmpeg *context,
     bytes = parameters->extradata_size;
     data = parameters->extradata;
     if (bytes <= 0) return PMEDIA_OK;
-    if (data == NULL || bytes > context->input_bytes) return PMEDIA_ERROR_FORMAT;
+    if (data == NULL ||
+        (!context->streaming_io && bytes > context->input_bytes) ||
+        (context->streaming_io && bytes > 65536)) return PMEDIA_ERROR_FORMAT;
     result = PMEDIA_OK;
     for (i = 0; i + 4 <= bytes; i++) {
         if (data[i] != 0 || data[i + 1] != 0 || data[i + 2] != 1 ||
@@ -933,6 +1401,11 @@ static void pm_ff_cleanup(pmedia_ffmpeg *context)
     if (context->av_audio != NULL) pm_ff_cleanup(context->av_audio);
     if (context->video_codec != NULL) avcodec_free_context(&context->video_codec);
     if (context->audio_codec != NULL) avcodec_free_context(&context->audio_codec);
+    if (context->sync_has_pending_pkt) {
+        av_packet_unref(&context->sync_pending_pkt);
+        context->sync_has_pending_pkt = 0;
+    }
+    if (context->sync_video_frame != NULL) av_frame_free(&context->sync_video_frame);
     if (context->frame != NULL) av_frame_free(&context->frame);
     if (context->format != NULL) {
         if (context->opened_format) avformat_close_input(&context->format);
@@ -946,6 +1419,7 @@ static void pm_ff_cleanup(pmedia_ffmpeg *context)
         context->io_buffer = NULL;
     }
     if (context->io_buffer != NULL) av_free(context->io_buffer);
+    if (context->win_buf != NULL) free(context->win_buf);
     if (context->audio_buffer != NULL) free(context->audio_buffer);
     free(context);
 }
@@ -1124,6 +1598,234 @@ int pmedia_ffmpeg_probe(const unsigned char *input,
     return result;
 }
 
+static int pm_ff_open_streaming_internal(const pm_source_callbacks *source,
+                                         const pm_output_callbacks *output,
+                                         int max_video_width,
+                                         int max_video_height,
+                                         pmedia_ffmpeg **out_context,
+                                         pm_stream_info *out_info,
+                                         pm_capabilities *out_capabilities,
+                                         char *error_text,
+                                         int error_text_bytes)
+{
+    pmedia_ffmpeg *context;
+    pm_position pos;
+    int result;
+    int container;
+
+    if (source == NULL || source->read == NULL || out_context == NULL ||
+        out_info == NULL || out_capabilities == NULL) {
+        return PMEDIA_ERROR_ARGUMENT;
+    }
+    if (max_video_width <= 0) max_video_width = 640;
+    if (max_video_height <= 0) max_video_height = 480;
+    if (max_video_width > 640) max_video_width = 640;
+    if (max_video_height > 480) max_video_height = 480;
+
+    context = (pmedia_ffmpeg *)calloc(1, sizeof(*context));
+    if (context == NULL) return PMEDIA_ERROR_MEMORY;
+    context->streaming_io = 1;
+    memcpy(&context->source, source, sizeof(*source));
+    context->stream_size = (pm_position)-1;
+    context->stream_min_prefetch = PMEDIA_FFMPEG_STREAM_PREFETCH_INIT;
+    context->max_video_width = max_video_width;
+    context->max_video_height = max_video_height;
+    context->open_flags = PMEDIA_OPEN_STREAMING_IO;
+    context->video_stream = -1;
+    context->audio_stream = -1;
+    if (output != NULL) {
+        memcpy(&context->output, output, sizeof(*output));
+    }
+
+    if (context->source.seek != NULL) {
+        pos = 0;
+        result = context->source.seek(context->source.context, 0, PMEDIA_SEEK_SET, &pos);
+        if (result != PMEDIA_OK || pos != 0) {
+            pm_ff_error(error_text, error_text_bytes,
+                        "streaming source cannot be rewound to start");
+            pm_ff_cleanup(context);
+            return PMEDIA_ERROR_NOT_SEEKABLE;
+        }
+        context->source_seekable = 1;
+        context->source_pos = 0;
+    }
+    if (context->source.size_callback != NULL) {
+        pm_position sz;
+        sz = -1;
+        if (context->source.size_callback(context->source.context, &sz) == PMEDIA_OK && sz >= 0) {
+            context->stream_size = sz;
+        }
+    } else if (context->source_seekable && context->source.seek != NULL) {
+        pm_position end_pos;
+        end_pos = 0;
+        if (context->source.seek(context->source.context, 0, PMEDIA_SEEK_END, &end_pos) == PMEDIA_OK &&
+            end_pos >= 0) {
+            pos = 0;
+            if (context->source.seek(context->source.context, 0, PMEDIA_SEEK_SET, &pos) != PMEDIA_OK ||
+                pos != 0) {
+                pm_ff_error(error_text, error_text_bytes, "streaming source rewind failed");
+                pm_ff_cleanup(context);
+                return PMEDIA_ERROR_NOT_SEEKABLE;
+            }
+            context->stream_size = end_pos;
+            context->source_pos = 0;
+        }
+    }
+
+    result = pm_ff_stream_grow_win(context, PMEDIA_FFMPEG_STREAM_WIN_DEFAULT);
+    if (result != PMEDIA_OK) {
+        pm_ff_error(error_text, error_text_bytes, "streaming window allocation failed");
+        pm_ff_cleanup(context);
+        return result;
+    }
+
+    av_log_set_level(AV_LOG_QUIET);
+    av_register_all();
+    context->io_buffer = (unsigned char *)av_malloc(PMEDIA_FFMPEG_STREAM_IO_BYTES);
+    if (context->io_buffer == NULL) {
+        pm_ff_error(error_text, error_text_bytes, "FFmpeg streaming AVIO allocation failed");
+        pm_ff_cleanup(context);
+        return PMEDIA_ERROR_MEMORY;
+    }
+    context->io = avio_alloc_context(context->io_buffer,
+                                     PMEDIA_FFMPEG_STREAM_IO_BYTES,
+                                     0,
+                                     context,
+                                     pm_ff_stream_read,
+                                     NULL,
+                                     context->source_seekable ? pm_ff_stream_seek : NULL);
+    if (context->io == NULL) {
+        pm_ff_error(error_text, error_text_bytes, "FFmpeg streaming AVIO creation failed");
+        pm_ff_cleanup(context);
+        return PMEDIA_ERROR_MEMORY;
+    }
+    if (!context->source_seekable) {
+        context->io->seekable = 0;
+    }
+    context->format = avformat_alloc_context();
+    if (context->format == NULL) {
+        pm_ff_error(error_text, error_text_bytes, "FFmpeg format allocation failed");
+        pm_ff_cleanup(context);
+        return PMEDIA_ERROR_MEMORY;
+    }
+    context->format->pb = context->io;
+    context->format->flags |= AVFMT_FLAG_CUSTOM_IO;
+    /* Cap probe/analyze sizes to keep open fast and bounded on large files. */
+    context->format->probesize = 262144;
+    context->format->max_analyze_duration = 2000000;
+
+    result = avformat_open_input(&context->format, NULL, NULL, NULL);
+    if (result < 0 || context->format == NULL || context->stream_would_block) {
+        if (context->stream_would_block) {
+            if (context->format != NULL) context->opened_format = 1;
+            pm_ff_error(error_text, error_text_bytes, "streaming source would block during open");
+            pm_ff_cleanup(context);
+            return PMEDIA_WOULD_BLOCK;
+        }
+        if (context->stream_io_error != 0) {
+            int io_err;
+            io_err = context->stream_io_error;
+            pm_ff_error(error_text, error_text_bytes, "streaming source I/O error during open");
+            pm_ff_cleanup(context);
+            return io_err;
+        }
+        pm_ff_error_code(error_text, error_text_bytes,
+                         "FFmpeg streaming input format is not recognized", result);
+        pm_ff_cleanup(context);
+        return PMEDIA_ERROR_FORMAT;
+    }
+    context->opened_format = 1;
+    container = pm_ff_container(context->format->iformat->name);
+    if (container == PMEDIA_CONTAINER_MP4) {
+        context->format->flags |= AVFMT_FLAG_KEEP_SIDE_DATA;
+    }
+    result = avformat_find_stream_info(context->format, NULL);
+    if (result < 0 || context->stream_would_block) {
+        if (context->stream_would_block) {
+            pm_ff_error(error_text, error_text_bytes, "streaming source would block during analysis");
+            pm_ff_cleanup(context);
+            return PMEDIA_WOULD_BLOCK;
+        }
+        if (context->stream_io_error != 0) {
+            int io_err;
+            io_err = context->stream_io_error;
+            pm_ff_error(error_text, error_text_bytes, "streaming source I/O error during analysis");
+            pm_ff_cleanup(context);
+            return io_err;
+        }
+        pm_ff_error_code(error_text, error_text_bytes,
+                         "FFmpeg streaming stream information failed", result);
+        pm_ff_cleanup(context);
+        return PMEDIA_ERROR_FORMAT;
+    }
+    pm_ff_fill_base_info(context, out_info, out_capabilities);
+    result = pm_ff_validate_streams(context, error_text, error_text_bytes);
+    if (result != PMEDIA_OK) {
+        pm_ff_cleanup(context);
+        return result;
+    }
+    result = pm_ff_open_decoder(context->format, context->video_stream,
+                                &context->video_codec,
+                                error_text, error_text_bytes);
+    if (result != PMEDIA_OK) {
+        pm_ff_cleanup(context);
+        return result;
+    }
+    result = pm_ff_open_decoder(context->format, context->audio_stream,
+                                &context->audio_codec,
+                                error_text, error_text_bytes);
+    if (result != PMEDIA_OK) {
+        pm_ff_cleanup(context);
+        return result;
+    }
+    context->frame = av_frame_alloc();
+    if (context->frame == NULL) {
+        pm_ff_error(error_text, error_text_bytes, "FFmpeg frame allocation failed");
+        pm_ff_cleanup(context);
+        return PMEDIA_ERROR_MEMORY;
+    }
+    out_capabilities->soft_audio_available = context->audio_stream >= 0;
+    out_capabilities->soft_video_available = context->video_stream >= 0;
+    out_capabilities->requires_seek = (container == PMEDIA_CONTAINER_MP4 ||
+                                       container == PMEDIA_CONTAINER_AVI) ? 1 : 0;
+    *out_context = context;
+    return PMEDIA_OK;
+}
+
+int pmedia_ffmpeg_open_streaming(const pm_source_callbacks *source,
+                                 const pm_output_callbacks *output,
+                                 int max_video_width,
+                                 int max_video_height,
+                                 pmedia_ffmpeg **out_context,
+                                 pm_stream_info *out_info,
+                                 pm_capabilities *out_capabilities,
+                                 char *error_text,
+                                 int error_text_bytes)
+{
+    if (out_context != NULL) *out_context = NULL;
+    return pm_ff_open_streaming_internal(source, output,
+                                         max_video_width, max_video_height,
+                                         out_context, out_info, out_capabilities,
+                                         error_text, error_text_bytes);
+}
+
+int pmedia_ffmpeg_probe_streaming(const pm_source_callbacks *source,
+                                  pm_stream_info *out_info,
+                                  pm_capabilities *out_capabilities,
+                                  char *error_text,
+                                  int error_text_bytes)
+{
+    pmedia_ffmpeg *context;
+    int result;
+
+    context = NULL;
+    result = pm_ff_open_streaming_internal(source, NULL, 640, 480,
+                                           &context, out_info, out_capabilities,
+                                           error_text, error_text_bytes);
+    if (context != NULL) pm_ff_cleanup(context);
+    return result;
+}
+
 void pmedia_ffmpeg_close(pmedia_ffmpeg *context)
 {
     pm_ff_cleanup(context);
@@ -1210,6 +1912,45 @@ int pmedia_ffmpeg_schedule_av(pmedia_ffmpeg *context)
     audio->mixed_audio = 1;
     context->av_audio = audio;
     context->schedule_av = 1;
+    return PMEDIA_OK;
+}
+
+int pmedia_ffmpeg_enable_sync_av(pmedia_ffmpeg *context,
+                                 pmedia_ffmpeg_master_clock_fn clock_fn,
+                                 void *clock_opaque)
+{
+    if (context == NULL) return PMEDIA_ERROR_ARGUMENT;
+    if (context->sync_video_frame == NULL) {
+        context->sync_video_frame = av_frame_alloc();
+        if (context->sync_video_frame == NULL) return PMEDIA_ERROR_MEMORY;
+    }
+    context->sync_av = 1;
+    context->sync_clock_fn = clock_fn;
+    context->sync_clock_opaque = clock_opaque;
+    context->sync_video_pending = 0;
+    context->sync_audio_pending = 0;
+    context->sync_has_pending_pkt = 0;
+    context->sync_clock_anchored = 0;
+    context->sync_clock_anchor_us = 0;
+    context->sync_pts_anchor_us = 0;
+    context->sync_skip_nonref = 0;
+    context->sync_v_in_flight = 0;
+    memset(&context->sync_stats, 0, sizeof(context->sync_stats));
+    context->sync_stats.size = sizeof(context->sync_stats);
+    context->sync_stats.last_video_pts_us = (pm_position)-1;
+    return PMEDIA_OK;
+}
+
+int pmedia_ffmpeg_get_sync_stats(const pmedia_ffmpeg *context,
+                                 pm_sync_stats *out_stats)
+{
+    if (context == NULL || out_stats == NULL ||
+        out_stats->size < sizeof(*out_stats)) {
+        return PMEDIA_ERROR_ARGUMENT;
+    }
+    if (!context->sync_av) return PMEDIA_ERROR_UNSUPPORTED;
+    memcpy(out_stats, &context->sync_stats, sizeof(*out_stats));
+    out_stats->size = sizeof(*out_stats);
     return PMEDIA_OK;
 }
 
@@ -1569,6 +2310,21 @@ static int pm_ff_emit_audio(pmedia_ffmpeg *context)
         context->audio_pending = 1;
         return pm_ff_deliver_audio(context);
     }
+    if (context->sync_av) {
+        context->pending_audio = block;
+        context->sync_audio_pending = 1;
+        if (context->output.audio == NULL) {
+            context->sync_audio_pending = 0;
+            return PMEDIA_OK;
+        }
+        callback_result = context->output.audio(context->output.context,
+                                                &context->pending_audio);
+        if (callback_result == PMEDIA_WOULD_BLOCK) return PMEDIA_WOULD_BLOCK;
+        if (callback_result < 0) return PMEDIA_ERROR_CALLBACK;
+        context->sync_audio_pending = 0;
+        if (callback_result == PMEDIA_CALLBACK_STOP) return PMEDIA_CALLBACK_STOP;
+        return PMEDIA_OK;
+    }
     if (context->output.audio == NULL) return PMEDIA_OK;
     callback_result = context->output.audio(context->output.context, &block);
     if (callback_result < 0) return PMEDIA_ERROR_CALLBACK;
@@ -1649,40 +2405,105 @@ static int pm_ff_mp4_video_sample_truncated(const pmedia_ffmpeg *context)
 {
     AVStream *vstream;
     const AVIndexEntry *entry;
+    int64_t limit_bytes;
 
     if (context == NULL || context->nonzero_seeked || context->video_stream < 0 ||
         context->video_codec == NULL || context->video_codec->codec_id != AV_CODEC_ID_H264 ||
         pm_ff_container(context->format->iformat->name) != PMEDIA_CONTAINER_MP4) {
         return 0;
     }
+    limit_bytes = context->streaming_io ? (int64_t)context->stream_size : (int64_t)context->input_bytes;
+    if (limit_bytes < 0) return 0;
     vstream = context->format->streams[context->video_stream];
     if (vstream == NULL || context->video_packets_read >= vstream->nb_index_entries) {
         return 0;
     }
     entry = &vstream->index_entries[context->video_packets_read];
     return entry->size > 0 &&
-           (entry->pos < 0 || entry->pos > (int64_t)context->input_bytes ||
-            entry->size > (int64_t)context->input_bytes - entry->pos);
+           (entry->pos < 0 || entry->pos > limit_bytes ||
+            entry->size > limit_bytes - entry->pos);
 }
 
 static int pm_ff_mp4_audio_sample_truncated(const pmedia_ffmpeg *context)
 {
     AVStream *astream;
     const AVIndexEntry *entry;
+    int64_t limit_bytes;
 
     if (context == NULL || context->nonzero_seeked || context->audio_stream < 0 ||
         context->audio_codec == NULL || context->audio_codec->codec_id != AV_CODEC_ID_AAC ||
         pm_ff_container(context->format->iformat->name) != PMEDIA_CONTAINER_MP4) {
         return 0;
     }
+    limit_bytes = context->streaming_io ? (int64_t)context->stream_size : (int64_t)context->input_bytes;
+    if (limit_bytes < 0) return 0;
     astream = context->format->streams[context->audio_stream];
     if (astream == NULL || context->audio_packets_read >= astream->nb_index_entries) {
         return 0;
     }
     entry = &astream->index_entries[context->audio_packets_read];
     return entry->size > 0 &&
-           (entry->pos < 0 || entry->pos > (int64_t)context->input_bytes ||
-            entry->size > (int64_t)context->input_bytes - entry->pos);
+           (entry->pos < 0 || entry->pos > limit_bytes ||
+            entry->size > limit_bytes - entry->pos);
+}
+
+static int pm_ff_stream_prepare_read(pmedia_ffmpeg *context)
+{
+    pm_position cur_pos;
+    int container;
+
+    if (!context->streaming_io) return PMEDIA_OK;
+    container = pm_ff_container(context->format->iformat->name);
+    if (context->source_seekable && container == PMEDIA_CONTAINER_MP4 && !context->nonzero_seeked) {
+        /* Prefetch the next MP4 sample(s) into the window BEFORE calling
+         * av_read_frame so mov_read_packet never hits EAGAIN/eof_reached
+         * mid-sample and skips a sample index. */
+        const AVIndexEntry *v_entry;
+        const AVIndexEntry *a_entry;
+        const AVIndexEntry *chosen;
+
+        v_entry = NULL;
+        a_entry = NULL;
+        if (context->video_stream >= 0) {
+            AVStream *vs;
+            vs = context->format->streams[context->video_stream];
+            if (vs != NULL && context->video_packets_read < vs->nb_index_entries) {
+                v_entry = &vs->index_entries[context->video_packets_read];
+            }
+        }
+        if (context->audio_stream >= 0) {
+            AVStream *as;
+            as = context->format->streams[context->audio_stream];
+            if (as != NULL && context->audio_packets_read < as->nb_index_entries) {
+                a_entry = &as->index_entries[context->audio_packets_read];
+            }
+        }
+        chosen = NULL;
+        if (v_entry != NULL && a_entry != NULL) {
+            chosen = v_entry->pos <= a_entry->pos ? v_entry : a_entry;
+        } else if (v_entry != NULL) {
+            chosen = v_entry;
+        } else if (a_entry != NULL) {
+            chosen = a_entry;
+        }
+        if (chosen != NULL && chosen->size > 0 && chosen->pos >= 0) {
+            if (chosen->size > PMEDIA_STREAMING_MAX_PACKET_BYTES) {
+                context->clock_error = "streaming MP4 sample exceeds 512 KiB";
+                return PMEDIA_ERROR_LIMIT;
+            }
+            return pm_ff_stream_fill_seekable(context, (pm_position)chosen->pos, chosen->size);
+        }
+        return PMEDIA_OK;
+    }
+    if (context->source_seekable) {
+        cur_pos = (pm_position)avio_tell(context->io);
+        if (context->stream_size >= 0 && cur_pos >= context->stream_size) {
+            return PMEDIA_OK;
+        }
+        return pm_ff_stream_fill_seekable(context, cur_pos, 1);
+    }
+    cur_pos = (pm_position)avio_tell(context->io);
+    return pm_ff_stream_fill_forward(context, cur_pos, context->stream_min_prefetch);
 }
 
 static int pm_ff_decode_pump(pmedia_ffmpeg *context,
@@ -1736,27 +2557,67 @@ static int pm_ff_decode_pump(pmedia_ffmpeg *context,
             }
             continue;
         }
-        av_init_packet(&packet);
-        packet.data = NULL;
-        packet.size = 0;
-        result = av_read_frame(context->format, &packet);
-        if (result < 0) {
+        {
+            pm_position saved_avio_pos;
+            saved_avio_pos = 0;
+            if (context->streaming_io) {
+                saved_avio_pos = (pm_position)avio_tell(context->io);
+                result = pm_ff_stream_prepare_read(context);
+                if (result != PMEDIA_OK) return result;
+                context->stream_would_block = 0;
+                context->stream_io_error = 0;
+            }
+            av_init_packet(&packet);
+            packet.data = NULL;
+            packet.size = 0;
+            result = av_read_frame(context->format, &packet);
+            if (result < 0) {
+                av_packet_unref(&packet);
+                if (context->streaming_io && context->stream_would_block) {
+                    context->stream_would_block = 0;
+                    context->io->eof_reached = 0;
+                    context->io->error = 0;
+                    if (context->source_seekable) {
+                        avio_seek(context->io, (int64_t)saved_avio_pos, SEEK_SET);
+                    } else {
+                        context->io->buf_ptr = context->io->buffer;
+                        context->io->buf_end = context->io->buffer;
+                        context->io->pos = (int64_t)saved_avio_pos;
+                        context->logical_pos = saved_avio_pos;
+                        if (context->stream_min_prefetch < PMEDIA_STREAMING_MAX_PACKET_BYTES) {
+                            context->stream_min_prefetch *= 2;
+                            if (context->stream_min_prefetch > PMEDIA_STREAMING_MAX_PACKET_BYTES) {
+                                context->stream_min_prefetch = PMEDIA_STREAMING_MAX_PACKET_BYTES;
+                            }
+                        }
+                    }
+                    return PMEDIA_WOULD_BLOCK;
+                }
+                if (context->streaming_io && context->stream_io_error != 0) {
+                    context->clock_error = "streaming source read failed";
+                    return context->stream_io_error;
+                }
+                if (pm_ff_mp4_video_sample_truncated(context)) {
+                    context->clock_error = "MP4 H.264 sample is truncated";
+                    return PMEDIA_ERROR_FORMAT;
+                }
+                if (pm_ff_mp4_audio_sample_truncated(context)) {
+                    context->clock_error = "MP4 AAC sample is truncated";
+                    return PMEDIA_ERROR_FORMAT;
+                }
+                if (result != AVERROR_EOF) {
+                    if (pm_ff_container(context->format->iformat->name) == PMEDIA_CONTAINER_MP4)
+                        context->clock_error = "MP4 sample read failed or truncated";
+                    return PMEDIA_ERROR_FORMAT;
+                }
+                context->input_eof = 1;
+                continue;
+            }
+        }
+        if (context->streaming_io && packet.size > PMEDIA_STREAMING_MAX_PACKET_BYTES) {
             av_packet_unref(&packet);
-            if (pm_ff_mp4_video_sample_truncated(context)) {
-                context->clock_error = "MP4 H.264 sample is truncated";
-                return PMEDIA_ERROR_FORMAT;
-            }
-            if (pm_ff_mp4_audio_sample_truncated(context)) {
-                context->clock_error = "MP4 AAC sample is truncated";
-                return PMEDIA_ERROR_FORMAT;
-            }
-            if (result != AVERROR_EOF) {
-                if (pm_ff_container(context->format->iformat->name) == PMEDIA_CONTAINER_MP4)
-                    context->clock_error = "MP4 sample read failed or truncated";
-                return PMEDIA_ERROR_FORMAT;
-            }
-            context->input_eof = 1;
-            continue;
+            context->clock_error = "streaming compressed packet exceeds 512 KiB";
+            return PMEDIA_ERROR_LIMIT;
         }
         if ((context->open_flags & PMEDIA_OPEN_SCHEDULE_AV) &&
             packet.size > PMEDIA_SCHEDULE_AV_PACKET_BYTES) {
@@ -1880,9 +2741,501 @@ static int pm_ff_pump_av(pmedia_ffmpeg *context, pm_position clock_us, int budge
     return result == PMEDIA_CALLBACK_STOP ? PMEDIA_CALLBACK_STOP : PMEDIA_OK;
 }
 
+static pm_position pm_ff_sync_master_clock(pmedia_ffmpeg *context,
+                                           pm_position video_pts_us)
+{
+    pm_position master_us;
+
+    if (context->sync_clock_fn != NULL &&
+        context->sync_clock_fn(context->sync_clock_opaque, &master_us)) {
+        context->sync_stats.master_clock_us = master_us;
+        return master_us;
+    }
+    if (!context->sync_clock_anchored) {
+        context->sync_clock_anchor_us = context->pump_clock_us;
+        context->sync_pts_anchor_us = video_pts_us >= 0 ? video_pts_us : 0;
+        context->sync_clock_anchored = 1;
+    }
+    master_us = context->sync_pts_anchor_us +
+                (context->pump_clock_us - context->sync_clock_anchor_us);
+    context->sync_stats.master_clock_us = master_us;
+    return master_us;
+}
+
+static int pm_ff_sync_try_deliver_audio(pmedia_ffmpeg *context)
+{
+    int res;
+
+    if (!context->sync_audio_pending) return PMEDIA_OK;
+    if (context->output.audio == NULL) {
+        context->sync_audio_pending = 0;
+        return PMEDIA_OK;
+    }
+    res = context->output.audio(context->output.context, &context->pending_audio);
+    if (res == PMEDIA_WOULD_BLOCK) return PMEDIA_WOULD_BLOCK;
+    if (res < 0) return PMEDIA_ERROR_CALLBACK;
+    context->sync_audio_pending = 0;
+    return res == PMEDIA_CALLBACK_STOP ? PMEDIA_CALLBACK_STOP : PMEDIA_OK;
+}
+
+static int pm_ff_sync_try_deliver_video(pmedia_ffmpeg *context, int *out_acted)
+{
+    pm_video_frame *frame;
+    pm_position master_us;
+    pm_position diff_us;
+    int wait_ms;
+    int res;
+
+    *out_acted = 0;
+    if (!context->sync_video_pending) return PMEDIA_OK;
+    frame = &context->sync_pending_video;
+    if (frame->pts_us >= 0) {
+        master_us = pm_ff_sync_master_clock(context, frame->pts_us);
+        diff_us = frame->pts_us - master_us;
+        context->sync_stats.last_video_pts_us = frame->pts_us;
+        context->sync_stats.last_av_diff_us = diff_us;
+        if (diff_us > 15000) {
+            wait_ms = (int)((diff_us - 10000) / 1000);
+            if (wait_ms < 1) wait_ms = 1;
+            if (wait_ms > 50) wait_ms = 50;
+            context->sync_stats.suggested_wait_ms = wait_ms;
+            return PMEDIA_WOULD_BLOCK;
+        }
+        context->sync_stats.suggested_wait_ms = 0;
+        if (diff_us < -40000) {
+            if (diff_us < -250000 && context->video_codec != NULL &&
+                !context->sync_skip_nonref) {
+                context->video_codec->skip_frame = AVDISCARD_NONREF;
+                context->sync_skip_nonref = 1;
+                context->sync_v_in_flight = 0;
+            }
+            context->sync_video_pending = 0;
+            av_frame_unref(context->sync_video_frame);
+            context->sync_stats.frames_dropped_render++;
+            *out_acted = 1;
+            return PMEDIA_OK;
+        }
+        if (context->sync_skip_nonref && context->video_codec != NULL) {
+            context->video_codec->skip_frame = AVDISCARD_DEFAULT;
+            context->sync_skip_nonref = 0;
+            context->sync_v_in_flight = 0;
+        }
+    } else {
+        context->sync_stats.suggested_wait_ms = 0;
+    }
+
+    context->sync_video_pending = 0;
+    context->sync_stats.frames_presented++;
+    *out_acted = 1;
+    res = PMEDIA_OK;
+    if (context->output.video != NULL) {
+        res = context->output.video(context->output.context, frame);
+    }
+    av_frame_unref(context->sync_video_frame);
+    if (res < 0) return PMEDIA_ERROR_CALLBACK;
+    return res == PMEDIA_CALLBACK_STOP ? PMEDIA_CALLBACK_STOP : PMEDIA_OK;
+}
+
+static int pm_ff_prepare_sync_video(pmedia_ffmpeg *context)
+{
+    AVFrame *avf;
+    AVStream *stream;
+    pm_video_frame *frame;
+    AVRational frame_time;
+    int64_t timestamp;
+
+    avf = context->sync_video_frame;
+    if (avf->format != AV_PIX_FMT_YUV420P &&
+        avf->format != AV_PIX_FMT_YUVJ420P) {
+        return PMEDIA_ERROR_UNSUPPORTED;
+    }
+    if (avf->interlaced_frame ||
+        (context->video_codec->codec_id == AV_CODEC_ID_H264 &&
+         context->video_codec->profile != FF_PROFILE_UNKNOWN &&
+         context->video_codec->profile != FF_PROFILE_H264_BASELINE &&
+         context->video_codec->profile != FF_PROFILE_H264_CONSTRAINED_BASELINE &&
+         context->video_codec->profile != FF_PROFILE_H264_MAIN)) {
+        return PMEDIA_ERROR_UNSUPPORTED;
+    }
+    if (avf->width <= 0 || avf->height <= 0 ||
+        avf->width > context->max_video_width ||
+        avf->height > context->max_video_height) {
+        return PMEDIA_ERROR_LIMIT;
+    }
+    frame = &context->sync_pending_video;
+    memset(frame, 0, sizeof(*frame));
+    frame->size = sizeof(*frame);
+    frame->format = PMEDIA_PIXEL_I420;
+    frame->width = avf->width;
+    frame->height = avf->height;
+    frame->stride[0] = avf->linesize[0];
+    frame->stride[1] = avf->linesize[1];
+    frame->stride[2] = avf->linesize[2];
+    frame->plane[0] = avf->data[0];
+    frame->plane[1] = avf->data[1];
+    frame->plane[2] = avf->data[2];
+    stream = context->format->streams[context->video_stream];
+    timestamp = av_frame_get_best_effort_timestamp(avf);
+    frame->pts_us = pm_ff_timestamp(timestamp, stream->time_base);
+    frame->duration_us = 0;
+    if (strcmp(context->format->iformat->name, "h264") == 0) {
+        frame->duration_us = context->raw_h264_duration_us;
+    } else if (avf->pkt_duration > 0) {
+        frame->duration_us = pm_ff_timestamp(avf->pkt_duration, stream->time_base);
+    } else if (stream->avg_frame_rate.num > 0 && stream->avg_frame_rate.den > 0) {
+        frame_time.num = stream->avg_frame_rate.den;
+        frame_time.den = stream->avg_frame_rate.num;
+        frame->duration_us = pm_ff_timestamp(1, frame_time);
+    }
+    if (timestamp == AV_NOPTS_VALUE && context->video_next_pts_valid) {
+        frame->pts_us = context->video_next_pts_us;
+        frame->flags |= PMEDIA_FRAME_PTS_INFERRED;
+    }
+    context->video_next_pts_valid = 0;
+    if (frame->pts_us >= 0 && frame->duration_us > 0 &&
+        frame->pts_us <= INT64_MAX - frame->duration_us) {
+        context->video_next_pts_us = frame->pts_us + frame->duration_us;
+        context->video_next_pts_valid = 1;
+    }
+    if (avf->key_frame) frame->flags |= PMEDIA_FRAME_KEY;
+    if (avf->format == AV_PIX_FMT_YUVJ420P ||
+        avf->color_range == AVCOL_RANGE_JPEG) {
+        frame->flags |= PMEDIA_FRAME_FULL_RANGE;
+    }
+    context->sync_video_pending = 1;
+    return PMEDIA_OK;
+}
+
+static int pm_ff_receive_sync_video(pmedia_ffmpeg *context,
+                                    int *out_got,
+                                    int *out_drained)
+{
+    int result;
+    int is_mp4_h264;
+
+    *out_got = 0;
+    *out_drained = 0;
+    if (context->video_codec == NULL) return PMEDIA_OK;
+    is_mp4_h264 = context->video_codec->codec_id == AV_CODEC_ID_H264 &&
+                  pm_ff_container(context->format->iformat->name) == PMEDIA_CONTAINER_MP4;
+    av_frame_unref(context->sync_video_frame);
+    result = avcodec_receive_frame(context->video_codec, context->sync_video_frame);
+    if (result == 0) {
+        if (context->sync_v_in_flight > 0) context->sync_v_in_flight--;
+        if ((context->sync_video_frame->decode_error_flags ||
+             (context->sync_video_frame->flags & AV_FRAME_FLAG_CORRUPT)) &&
+            (strcmp(context->format->iformat->name, "h264") == 0 || is_mp4_h264)) {
+            if (is_mp4_h264) context->clock_error = "MP4 H.264 sample decoding failed";
+            return PMEDIA_ERROR_FORMAT;
+        }
+        *out_got = 1;
+        return pm_ff_prepare_sync_video(context);
+    }
+    if (result == AVERROR_EOF) {
+        *out_drained = 1;
+        return PMEDIA_OK;
+    }
+    if (result == AVERROR(EAGAIN)) {
+        if (context->sync_skip_nonref &&
+            context->sync_v_in_flight > context->video_codec->has_b_frames + 1) {
+            context->sync_stats.frames_dropped_decode++;
+            context->sync_v_in_flight--;
+        }
+        return PMEDIA_OK;
+    }
+    if (is_mp4_h264) context->clock_error = "MP4 H.264 sample decoding failed";
+    return PMEDIA_ERROR_FORMAT;
+}
+
+static int pm_ff_pump_sync_av(pmedia_ffmpeg *context,
+                              pm_position clock_us,
+                              int budget_us)
+{
+    int loop;
+    int result;
+    int acted;
+    int emitted;
+    int drained;
+    int work_limit;
+    AVPacket packet;
+    AVCodecContext *codec;
+
+    if (context == NULL) return PMEDIA_ERROR_ARGUMENT;
+    context->pump_clock_us = clock_us;
+
+    if (context->sync_video_pending) {
+        acted = 0;
+        result = pm_ff_sync_try_deliver_video(context, &acted);
+        if (result < 0 || result == PMEDIA_CALLBACK_STOP) return result;
+        if (result == PMEDIA_OK && acted) return PMEDIA_OK;
+    }
+    if (context->sync_audio_pending) {
+        result = pm_ff_sync_try_deliver_audio(context);
+        if (result < 0 || result == PMEDIA_CALLBACK_STOP) return result;
+        if (result == PMEDIA_OK) return PMEDIA_OK;
+    }
+
+    work_limit = budget_us <= 0 ? 8 : budget_us / 1000;
+    if (work_limit < 1) work_limit = 1;
+    if (work_limit > 64) work_limit = 64;
+
+    for (loop = 0; loop < work_limit; loop++) {
+        if (!context->sync_video_pending && !context->video_drained &&
+            context->video_codec != NULL) {
+            emitted = 0;
+            drained = 0;
+            result = pm_ff_receive_sync_video(context, &emitted, &drained);
+            if (result != PMEDIA_OK) return result;
+            if (emitted) {
+                acted = 0;
+                result = pm_ff_sync_try_deliver_video(context, &acted);
+                if (result < 0 || result == PMEDIA_CALLBACK_STOP) return result;
+                if (result == PMEDIA_OK && acted) return PMEDIA_OK;
+                if (context->audio_codec == NULL || context->audio_drained ||
+                    context->sync_audio_pending) {
+                    return PMEDIA_WOULD_BLOCK;
+                }
+            } else if (drained) {
+                context->video_drained = 1;
+            }
+        }
+        if (!context->sync_audio_pending && !context->audio_drained &&
+            context->audio_codec != NULL) {
+            emitted = 0;
+            drained = 0;
+            result = pm_ff_receive(context, context->audio_codec, 0,
+                                   &emitted, &drained);
+            if (result < 0 || result == PMEDIA_CALLBACK_STOP) return result;
+            if (emitted) {
+                if (result == PMEDIA_WOULD_BLOCK) {
+                    if (context->sync_video_pending ||
+                        context->video_codec == NULL || context->video_drained) {
+                        if (context->sync_stats.suggested_wait_ms <= 0) {
+                            context->sync_stats.suggested_wait_ms = 10;
+                        }
+                        return PMEDIA_WOULD_BLOCK;
+                    }
+                    continue;
+                }
+                return PMEDIA_OK;
+            }
+            if (drained) context->audio_drained = 1;
+        }
+        if (context->sync_has_pending_pkt) {
+            codec = NULL;
+            if (context->sync_pending_pkt.stream_index == context->video_stream) {
+                codec = context->video_codec;
+            } else if (context->sync_pending_pkt.stream_index == context->audio_stream) {
+                codec = context->audio_codec;
+            }
+            if (codec == NULL) {
+                av_packet_unref(&context->sync_pending_pkt);
+                context->sync_has_pending_pkt = 0;
+                continue;
+            }
+            result = avcodec_send_packet(codec, &context->sync_pending_pkt);
+            if (result == AVERROR(EAGAIN)) {
+                if (context->sync_stats.suggested_wait_ms <= 0) {
+                    context->sync_stats.suggested_wait_ms = 10;
+                }
+                return PMEDIA_WOULD_BLOCK;
+            }
+            av_packet_unref(&context->sync_pending_pkt);
+            context->sync_has_pending_pkt = 0;
+            if (result < 0) return PMEDIA_ERROR_FORMAT;
+            if (codec == context->video_codec && context->sync_skip_nonref) {
+                context->sync_v_in_flight++;
+            }
+            continue;
+        }
+        if (context->sync_audio_pending &&
+            (context->video_codec == NULL || context->video_drained ||
+             context->sync_video_pending)) {
+            if (context->sync_stats.suggested_wait_ms <= 0) {
+                context->sync_stats.suggested_wait_ms = 10;
+            }
+            return PMEDIA_WOULD_BLOCK;
+        }
+        if (context->sync_video_pending &&
+            (context->audio_codec == NULL || context->audio_drained)) {
+            return PMEDIA_WOULD_BLOCK;
+        }
+        if (context->input_eof) {
+            if (!context->sync_video_pending) {
+                result = pm_ff_send_flush(context, context->video_codec,
+                                          &context->video_flush_sent);
+                if (result != PMEDIA_OK) return result;
+            }
+            if (!context->sync_audio_pending) {
+                result = pm_ff_send_flush(context, context->audio_codec,
+                                          &context->audio_flush_sent);
+                if (result != PMEDIA_OK) return result;
+            }
+            if ((context->video_codec == NULL || context->video_drained) &&
+                (context->audio_codec == NULL || context->audio_drained) &&
+                !context->sync_video_pending && !context->sync_audio_pending) {
+                return PMEDIA_EOF;
+            }
+            if ((context->video_codec == NULL || context->video_drained || context->sync_video_pending) &&
+                (context->audio_codec == NULL || context->audio_drained || context->sync_audio_pending)) {
+                return PMEDIA_WOULD_BLOCK;
+            }
+            continue;
+        }
+        {
+            pm_position saved_avio_pos;
+            saved_avio_pos = 0;
+            if (context->streaming_io) {
+                saved_avio_pos = (pm_position)avio_tell(context->io);
+                result = pm_ff_stream_prepare_read(context);
+                if (result != PMEDIA_OK) return result;
+                context->stream_would_block = 0;
+                context->stream_io_error = 0;
+            }
+            av_init_packet(&packet);
+            packet.data = NULL;
+            packet.size = 0;
+            result = av_read_frame(context->format, &packet);
+            if (result < 0) {
+                av_packet_unref(&packet);
+                if (context->streaming_io && context->stream_would_block) {
+                    context->stream_would_block = 0;
+                    context->io->eof_reached = 0;
+                    context->io->error = 0;
+                    if (context->source_seekable) {
+                        avio_seek(context->io, (int64_t)saved_avio_pos, SEEK_SET);
+                    } else {
+                        context->io->buf_ptr = context->io->buffer;
+                        context->io->buf_end = context->io->buffer;
+                        context->io->pos = (int64_t)saved_avio_pos;
+                        context->logical_pos = saved_avio_pos;
+                        if (context->stream_min_prefetch < PMEDIA_STREAMING_MAX_PACKET_BYTES) {
+                            context->stream_min_prefetch *= 2;
+                            if (context->stream_min_prefetch > PMEDIA_STREAMING_MAX_PACKET_BYTES) {
+                                context->stream_min_prefetch = PMEDIA_STREAMING_MAX_PACKET_BYTES;
+                            }
+                        }
+                    }
+                    return PMEDIA_WOULD_BLOCK;
+                }
+                if (context->streaming_io && context->stream_io_error != 0) {
+                    context->clock_error = "streaming source read failed";
+                    return context->stream_io_error;
+                }
+                if (pm_ff_mp4_video_sample_truncated(context)) {
+                    context->clock_error = "MP4 H.264 sample is truncated";
+                    return PMEDIA_ERROR_FORMAT;
+                }
+                if (pm_ff_mp4_audio_sample_truncated(context)) {
+                    context->clock_error = "MP4 AAC sample is truncated";
+                    return PMEDIA_ERROR_FORMAT;
+                }
+                if (result != AVERROR_EOF) {
+                    if (pm_ff_container(context->format->iformat->name) == PMEDIA_CONTAINER_MP4)
+                        context->clock_error = "MP4 sample read failed or truncated";
+                    return PMEDIA_ERROR_FORMAT;
+                }
+                context->input_eof = 1;
+                continue;
+            }
+        }
+        if (context->streaming_io && packet.size > PMEDIA_STREAMING_MAX_PACKET_BYTES) {
+            av_packet_unref(&packet);
+            context->clock_error = "streaming compressed packet exceeds 512 KiB";
+            return PMEDIA_ERROR_LIMIT;
+        }
+        codec = NULL;
+        if (packet.stream_index == context->video_stream) {
+            codec = context->video_codec;
+            context->video_packets_read++;
+        } else if (packet.stream_index == context->audio_stream) {
+            codec = context->audio_codec;
+            context->audio_packets_read++;
+        }
+        if (codec != NULL) {
+            if (codec == context->audio_codec && codec->codec_id == AV_CODEC_ID_AAC &&
+                pm_ff_container(context->format->iformat->name) == PMEDIA_CONTAINER_MP4 &&
+                ((packet.flags & AV_PKT_FLAG_CORRUPT) || packet.data == NULL || packet.size <= 0)) {
+                context->clock_error = "MP4 AAC sample is truncated or corrupt";
+                av_packet_unref(&packet);
+                return PMEDIA_ERROR_FORMAT;
+            }
+            result = pm_ff_validate_mp4_config(context, codec, &packet);
+            if (result != PMEDIA_OK) {
+                context->clock_error = "MP4 H.264 avcC change validation failed";
+                av_packet_unref(&packet);
+                return result;
+            }
+            result = pm_ff_validate_mp4_sps(context, codec, &packet);
+            if (result != PMEDIA_OK) {
+                if (context->clock_error == NULL)
+                    context->clock_error = "MP4 in-band H.264 SPS validation failed";
+                av_packet_unref(&packet);
+                return result;
+            }
+            if (codec == context->video_codec && context->sync_skip_nonref) {
+                int skip_pkt;
+                skip_pkt = 0;
+#ifdef AV_PKT_FLAG_DISPOSABLE
+                if ((packet.flags & AV_PKT_FLAG_DISPOSABLE) != 0) {
+                    skip_pkt = 1;
+                } else
+#endif
+                if (codec->codec_id == AV_CODEC_ID_MJPEG) {
+                    AVStream *vs;
+                    int64_t raw_ts;
+                    pm_position pkt_pts;
+                    pm_position master_us;
+                    vs = context->format->streams[context->video_stream];
+                    raw_ts = packet.pts != AV_NOPTS_VALUE ? packet.pts : packet.dts;
+                    pkt_pts = pm_ff_timestamp(raw_ts, vs->time_base);
+                    if (pkt_pts >= 0) {
+                        master_us = pm_ff_sync_master_clock(context, pkt_pts);
+                        if (pkt_pts < master_us - 250000) skip_pkt = 1;
+                    }
+                }
+                if (skip_pkt) {
+                    context->sync_stats.frames_dropped_decode++;
+                    av_packet_unref(&packet);
+                    continue;
+                }
+            }
+            result = avcodec_send_packet(codec, &packet);
+            if (result == AVERROR(EAGAIN)) {
+                av_packet_move_ref(&context->sync_pending_pkt, &packet);
+                context->sync_has_pending_pkt = 1;
+                if (context->sync_video_pending || context->sync_audio_pending) {
+                    if (context->sync_stats.suggested_wait_ms <= 0) {
+                        context->sync_stats.suggested_wait_ms = 10;
+                    }
+                    return PMEDIA_WOULD_BLOCK;
+                }
+                continue;
+            }
+            if (result < 0) {
+                if (pm_ff_container(context->format->iformat->name) == PMEDIA_CONTAINER_MP4) {
+                    if (codec == context->video_codec && codec->codec_id == AV_CODEC_ID_H264) {
+                        context->clock_error = "MP4 H.264 sample decoding failed";
+                    } else if (codec == context->audio_codec && codec->codec_id == AV_CODEC_ID_AAC) {
+                        context->clock_error = "MP4 AAC sample decoding failed";
+                    }
+                }
+                av_packet_unref(&packet);
+                return PMEDIA_ERROR_FORMAT;
+            }
+            if (codec == context->video_codec && context->sync_skip_nonref) {
+                context->sync_v_in_flight++;
+            }
+        }
+        av_packet_unref(&packet);
+    }
+    return PMEDIA_OK;
+}
+
 int pmedia_ffmpeg_pump(pmedia_ffmpeg *context, pm_position clock_us, int budget_us)
 {
     if (context == NULL) return PMEDIA_ERROR_ARGUMENT;
+    if (context->sync_av) return pm_ff_pump_sync_av(context, clock_us, budget_us);
     return context->schedule_av ? pm_ff_pump_av(context, clock_us, budget_us) :
                                  pm_ff_decode_pump(context, clock_us, budget_us);
 }
@@ -1918,6 +3271,18 @@ static int pm_ff_restart_cached(pmedia_ffmpeg *context)
             return result;
         }
     }
+    if (context->sync_av) {
+        result = pmedia_ffmpeg_enable_sync_av(replacement,
+                                              context->sync_clock_fn,
+                                              context->sync_clock_opaque);
+        if (result != PMEDIA_OK) {
+            pm_ff_cleanup(replacement);
+            return result;
+        }
+        replacement->sync_stats.frames_presented = context->sync_stats.frames_presented;
+        replacement->sync_stats.frames_dropped_render = context->sync_stats.frames_dropped_render;
+        replacement->sync_stats.frames_dropped_decode = context->sync_stats.frames_dropped_decode;
+    }
     previous = *context;
     *context = *replacement;
     *replacement = previous;
@@ -1935,6 +3300,71 @@ int pmedia_ffmpeg_seek(pmedia_ffmpeg *context, pm_position position_us)
     AVCodecContext *replacement_audio;
     int result;
     if (context == NULL || position_us < 0) return PMEDIA_ERROR_ARGUMENT;
+    if (context->streaming_io) {
+        if (!context->source_seekable) return PMEDIA_ERROR_NOT_SEEKABLE;
+        replacement_audio = NULL;
+        /* Recreate AAC/AMR decoder cleanly on seek without needing a full-file
+         * memory copy, clearing synthesis/PNS/prediction history. */
+        if (context->audio_codec != NULL &&
+            (context->audio_codec->codec_id == AV_CODEC_ID_AAC ||
+             context->audio_codec->codec_id == AV_CODEC_ID_AMR_NB ||
+             context->audio_codec->codec_id == AV_CODEC_ID_AMR_WB)) {
+            result = pm_ff_open_decoder(context->format, context->audio_stream,
+                                        &replacement_audio, NULL, 0);
+            if (result != PMEDIA_OK) return result;
+        }
+        context->io->eof_reached = 0;
+        context->io->error = 0;
+        context->source_eof = 0;
+        context->stream_would_block = 0;
+        context->stream_io_error = 0;
+        result = av_seek_frame(context->format, -1, (int64_t)position_us,
+                               AVSEEK_FLAG_BACKWARD);
+        if (result < 0) {
+            if (replacement_audio != NULL) avcodec_free_context(&replacement_audio);
+            return PMEDIA_ERROR_NOT_SEEKABLE;
+        }
+        avformat_flush(context->format);
+        av_frame_unref(context->frame);
+        if (context->video_codec != NULL) avcodec_flush_buffers(context->video_codec);
+        if (replacement_audio != NULL) {
+            avcodec_free_context(&context->audio_codec);
+            context->audio_codec = replacement_audio;
+        } else if (context->audio_codec != NULL) {
+            avcodec_flush_buffers(context->audio_codec);
+        }
+        context->input_eof = 0;
+        context->video_flush_sent = 0;
+        context->audio_flush_sent = 0;
+        context->video_drained = 0;
+        context->audio_drained = 0;
+        context->video_packets_read = 0;
+        context->audio_packets_read = 0;
+        context->nonzero_seeked = (position_us != 0);
+        context->video_next_pts_valid = 0;
+        if (context->sync_av) {
+            context->sync_video_pending = 0;
+            context->sync_audio_pending = 0;
+            if (context->sync_video_frame != NULL) av_frame_unref(context->sync_video_frame);
+            if (context->sync_has_pending_pkt) {
+                av_packet_unref(&context->sync_pending_pkt);
+                context->sync_has_pending_pkt = 0;
+            }
+            context->sync_clock_anchored = 0;
+            context->sync_clock_anchor_us = 0;
+            context->sync_pts_anchor_us = 0;
+            context->sync_skip_nonref = 0;
+            context->sync_v_in_flight = 0;
+            if (context->video_codec != NULL) {
+                context->video_codec->skip_frame = AVDISCARD_DEFAULT;
+            }
+            context->sync_stats.master_clock_us = 0;
+            context->sync_stats.last_video_pts_us = (pm_position)-1;
+            context->sync_stats.last_av_diff_us = 0;
+            context->sync_stats.suggested_wait_ms = 0;
+        }
+        return PMEDIA_OK;
+    }
     if (context->schedule_video || context->schedule_audio || context->schedule_av) {
         if (position_us != 0) return PMEDIA_ERROR_NOT_SEEKABLE;
         return pm_ff_restart_cached(context);
@@ -1982,5 +3412,26 @@ int pmedia_ffmpeg_seek(pmedia_ffmpeg *context, pm_position position_us)
     context->audio_packets_read = 0;
     context->nonzero_seeked = (position_us != 0);
     context->video_next_pts_valid = 0;
+    if (context->sync_av) {
+        context->sync_video_pending = 0;
+        context->sync_audio_pending = 0;
+        if (context->sync_video_frame != NULL) av_frame_unref(context->sync_video_frame);
+        if (context->sync_has_pending_pkt) {
+            av_packet_unref(&context->sync_pending_pkt);
+            context->sync_has_pending_pkt = 0;
+        }
+        context->sync_clock_anchored = 0;
+        context->sync_clock_anchor_us = 0;
+        context->sync_pts_anchor_us = 0;
+        context->sync_skip_nonref = 0;
+        context->sync_v_in_flight = 0;
+        if (context->video_codec != NULL) {
+            context->video_codec->skip_frame = AVDISCARD_DEFAULT;
+        }
+        context->sync_stats.master_clock_us = 0;
+        context->sync_stats.last_video_pts_us = (pm_position)-1;
+        context->sync_stats.last_av_diff_us = 0;
+        context->sync_stats.suggested_wait_ms = 0;
+    }
     return PMEDIA_OK;
 }

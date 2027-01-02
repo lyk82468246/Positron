@@ -188,7 +188,10 @@
 		<File RelativePath=".\app_runtime_services.h" />
 		<File RelativePath=".\app_runtime_softkeys.c" />
 		<File RelativePath=".\app_runtime_softkeys.h" />
+		<File RelativePath=".\resources\positron-sdk-v4.js" />
 		<File RelativePath=".\resources\positron-sdk-v3.js" />
+		<File RelativePath=".\app_runtime_media.c" />
+		<File RelativePath=".\app_runtime_media.h" />
 		<File RelativePath=".\app_runtime_http.c" />
 		<File RelativePath=".\app_runtime_http.h" />
 		<File RelativePath=".\resources\positron-sdk-v2.js" />
@@ -201,6 +204,12 @@
 		<File RelativePath=".\app_download_prepare.h" />
 		<File RelativePath=".\app_downloads.h" />
 		<File RelativePath=".\app_downloads_debug.c" />
+		<File RelativePath=".\app_media_source.c" />
+		<File RelativePath=".\app_media_source.h" />
+		<File RelativePath=".\app_media_loader.c" />
+		<File RelativePath=".\app_media_loader.h" />
+		<File RelativePath=".\app_media_player.c" />
+		<File RelativePath=".\app_media_player.h" />
 		<File RelativePath=".\app_cookie_debug.c" />
 		<File RelativePath=".\app_cookie_debug.h" />
 		<File RelativePath=".\app_download_record.h" />

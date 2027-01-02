@@ -155,6 +155,52 @@ PHTTP_API int PHttp_StreamGetHeader(HANDLE request, const char* name,
         unsigned long occurrence, char* output, unsigned long capacity);
 PHTTP_API int PHttp_StreamClose(HANDLE request);
 
+/* Additive bounded HTTP byte-range (RFC 7233) streaming and response parsing.
+ * Legacy StreamCreateGet / StreamCreateRequest / Probe ABI is unchanged. */
+#define PHTTP_RANGE_VERSION 1
+#define PHTTP_RANGE_FLAG_ACCEPT_BYTES   0x00000001UL
+#define PHTTP_RANGE_FLAG_HAS_RANGE      0x00000002UL
+#define PHTTP_RANGE_FLAG_TOTAL_KNOWN    0x00000004UL
+#define PHTTP_RANGE_FLAG_UNSATISFIABLE  0x00000008UL
+
+typedef struct PHttpRangeInfo {
+    unsigned long size;
+    unsigned long version;
+    unsigned long flags;     /* PHTTP_RANGE_FLAG_* bitmask. */
+    int status_code;         /* Final HTTP status (e.g. 200, 206, 416). */
+    __int64 start;           /* Inclusive byte start when HAS_RANGE, else -1. */
+    __int64 end;             /* Inclusive byte end when HAS_RANGE, else -1. */
+    __int64 total;           /* Complete entity length when TOTAL_KNOWN, else -1. */
+} PHttpRangeInfo;
+
+/* Pure bounded parser for Content-Range / Accept-Ranges from a borrowed final
+ * response header block (e.g. inside PHttpStreamHeadersFn). No Init/network.
+ * 206 Partial Content requires a single valid "bytes start-end/total|*" header
+ * with 0 <= start <= end, (total == -1 || end < total), and Content-Length
+ * consistency when metadata->total >= 0. 416 accepts optional "bytes * /total"
+ * (setting UNSATISFIABLE). Duplicate or malformed Content-Range fails closed
+ * with PHTTP_STREAM_PROTOCOL. Output is unchanged on error. */
+PHTTP_API int PHttp_ParseRangeHeaders(const PHttpStreamResult* metadata,
+        const char* headers, unsigned long header_bytes,
+        PHttpRangeInfo* out_info);
+
+/* Create a bounded single-range GET stream request (timeout 1..300000 ms).
+ * start must be >= 0; end == -1 requests "bytes=start-", else end >= start
+ * requests "bytes=start-end". Caller headers must not supply Range.
+ * On 206 Partial Content, validates Content-Range against the requested bounds
+ * (actual start == start, and actual end <= end when end >= 0) BEFORE calling
+ * headers/sink callbacks; mismatches fail closed with PHTTP_STREAM_PROTOCOL.
+ * 200 OK (server ignored Range) and 416 (unsatisfiable) are delivered cleanly
+ * so the host can inspect status_code / RangeInfo and fall back or stop. */
+PHTTP_API int PHttp_StreamCreateRangeGet(const char* url,
+        __int64 start, __int64 end, const char** headers,
+        const PHttpStreamOptions* options, HANDLE* out_request);
+
+/* Query parsed Range metadata from a completed stream handle (after Execute/Get
+ * returns and before Close). Refuses running or probe handles with STATE. */
+PHTTP_API int PHttp_StreamGetRangeInfo(HANDLE request,
+        PHttpRangeInfo* out_info);
+
 /* Additive GET-header preflight. No HEAD, continuation, file sink or thread.
  * Old StreamGet/Options/Result ABI and behavior remain unchanged. */
 #define PHTTP_PROBE_VERSION 1

@@ -7,6 +7,7 @@
 #include "positron_media_ffmpeg.h"
 #endif
 #include "pmedia_waveout.h"
+#include "positron_accel_loader.h"
 
 #define PMEDIA_INPUT_LIMIT (16 * 1024 * 1024)
 #define PMEDIA_READ_CHUNK (32 * 1024)
@@ -18,6 +19,7 @@ extern int pmedia_system_probe(void);
 typedef struct pm_session_impl {
     pm_source_callbacks source;
     pm_output_callbacks output;
+    pm_output_callbacks user_output;
     pm_stream_info info;
     pm_capabilities capabilities;
     int backend;
@@ -25,9 +27,17 @@ typedef struct pm_session_impl {
     int stopped;
     int decode_failed;
     int eof_sent;
+    int decoder_eof;
     int schedule_video;
     int schedule_audio;
     int schedule_av;
+    int audio_waveout;
+    int sync_av;
+    int volume;
+    int muted;
+    int waveout_sink_error;
+    char waveout_sink_error_text[PMEDIA_ERROR_TEXT];
+    pm_sync_stats sync_stats;
     int audio_pending;
     int audio_clock_anchored;
     pm_position audio_clock_anchor_us;
@@ -37,19 +47,30 @@ typedef struct pm_session_impl {
     pm_position last_clock_us;
     pm_position elapsed_us;
     int source_seekable;
+    int streaming_io;
     unsigned char *input;
     int input_bytes;
     int audio_data_offset;
     int audio_data_bytes;
     int audio_cursor;
     int audio_total_frames;
+    pm_position audio_data_offset_64;
+    pm_position audio_data_bytes_64;
+    pm_position audio_cursor_64;
+    pm_position audio_total_frames_64;
+    pm_position stream_file_size;
     int format_tag;
     int block_align;
     int samples_per_block;
     unsigned char *audio_buffer;
     int audio_buffer_bytes;
+    unsigned char *stream_chunk_buffer;
+    int stream_chunk_capacity;
+    int stream_chunk_fill;
+    int stream_skip_frames;
     pmedia_waveout *waveout;
     int waveout_active;
+    pmedia_waveout_sink *waveout_sink;
     void *ffmpeg;
     int ffmpeg_active;
     char error_text[PMEDIA_ERROR_TEXT];
@@ -82,6 +103,7 @@ static int pm_fourcc(const unsigned char *p, char a, char b, char c, char d)
 static void pm_set_error(pm_session_impl *session, int error, const char *message)
 {
     int length;
+    const pm_output_callbacks *cb;
 
     if (session == NULL) {
         return;
@@ -95,18 +117,100 @@ static void pm_set_error(pm_session_impl *session, int error, const char *messag
     }
     memcpy(session->error_text, message, (size_t)length);
     session->error_text[length] = '\0';
-    if (session->output.error != NULL) {
-        session->output.error(session->output.context, error, session->error_text);
+    cb = session->audio_waveout ? &session->user_output : &session->output;
+    if (cb->error != NULL) {
+        cb->error(cb->context, error, session->error_text);
     }
-    if (session->output.event != NULL) {
-        session->output.event(session->output.context, PMEDIA_EVENT_ERROR, error);
+    if (cb->event != NULL) {
+        cb->event(cb->context, PMEDIA_EVENT_ERROR, error);
     }
 }
 
 static void pm_emit(pm_session_impl *session, int event, int value)
 {
-    if (session != NULL && session->output.event != NULL) {
-        session->output.event(session->output.context, event, value);
+    const pm_output_callbacks *cb;
+    if (session == NULL) return;
+    cb = session->audio_waveout ? &session->user_output : &session->output;
+    if (cb->event != NULL) {
+        cb->event(cb->context, event, value);
+    }
+}
+
+static int pm_sync_clock_query(void *opaque, pm_position *out_clock_us)
+{
+    pm_session_impl *session;
+
+    session = (pm_session_impl *)opaque;
+    if (session == NULL || out_clock_us == NULL) return 0;
+    if (session->audio_waveout && session->waveout_sink != NULL) {
+        if (pmedia_waveout_sink_get_clock_us(session->waveout_sink,
+                                             out_clock_us) == PMEDIA_OK) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int pm_waveout_bridge_audio(void *opaque, const pm_audio_block *block)
+{
+    pm_session_impl *session;
+    int cb_res;
+    int sink_res;
+
+    session = (pm_session_impl *)opaque;
+    if (session == NULL || block == NULL) return -1;
+    if (session->sync_av && session->waveout_sink != NULL &&
+        !pmedia_waveout_sink_has_free_slot(session->waveout_sink)) {
+        return PMEDIA_WOULD_BLOCK;
+    }
+    cb_res = PMEDIA_OK;
+    if (session->user_output.audio != NULL) {
+        cb_res = session->user_output.audio(session->user_output.context, block);
+        if (cb_res < 0 || cb_res == PMEDIA_WOULD_BLOCK) {
+            return cb_res;
+        }
+    }
+    session->waveout_sink_error = 0;
+    session->waveout_sink_error_text[0] = '\0';
+    sink_res = pmedia_waveout_sink_write(session->waveout_sink, block,
+                                         session->volume, session->muted,
+                                         session->waveout_sink_error_text,
+                                         sizeof(session->waveout_sink_error_text));
+    if (sink_res < 0) {
+        session->waveout_sink_error = sink_res;
+        return -1;
+    }
+    if (cb_res == PMEDIA_CALLBACK_STOP) {
+        (void)pmedia_waveout_sink_pause(session->waveout_sink);
+        return PMEDIA_CALLBACK_STOP;
+    }
+    return PMEDIA_OK;
+}
+
+static int pm_waveout_bridge_video(void *opaque, const pm_video_frame *frame)
+{
+    pm_session_impl *session;
+    session = (pm_session_impl *)opaque;
+    if (session == NULL) return -1;
+    if (session->user_output.video == NULL) return PMEDIA_OK;
+    return session->user_output.video(session->user_output.context, frame);
+}
+
+static void pm_waveout_bridge_event(void *opaque, int event, int value)
+{
+    pm_session_impl *session;
+    session = (pm_session_impl *)opaque;
+    if (session != NULL && session->user_output.event != NULL) {
+        session->user_output.event(session->user_output.context, event, value);
+    }
+}
+
+static void pm_waveout_bridge_error(void *opaque, int error, const char *message)
+{
+    pm_session_impl *session;
+    session = (pm_session_impl *)opaque;
+    if (session != NULL && session->user_output.error != NULL) {
+        session->user_output.error(session->user_output.context, error, message);
     }
 }
 
@@ -171,6 +275,17 @@ static int pm_load_input(pm_session_impl *session)
     if (result != PMEDIA_OK) {
         pm_set_error(session, result, "source cannot be rewound for media open");
         return result;
+    }
+
+    if (session->source.size_callback != NULL) {
+        pm_position known_size;
+        known_size = -1;
+        if (session->source.size_callback(session->source.context, &known_size) == PMEDIA_OK &&
+            known_size > (pm_position)PMEDIA_INPUT_LIMIT) {
+            pm_set_error(session, PMEDIA_ERROR_LIMIT,
+                         "media input exceeds the fixed memory limit");
+            return PMEDIA_ERROR_LIMIT;
+        }
     }
 
     capacity = PMEDIA_READ_CHUNK;
@@ -763,6 +878,529 @@ static int pm_output_pcm(pm_session_impl *session, int frames)
     return PMEDIA_OK;
 }
 
+static int pm_stream_read_exact(const pm_source_callbacks *source,
+                                unsigned char *dst,
+                                int bytes,
+                                pm_position *io_pos)
+{
+    int filled;
+    int got;
+    int result;
+
+    filled = 0;
+    while (filled < bytes) {
+        got = 0;
+        result = source->read(source->context, dst + filled, bytes - filled, &got);
+        if (got < 0 || got > bytes - filled) {
+            return PMEDIA_ERROR_IO;
+        }
+        filled += got;
+        if (io_pos != NULL) *io_pos += got;
+        if (result == PMEDIA_WOULD_BLOCK || (result == PMEDIA_OK && got == 0)) {
+            return PMEDIA_WOULD_BLOCK;
+        }
+        if (result != PMEDIA_OK && result != PMEDIA_EOF) {
+            return PMEDIA_ERROR_IO;
+        }
+        if (result == PMEDIA_EOF && filled < bytes) {
+            return PMEDIA_ERROR_FORMAT;
+        }
+    }
+    return PMEDIA_OK;
+}
+
+static int pm_stream_skip_bytes(const pm_source_callbacks *source,
+                                int seekable,
+                                pm_position bytes,
+                                pm_position *io_pos)
+{
+    unsigned char scratch[4096];
+    pm_position target;
+    pm_position actual;
+    pm_position left;
+    int chunk;
+    int result;
+
+    if (bytes <= 0) return PMEDIA_OK;
+    if (seekable && source->seek != NULL) {
+        target = *io_pos + bytes;
+        actual = 0;
+        result = source->seek(source->context, target, PMEDIA_SEEK_SET, &actual);
+        if (result != PMEDIA_OK || actual != target) {
+            return PMEDIA_ERROR_NOT_SEEKABLE;
+        }
+        *io_pos = target;
+        return PMEDIA_OK;
+    }
+    if (bytes > (pm_position)(256 * 1024)) {
+        return PMEDIA_ERROR_LIMIT;
+    }
+    left = bytes;
+    while (left > 0) {
+        chunk = left > (pm_position)sizeof(scratch) ? (int)sizeof(scratch) : (int)left;
+        result = pm_stream_read_exact(source, scratch, chunk, io_pos);
+        if (result != PMEDIA_OK) return result;
+        left -= chunk;
+    }
+    return PMEDIA_OK;
+}
+
+static int pm_parse_wav_streaming(pm_session_impl *session, int probe_only)
+{
+    unsigned char header[12];
+    unsigned char chunk_hdr[8];
+    unsigned char fmt_buf[64];
+    unsigned char fact_buf[4];
+    unsigned long riff_size;
+    unsigned long chunk_size;
+    unsigned long fact_frames;
+    unsigned int tag;
+    unsigned int channels;
+    unsigned int rate;
+    unsigned int block_align;
+    unsigned int bits;
+    unsigned int samples_per_block;
+    pm_position pos;
+    pm_position riff_end;
+    pm_position data_offset;
+    pm_position data_bytes;
+    pm_position file_size;
+    pm_position actual;
+    int have_fmt;
+    int have_data;
+    int have_fact;
+    int chunks_seen;
+    int fmt_bytes;
+    int result;
+    pm_position skip;
+
+    pm_zero(&session->info, (int)sizeof(session->info));
+    session->info.size = sizeof(session->info);
+    result = pm_source_seek_start(session);
+    if (result != PMEDIA_OK) return result;
+
+    file_size = (pm_position)-1;
+    if (session->source.size_callback != NULL) {
+        pm_position sz;
+        sz = -1;
+        if (session->source.size_callback(session->source.context, &sz) == PMEDIA_OK && sz >= 0) {
+            file_size = sz;
+        }
+    } else if (session->source_seekable && session->source.seek != NULL) {
+        pm_position end_pos;
+        end_pos = 0;
+        if (session->source.seek(session->source.context, 0, PMEDIA_SEEK_END, &end_pos) == PMEDIA_OK &&
+            end_pos >= 0) {
+            actual = 0;
+            if (session->source.seek(session->source.context, 0, PMEDIA_SEEK_SET, &actual) != PMEDIA_OK ||
+                actual != 0) {
+                return PMEDIA_ERROR_NOT_SEEKABLE;
+            }
+            file_size = end_pos;
+        }
+    }
+    session->stream_file_size = file_size;
+
+    pos = 0;
+    result = pm_stream_read_exact(&session->source, header, 12, &pos);
+    if (result != PMEDIA_OK) return result;
+    if (!pm_fourcc(header, 'R', 'I', 'F', 'F') ||
+        !pm_fourcc(header + 8, 'W', 'A', 'V', 'E')) {
+        return PMEDIA_ERROR_UNSUPPORTED;
+    }
+    session->info.container = PMEDIA_CONTAINER_WAV;
+    riff_size = pm_le32(header + 4);
+    if (riff_size < 4) return PMEDIA_ERROR_FORMAT;
+    riff_end = (pm_position)riff_size + 8;
+    if (file_size >= 0 && riff_end > file_size) {
+        return PMEDIA_ERROR_FORMAT;
+    }
+
+    have_fmt = 0;
+    have_data = 0;
+    have_fact = 0;
+    fact_frames = 0;
+    tag = 0;
+    channels = 0;
+    rate = 0;
+    block_align = 0;
+    bits = 0;
+    samples_per_block = 0;
+    data_offset = 0;
+    data_bytes = 0;
+    fmt_bytes = 0;
+    chunks_seen = 0;
+
+    while (pos < riff_end && chunks_seen < 64) {
+        if (riff_end - pos < 8) return PMEDIA_ERROR_FORMAT;
+        result = pm_stream_read_exact(&session->source, chunk_hdr, 8, &pos);
+        if (result != PMEDIA_OK) return result;
+        chunk_size = pm_le32(chunk_hdr + 4);
+        if ((pm_position)chunk_size > riff_end - pos) {
+            return PMEDIA_ERROR_FORMAT;
+        }
+        chunks_seen++;
+        if (pm_fourcc(chunk_hdr, 'f', 'm', 't', ' ')) {
+            int read_len;
+            if (chunk_size < 16 || chunk_size > 4096) return PMEDIA_ERROR_FORMAT;
+            read_len = chunk_size > (unsigned long)sizeof(fmt_buf) ?
+                       (int)sizeof(fmt_buf) : (int)chunk_size;
+            result = pm_stream_read_exact(&session->source, fmt_buf, read_len, &pos);
+            if (result != PMEDIA_OK) return result;
+            if (chunk_size > (unsigned long)read_len) {
+                result = pm_stream_skip_bytes(&session->source, session->source_seekable,
+                                              (pm_position)chunk_size - read_len, &pos);
+                if (result != PMEDIA_OK) return result;
+            }
+            fmt_bytes = (int)chunk_size;
+            tag = pm_le16(fmt_buf);
+            channels = pm_le16(fmt_buf + 2);
+            rate = pm_le32(fmt_buf + 4);
+            block_align = pm_le16(fmt_buf + 12);
+            bits = pm_le16(fmt_buf + 14);
+            samples_per_block = (tag == 0x0011U && read_len >= 20) ? pm_le16(fmt_buf + 18) : 0;
+            have_fmt = 1;
+        } else if (pm_fourcc(chunk_hdr, 'f', 'a', 'c', 't')) {
+            if (chunk_size < 4 || chunk_size > 4096) return PMEDIA_ERROR_FORMAT;
+            result = pm_stream_read_exact(&session->source, fact_buf, 4, &pos);
+            if (result != PMEDIA_OK) return result;
+            if (chunk_size > 4) {
+                result = pm_stream_skip_bytes(&session->source, session->source_seekable,
+                                              (pm_position)chunk_size - 4, &pos);
+                if (result != PMEDIA_OK) return result;
+            }
+            fact_frames = pm_le32(fact_buf);
+            have_fact = 1;
+        } else if (pm_fourcc(chunk_hdr, 'd', 'a', 't', 'a')) {
+            data_offset = pos;
+            data_bytes = (pm_position)chunk_size;
+            have_data = 1;
+            if (!session->source_seekable) {
+                /* Cannot rewind past data on a forward-only stream. */
+                break;
+            }
+            result = pm_stream_skip_bytes(&session->source, 1, data_bytes, &pos);
+            if (result != PMEDIA_OK) return result;
+        } else {
+            result = pm_stream_skip_bytes(&session->source, session->source_seekable,
+                                          (pm_position)chunk_size, &pos);
+            if (result != PMEDIA_OK) return result;
+        }
+        if ((chunk_size & 1UL) != 0) {
+            if (pos >= riff_end) return PMEDIA_ERROR_FORMAT;
+            skip = 1;
+            result = pm_stream_skip_bytes(&session->source, session->source_seekable, skip, &pos);
+            if (result != PMEDIA_OK) return result;
+        }
+    }
+
+    if (!have_fmt || !have_data) return PMEDIA_ERROR_FORMAT;
+    if ((tag != 1U && tag != 0x0011U) || channels == 0 || channels > 2 ||
+        rate == 0 || block_align == 0 || data_bytes <= 0) {
+        return PMEDIA_ERROR_UNSUPPORTED;
+    }
+    if (tag == 1U && (bits != 8U && bits != 16U)) {
+        return PMEDIA_ERROR_UNSUPPORTED;
+    }
+    if (tag == 1U && (block_align != channels * (bits / 8U) ||
+        (data_bytes % (pm_position)block_align) != 0 || rate > 2147483647UL)) {
+        return PMEDIA_ERROR_FORMAT;
+    }
+    if (tag == 0x0011U) {
+        if (bits != 4U || fmt_bytes < 20 || rate > 2147483647UL ||
+            pm_le16(fmt_buf + 16) < 2U ||
+            pm_le16(fmt_buf + 16) > (unsigned int)(fmt_bytes - 18) ||
+            block_align < channels * 4U ||
+            (block_align - channels * 4U) % (channels * 4U) != 0 ||
+            samples_per_block != 1U + (block_align - channels * 4U) * 2U / channels ||
+            (data_bytes % (pm_position)block_align) != 0) {
+            return PMEDIA_ERROR_FORMAT;
+        }
+        if (samples_per_block > PMEDIA_AUDIO_FRAMES) return PMEDIA_ERROR_LIMIT;
+    }
+
+    session->format_tag = (int)tag;
+    session->block_align = (int)block_align;
+    session->samples_per_block = (int)samples_per_block;
+    session->audio_data_offset_64 = data_offset;
+    session->audio_data_bytes_64 = data_bytes;
+    session->audio_cursor_64 = 0;
+    session->info.container = PMEDIA_CONTAINER_WAV;
+    session->info.audio_codec = tag == 1U ? PMEDIA_CODEC_PCM : PMEDIA_CODEC_IMA_ADPCM;
+    session->info.has_audio = 1;
+    session->info.sample_rate = (int)rate;
+    session->info.channels = (int)channels;
+    session->info.bits_per_sample = (int)bits;
+    session->info.file_size = file_size >= 0 ? file_size : riff_end;
+    if (tag == 1U) {
+        session->audio_total_frames_64 = data_bytes / (pm_position)(channels * (bits / 8U));
+    } else {
+        session->audio_total_frames_64 =
+            (data_bytes / (pm_position)block_align) * (pm_position)samples_per_block;
+        if (have_fact) {
+            if (fact_frames == 0 || (pm_position)fact_frames > session->audio_total_frames_64) {
+                return PMEDIA_ERROR_FORMAT;
+            }
+            session->audio_total_frames_64 = (pm_position)fact_frames;
+        }
+    }
+    session->info.duration_us =
+        (session->audio_total_frames_64 * (__int64)1000000) / (__int64)rate;
+
+    pm_zero(&session->capabilities, (int)sizeof(session->capabilities));
+    session->capabilities.size = sizeof(session->capabilities);
+    session->capabilities.abi_version = PMEDIA_ABI_VERSION;
+    session->capabilities.native_graph_available = pmedia_system_probe();
+    session->capabilities.native_callback_source_available = 0;
+    session->capabilities.soft_audio_available = 1;
+    session->capabilities.soft_video_available = 0;
+    session->capabilities.requires_seek = 0;
+    session->capabilities.max_video_width = 640;
+    session->capabilities.max_video_height = 480;
+    pm_set_masks(session);
+
+    if (!probe_only && session->source_seekable && session->source.seek != NULL) {
+        actual = 0;
+        result = session->source.seek(session->source.context, data_offset,
+                                      PMEDIA_SEEK_SET, &actual);
+        if (result != PMEDIA_OK || actual != data_offset) {
+            return PMEDIA_ERROR_NOT_SEEKABLE;
+        }
+    }
+    return PMEDIA_OK;
+}
+
+static int pm_probe_source_streaming(const pm_source_callbacks *source,
+                                     pm_probe_info *out_info)
+{
+    pm_session_impl probe;
+    pm_position original_position;
+    pm_position restored_position;
+    int restore_position;
+    int result;
+    int try_wav;
+
+    pm_zero(&probe, (int)sizeof(probe));
+    result = pm_copy_source(&probe.source, source);
+    if (result != PMEDIA_OK) return result;
+    original_position = 0;
+    restore_position = source->tell != NULL &&
+                       source->tell(source->context, &original_position) == PMEDIA_OK;
+    pm_copy_output(&probe.output, NULL);
+
+    /* On forward-only sources with FFmpeg compiled in, let FFmpeg probe directly
+     * so we never consume the first 12 bytes without a way to rewind. */
+#ifdef PMEDIA_HAS_FFMPEG
+    try_wav = (source->seek != NULL);
+#else
+    try_wav = 1;
+#endif
+    result = PMEDIA_ERROR_UNSUPPORTED;
+    if (try_wav) {
+        result = pm_parse_wav_streaming(&probe, 1);
+    }
+#ifdef PMEDIA_HAS_FFMPEG
+    if (result == PMEDIA_ERROR_UNSUPPORTED && probe.info.container != PMEDIA_CONTAINER_WAV) {
+        pm_stream_info ff_info;
+        pm_capabilities ff_capabilities;
+        char ff_error[PMEDIA_ERROR_TEXT];
+        int ff_result;
+
+        pm_zero(&ff_info, (int)sizeof(ff_info));
+        pm_zero(&ff_capabilities, (int)sizeof(ff_capabilities));
+        pm_zero(ff_error, (int)sizeof(ff_error));
+        ff_result = pmedia_ffmpeg_probe_streaming(&probe.source,
+                                                  &ff_info, &ff_capabilities,
+                                                  ff_error, sizeof(ff_error));
+        result = ff_result;
+        if (ff_result == PMEDIA_OK) {
+            memcpy(&probe.info, &ff_info, sizeof(ff_info));
+            memcpy(&probe.capabilities, &ff_capabilities, sizeof(ff_capabilities));
+        }
+    }
+#endif
+    if (restore_position && source->seek != NULL) {
+        restored_position = original_position;
+        if (source->seek(source->context, original_position, PMEDIA_SEEK_SET,
+                         &restored_position) != PMEDIA_OK ||
+            restored_position != original_position) {
+            result = PMEDIA_ERROR_NOT_SEEKABLE;
+        }
+    }
+    if (result == PMEDIA_OK && out_info != NULL) {
+        pm_zero(out_info, (int)sizeof(*out_info));
+        out_info->size = sizeof(*out_info);
+        memcpy(&out_info->stream, &probe.info, sizeof(probe.info));
+        memcpy(&out_info->capabilities, &probe.capabilities, sizeof(probe.capabilities));
+    }
+    return result;
+}
+
+static void pm_free_failed_session(pm_session_impl *session)
+{
+    if (session == NULL) return;
+    if (session->waveout_sink != NULL) {
+        pmedia_waveout_sink_close(session->waveout_sink);
+        session->waveout_sink = NULL;
+    }
+    if (session->stream_chunk_buffer != NULL) free(session->stream_chunk_buffer);
+    if (session->audio_buffer != NULL) free(session->audio_buffer);
+    if (session->input != NULL) free(session->input);
+    free(session);
+}
+
+static int pm_pump_wav_streaming(pm_session_impl *session)
+{
+    pm_position remaining;
+    int frames;
+    int channels;
+    int bits;
+    int frame_bytes;
+    int need_bytes;
+    int got;
+    int read_res;
+    int i;
+    int channel;
+    short *samples;
+    pm_audio_block block;
+    int callback_result;
+
+    remaining = session->audio_total_frames_64 - session->audio_cursor_64;
+    if (remaining <= 0) {
+        if (session->audio_waveout && session->waveout_sink != NULL &&
+            pmedia_waveout_sink_is_busy(session->waveout_sink)) {
+            session->decoder_eof = 1;
+            return PMEDIA_WOULD_BLOCK;
+        }
+        if (!session->eof_sent) {
+            session->eof_sent = 1;
+            pm_emit(session, PMEDIA_EVENT_EOF, 0);
+        }
+        return PMEDIA_EOF;
+    }
+
+    channels = session->info.channels;
+    bits = session->info.bits_per_sample;
+    frame_bytes = channels * (bits / 8);
+    if (session->format_tag == 1) {
+        frames = remaining > PMEDIA_AUDIO_FRAMES ? PMEDIA_AUDIO_FRAMES : (int)remaining;
+        need_bytes = frames * frame_bytes;
+    } else {
+        frames = session->samples_per_block;
+        need_bytes = session->block_align;
+    }
+    if (need_bytes > session->stream_chunk_capacity) {
+        session->decode_failed = 1;
+        pm_set_error(session, PMEDIA_ERROR_LIMIT, "WAV streaming chunk exceeds buffer capacity");
+        return PMEDIA_ERROR_LIMIT;
+    }
+
+    while (session->stream_chunk_fill < need_bytes) {
+        got = 0;
+        read_res = session->source.read(session->source.context,
+                                        session->stream_chunk_buffer + session->stream_chunk_fill,
+                                        need_bytes - session->stream_chunk_fill,
+                                        &got);
+        if (got < 0 || got > need_bytes - session->stream_chunk_fill) {
+            session->decode_failed = 1;
+            pm_set_error(session, PMEDIA_ERROR_IO, "source returned an invalid read length");
+            return PMEDIA_ERROR_IO;
+        }
+        session->stream_chunk_fill += got;
+        if (read_res == PMEDIA_WOULD_BLOCK || (read_res == PMEDIA_OK && got == 0)) {
+            return PMEDIA_WOULD_BLOCK;
+        }
+        if (read_res != PMEDIA_OK && read_res != PMEDIA_EOF) {
+            session->decode_failed = 1;
+            pm_set_error(session, PMEDIA_ERROR_IO, "streaming WAV source read failed");
+            return PMEDIA_ERROR_IO;
+        }
+        if (read_res == PMEDIA_EOF && session->stream_chunk_fill < need_bytes) {
+            if (session->format_tag == 1 && session->stream_chunk_fill >= frame_bytes) {
+                frames = session->stream_chunk_fill / frame_bytes;
+                need_bytes = frames * frame_bytes;
+                break;
+            }
+            session->decode_failed = 1;
+            pm_set_error(session, PMEDIA_ERROR_FORMAT, "streaming WAV input is truncated");
+            return PMEDIA_ERROR_FORMAT;
+        }
+    }
+
+    samples = (short *)session->audio_buffer;
+    if (session->format_tag == 1) {
+        if (bits == 16) {
+            memcpy(samples, session->stream_chunk_buffer, (size_t)need_bytes);
+        } else {
+            for (i = 0; i < frames; i++) {
+                for (channel = 0; channel < channels; channel++) {
+                    samples[i * channels + channel] =
+                        (short)(((int)session->stream_chunk_buffer[i * frame_bytes + channel] - 128) * 256);
+                }
+            }
+        }
+    } else {
+        int decoded_frames;
+        int skip_frames;
+        decoded_frames = pm_decode_ima_block(session, session->stream_chunk_buffer,
+                                             need_bytes, samples, PMEDIA_AUDIO_FRAMES);
+        if (decoded_frames < 1) {
+            session->decode_failed = 1;
+            pm_set_error(session, decoded_frames, "streaming WAV IMA block decode failed");
+            return decoded_frames;
+        }
+        skip_frames = session->stream_skip_frames;
+        session->stream_skip_frames = 0;
+        if (skip_frames >= decoded_frames) {
+            session->decode_failed = 1;
+            pm_set_error(session, PMEDIA_ERROR_FORMAT, "streaming WAV IMA skip out of range");
+            return PMEDIA_ERROR_FORMAT;
+        }
+        frames = decoded_frames - skip_frames;
+        if ((pm_position)frames > remaining) frames = (int)remaining;
+        if (skip_frames > 0) {
+            memmove(samples, samples + skip_frames * channels,
+                    (size_t)(frames * channels * sizeof(short)));
+        }
+    }
+    session->stream_chunk_fill = 0;
+
+    pm_zero(&block, (int)sizeof(block));
+    block.size = sizeof(block);
+    block.data = session->audio_buffer;
+    block.bytes = frames * channels * (int)sizeof(short);
+    block.samples = frames;
+    block.sample_rate = session->info.sample_rate;
+    block.channels = channels;
+    block.pts_us = (session->audio_cursor_64 * (__int64)1000000) /
+                   (__int64)session->info.sample_rate;
+    block.duration_us = ((__int64)frames * (__int64)1000000) /
+                        (__int64)session->info.sample_rate;
+    if (session->output.audio != NULL) {
+        callback_result = session->output.audio(session->output.context, &block);
+        if (callback_result < 0) {
+            int err_code;
+            const char *err_msg;
+            err_code = (session->audio_waveout && session->waveout_sink_error < 0)
+                       ? session->waveout_sink_error : PMEDIA_ERROR_CALLBACK;
+            err_msg = (session->audio_waveout && session->waveout_sink_error < 0 &&
+                       session->waveout_sink_error_text[0] != '\0')
+                      ? session->waveout_sink_error_text : "audio callback failed";
+            session->decode_failed = 1;
+            pm_set_error(session, err_code, err_msg);
+            return err_code;
+        }
+        if (callback_result == PMEDIA_CALLBACK_STOP) {
+            session->paused = 1;
+        }
+    }
+    session->audio_cursor_64 += frames;
+    if (session->audio_cursor_64 > session->audio_total_frames_64) {
+        session->audio_cursor_64 = session->audio_total_frames_64;
+    }
+    return PMEDIA_OK;
+}
+
 PMEDIA_API unsigned long pm_abi_version(void)
 {
     return PMEDIA_ABI_VERSION;
@@ -774,6 +1412,22 @@ PMEDIA_API int pm_probe(const pm_source_callbacks *source, pm_probe_info *out_in
         return PMEDIA_ERROR_ARGUMENT;
     }
     return pm_probe_source(source, out_info);
+}
+
+PMEDIA_API int pm_probe_ex(const pm_source_callbacks *source,
+                           unsigned long flags,
+                           pm_probe_info *out_info)
+{
+    if (out_info == NULL || out_info->size < sizeof(*out_info)) {
+        return PMEDIA_ERROR_ARGUMENT;
+    }
+    if (flags == 0) {
+        return pm_probe_source(source, out_info);
+    }
+    if (flags == PMEDIA_OPEN_STREAMING_IO) {
+        return pm_probe_source_streaming(source, out_info);
+    }
+    return PMEDIA_ERROR_ARGUMENT;
 }
 
 PMEDIA_API int pm_open(const pm_source_callbacks *source,
@@ -794,11 +1448,23 @@ PMEDIA_API int pm_open(const pm_source_callbacks *source,
         return PMEDIA_ERROR_ARGUMENT;
     }
     if (options != NULL && (options->flags &
-        ~(PMEDIA_OPEN_SCHEDULE_VIDEO | PMEDIA_OPEN_SCHEDULE_AUDIO | PMEDIA_OPEN_SCHEDULE_AV)))
+        ~(PMEDIA_OPEN_SCHEDULE_VIDEO | PMEDIA_OPEN_SCHEDULE_AUDIO |
+          PMEDIA_OPEN_SCHEDULE_AV | PMEDIA_OPEN_STREAMING_IO |
+          PMEDIA_OPEN_AUDIO_WAVEOUT | PMEDIA_OPEN_SYNC_AV)))
         return PMEDIA_ERROR_ARGUMENT;
-    if (options != NULL && options->flags &&
-        (options->flags & (options->flags - 1)))
-        return PMEDIA_ERROR_ARGUMENT;
+    if (options != NULL) {
+        unsigned long legacy_sched;
+        legacy_sched = options->flags & (PMEDIA_OPEN_SCHEDULE_VIDEO |
+                                         PMEDIA_OPEN_SCHEDULE_AUDIO |
+                                         PMEDIA_OPEN_SCHEDULE_AV);
+        if (legacy_sched != 0 &&
+            ((legacy_sched & (legacy_sched - 1)) != 0 ||
+             (options->flags & (PMEDIA_OPEN_STREAMING_IO |
+                                PMEDIA_OPEN_AUDIO_WAVEOUT |
+                                PMEDIA_OPEN_SYNC_AV)) != 0)) {
+            return PMEDIA_ERROR_ARGUMENT;
+        }
+    }
     if (options != NULL && (options->flags & PMEDIA_OPEN_SCHEDULE_VIDEO) &&
         (options->backend != PMEDIA_BACKEND_SOFT || output == NULL ||
          output->size < sizeof(*output) || output->video == NULL))
@@ -825,12 +1491,23 @@ PMEDIA_API int pm_open(const pm_source_callbacks *source,
         return result;
     }
     pm_copy_output(&session->output, output);
+    pm_copy_output(&session->user_output, output);
+    session->volume = PMEDIA_VOLUME_MAX;
+    session->muted = 0;
     session->schedule_video = options != NULL &&
                              (options->flags & PMEDIA_OPEN_SCHEDULE_VIDEO) != 0;
     session->schedule_audio = options != NULL &&
                              (options->flags & PMEDIA_OPEN_SCHEDULE_AUDIO) != 0;
     session->schedule_av = options != NULL &&
                           (options->flags & PMEDIA_OPEN_SCHEDULE_AV) != 0;
+    session->streaming_io = options != NULL &&
+                           (options->flags & PMEDIA_OPEN_STREAMING_IO) != 0;
+    session->audio_waveout = options != NULL &&
+                            (options->flags & PMEDIA_OPEN_AUDIO_WAVEOUT) != 0;
+    session->sync_av = options != NULL &&
+                      (options->flags & PMEDIA_OPEN_SYNC_AV) != 0;
+    session->sync_stats.size = sizeof(session->sync_stats);
+    session->sync_stats.last_video_pts_us = (pm_position)-1;
     requested_backend = options == NULL ? PMEDIA_BACKEND_AUTO : options->backend;
     if (requested_backend == PMEDIA_BACKEND_NONE) {
         requested_backend = PMEDIA_BACKEND_AUTO;
@@ -839,15 +1516,148 @@ PMEDIA_API int pm_open(const pm_source_callbacks *source,
         free(session);
         return PMEDIA_ERROR_ARGUMENT;
     }
+    if (session->sync_av && requested_backend == PMEDIA_BACKEND_NATIVE) {
+        pm_set_error(session, PMEDIA_ERROR_UNSUPPORTED,
+                     "A/V sync mode is supported on AUTO/SOFT backends only");
+        pm_free_failed_session(session);
+        return PMEDIA_ERROR_UNSUPPORTED;
+    }
+    if (session->audio_waveout) {
+        if (requested_backend == PMEDIA_BACKEND_NATIVE) {
+            pm_set_error(session, PMEDIA_ERROR_UNSUPPORTED,
+                         "WaveOut S16LE sink is supported on AUTO/SOFT backends only");
+            pm_free_failed_session(session);
+            return PMEDIA_ERROR_UNSUPPORTED;
+        }
+        session->waveout_sink = pmedia_waveout_sink_create();
+        if (session->waveout_sink == NULL) {
+            free(session);
+            return PMEDIA_ERROR_MEMORY;
+        }
+        session->output.size = sizeof(session->output);
+        session->output.context = session;
+        session->output.audio = pm_waveout_bridge_audio;
+        session->output.video = pm_waveout_bridge_video;
+        session->output.event = pm_waveout_bridge_event;
+        session->output.error = pm_waveout_bridge_error;
+    }
     max_video_width = options == NULL ? 640 : options->max_video_width;
     max_video_height = options == NULL ? 480 : options->max_video_height;
     if (max_video_width <= 0) max_video_width = 640;
     if (max_video_height <= 0) max_video_height = 480;
     if (max_video_width > 640) max_video_width = 640;
     if (max_video_height > 480) max_video_height = 480;
+
+    if (session->streaming_io) {
+        int try_wav;
+        if (requested_backend == PMEDIA_BACKEND_NATIVE) {
+            pm_set_error(session, PMEDIA_ERROR_UNSUPPORTED,
+                         "streaming I/O is supported on AUTO/SOFT backends only");
+            pm_free_failed_session(session);
+            return PMEDIA_ERROR_UNSUPPORTED;
+        }
+#ifdef PMEDIA_HAS_FFMPEG
+        try_wav = (session->source.seek != NULL);
+#else
+        try_wav = 1;
+#endif
+        result = PMEDIA_ERROR_UNSUPPORTED;
+        if (try_wav) {
+            result = pm_parse_wav_streaming(session, 0);
+        }
+        if (result == PMEDIA_OK) {
+            int chunk_cap;
+            session->backend = PMEDIA_BACKEND_SOFT;
+            session->audio_buffer_bytes = PMEDIA_AUDIO_FRAMES * 2 * (int)sizeof(short);
+            session->audio_buffer = (unsigned char *)malloc((size_t)session->audio_buffer_bytes);
+            chunk_cap = PMEDIA_AUDIO_FRAMES * 4;
+            if (session->block_align > chunk_cap) chunk_cap = session->block_align;
+            session->stream_chunk_capacity = chunk_cap;
+            session->stream_chunk_buffer = (unsigned char *)malloc((size_t)chunk_cap);
+            if (session->audio_buffer == NULL || session->stream_chunk_buffer == NULL) {
+                pm_free_failed_session(session);
+                return PMEDIA_ERROR_MEMORY;
+            }
+            if (requested_backend == PMEDIA_BACKEND_AUTO &&
+                session->capabilities.native_graph_available) {
+                pm_emit(session, PMEDIA_EVENT_BACKEND_FALLBACK, PMEDIA_BACKEND_SOFT);
+            }
+            pm_emit(session, PMEDIA_EVENT_FORMAT, session->info.container);
+            pm_emit(session, PMEDIA_EVENT_OPENED, session->backend);
+            *out_session = (pm_session)session;
+            return PMEDIA_OK;
+        }
+        if (session->info.container == PMEDIA_CONTAINER_WAV ||
+            result == PMEDIA_ERROR_NOT_SEEKABLE ||
+            result == PMEDIA_WOULD_BLOCK ||
+            result == PMEDIA_ERROR_IO ||
+            result == PMEDIA_ERROR_MEMORY) {
+            pm_set_error(session, result, "streaming WAV open failed");
+            pm_free_failed_session(session);
+            return result;
+        }
+#ifdef PMEDIA_HAS_FFMPEG
+        {
+            pmedia_ffmpeg *ffmpeg;
+            pm_stream_info ff_info;
+            pm_capabilities ff_capabilities;
+            char ff_error[PMEDIA_ERROR_TEXT];
+            int ff_result;
+
+            ffmpeg = NULL;
+            pm_zero(&ff_info, (int)sizeof(ff_info));
+            pm_zero(&ff_capabilities, (int)sizeof(ff_capabilities));
+            pm_zero(ff_error, (int)sizeof(ff_error));
+            ff_result = pmedia_ffmpeg_open_streaming(&session->source,
+                                                     &session->output,
+                                                     max_video_width,
+                                                     max_video_height,
+                                                     &ffmpeg, &ff_info, &ff_capabilities,
+                                                     ff_error, sizeof(ff_error));
+            if (ff_result == PMEDIA_OK && session->sync_av) {
+                ff_result = pmedia_ffmpeg_enable_sync_av(ffmpeg,
+                                                         pm_sync_clock_query,
+                                                         session);
+                if (ff_result != PMEDIA_OK) {
+                    strcpy(ff_error, "FFmpeg streaming A/V sync initialization failed");
+                    pmedia_ffmpeg_close(ffmpeg);
+                    ffmpeg = NULL;
+                }
+            }
+            if (ff_result == PMEDIA_OK) {
+                ff_capabilities.native_graph_available = pmedia_system_probe();
+                ff_capabilities.native_callback_source_available = 0;
+                session->info = ff_info;
+                session->capabilities = ff_capabilities;
+                session->ffmpeg = ffmpeg;
+                session->ffmpeg_active = 1;
+                session->backend = PMEDIA_BACKEND_SOFT;
+                if (requested_backend == PMEDIA_BACKEND_AUTO &&
+                    session->capabilities.native_graph_available) {
+                    pm_emit(session, PMEDIA_EVENT_BACKEND_FALLBACK, PMEDIA_BACKEND_SOFT);
+                }
+                pm_emit(session, PMEDIA_EVENT_FORMAT, session->info.container);
+                pm_emit(session, PMEDIA_EVENT_OPENED, session->backend);
+                *out_session = (pm_session)session;
+                return PMEDIA_OK;
+            }
+            pm_set_error(session, ff_result,
+                         ff_error[0] == '\0' ?
+                         "FFmpeg streaming backend rejected this stream" : ff_error);
+            pm_free_failed_session(session);
+            return ff_result;
+        }
+#else
+        pm_set_error(session, PMEDIA_ERROR_UNSUPPORTED,
+                     "streaming software decoder is not compiled for this format");
+        pm_free_failed_session(session);
+        return PMEDIA_ERROR_UNSUPPORTED;
+#endif
+    }
+
     result = pm_load_input(session);
     if (result != PMEDIA_OK) {
-        free(session);
+        pm_free_failed_session(session);
         return result;
     }
     result = pm_parse_input(session);
@@ -855,27 +1665,26 @@ PMEDIA_API int pm_open(const pm_source_callbacks *source,
         session->info.container == PMEDIA_CONTAINER_WAV && session->format_tag != 1) {
         pm_set_error(session, PMEDIA_ERROR_UNSUPPORTED,
                      "scheduled audio requires WAV PCM, ADTS AAC-LC or MP3 only");
-        free(session->input);
-        free(session);
+        pm_free_failed_session(session);
         return PMEDIA_ERROR_UNSUPPORTED;
     }
     if ((session->schedule_video || session->schedule_av) && result == PMEDIA_OK &&
         session->info.container == PMEDIA_CONTAINER_WAV) {
         pm_set_error(session, PMEDIA_ERROR_UNSUPPORTED,
                      "scheduled output requires a single video stream in MP4/MOV, AVI or FLV");
-        free(session->input);
-        free(session);
+        pm_free_failed_session(session);
         return PMEDIA_ERROR_UNSUPPORTED;
     }
     if ((result == PMEDIA_ERROR_FORMAT || result == PMEDIA_ERROR_LIMIT) && session->input_bytes >= 12 &&
         pm_fourcc(session->input, 'R', 'I', 'F', 'F') &&
         pm_fourcc(session->input + 8, 'W', 'A', 'V', 'E')) {
         pm_set_error(session, result, "invalid or oversized WAV input");
-        free(session->input);
-        free(session);
+        pm_free_failed_session(session);
         return result;
     }
     if (requested_backend != PMEDIA_BACKEND_SOFT &&
+        !session->audio_waveout &&
+        !session->sync_av &&
         result == PMEDIA_OK &&
         session->info.container == PMEDIA_CONTAINER_WAV &&
         session->format_tag == 1) {
@@ -971,6 +1780,16 @@ PMEDIA_API int pm_open(const pm_source_callbacks *source,
                 ffmpeg = NULL;
             }
         }
+        if (ff_result == PMEDIA_OK && session->sync_av) {
+            ff_result = pmedia_ffmpeg_enable_sync_av(ffmpeg,
+                                                     pm_sync_clock_query,
+                                                     session);
+            if (ff_result != PMEDIA_OK) {
+                strcpy(ff_error, "FFmpeg A/V sync initialization failed");
+                pmedia_ffmpeg_close(ffmpeg);
+                ffmpeg = NULL;
+            }
+        }
         if (ff_result == PMEDIA_OK) {
             ff_capabilities.native_graph_available =
                 session->capabilities.native_graph_available;
@@ -994,8 +1813,7 @@ PMEDIA_API int pm_open(const pm_source_callbacks *source,
             pm_set_error(session, ff_result,
                          ff_error[0] == '\0' ?
                          "FFmpeg software backend rejected this stream" : ff_error);
-            if (session->input != NULL) free(session->input);
-            free(session);
+            pm_free_failed_session(session);
             return ff_result;
         }
     }
@@ -1003,21 +1821,18 @@ PMEDIA_API int pm_open(const pm_source_callbacks *source,
     if (session->schedule_video || session->schedule_av) {
         pm_set_error(session, PMEDIA_ERROR_UNSUPPORTED,
                      "scheduled video backend is not compiled");
-        if (session->input != NULL) free(session->input);
-        free(session);
+        pm_free_failed_session(session);
         return PMEDIA_ERROR_UNSUPPORTED;
     }
     if (result != PMEDIA_OK) {
-        if (session->input != NULL) free(session->input);
-        free(session);
+        pm_free_failed_session(session);
         return result;
     }
     if (requested_backend == PMEDIA_BACKEND_SOFT &&
         !session->capabilities.soft_audio_available) {
         pm_set_error(session, PMEDIA_ERROR_UNSUPPORTED,
                      "selected software decoder is not compiled for this stream");
-        free(session->input);
-        free(session);
+        pm_free_failed_session(session);
         return PMEDIA_ERROR_UNSUPPORTED;
     }
     if (requested_backend == PMEDIA_BACKEND_AUTO &&
@@ -1028,16 +1843,14 @@ PMEDIA_API int pm_open(const pm_source_callbacks *source,
     if (!session->capabilities.soft_audio_available) {
         pm_set_error(session, PMEDIA_ERROR_UNSUPPORTED,
                      "no compiled backend can consume this stream");
-        free(session->input);
-        free(session);
+        pm_free_failed_session(session);
         return PMEDIA_ERROR_UNSUPPORTED;
     }
     session->backend = PMEDIA_BACKEND_SOFT;
     session->audio_buffer_bytes = PMEDIA_AUDIO_FRAMES * 2 * (int)sizeof(short);
     session->audio_buffer = (unsigned char *)malloc((size_t)session->audio_buffer_bytes);
     if (session->audio_buffer == NULL) {
-        free(session->input);
-        free(session);
+        pm_free_failed_session(session);
         return PMEDIA_ERROR_MEMORY;
     }
     pm_emit(session, PMEDIA_EVENT_FORMAT, session->info.container);
@@ -1058,6 +1871,10 @@ PMEDIA_API int pm_close(pm_session opaque_session)
     session->output.video = NULL;
     session->output.event = NULL;
     session->output.error = NULL;
+    session->user_output.audio = NULL;
+    session->user_output.video = NULL;
+    session->user_output.event = NULL;
+    session->user_output.error = NULL;
 #ifdef PMEDIA_HAS_FFMPEG
     if (session->ffmpeg_active && session->ffmpeg != NULL) {
         pmedia_ffmpeg_close((pmedia_ffmpeg *)session->ffmpeg);
@@ -1070,6 +1887,11 @@ PMEDIA_API int pm_close(pm_session opaque_session)
         session->waveout = NULL;
         session->waveout_active = 0;
     }
+    if (session->waveout_sink != NULL) {
+        pmedia_waveout_sink_close(session->waveout_sink);
+        session->waveout_sink = NULL;
+    }
+    if (session->stream_chunk_buffer != NULL) free(session->stream_chunk_buffer);
     if (session->audio_buffer != NULL) free(session->audio_buffer);
     if (session->input != NULL) free(session->input);
     free(session);
@@ -1094,7 +1916,30 @@ PMEDIA_API int pm_pump(pm_session opaque_session, pm_position clock_us, int budg
     if (session->paused) {
         return PMEDIA_OK;
     }
-    if (session->schedule_video || session->schedule_audio || session->schedule_av) {
+    if (session->audio_waveout && session->waveout_sink != NULL) {
+        result = pmedia_waveout_sink_collect(session->waveout_sink);
+        if (result != PMEDIA_OK) {
+            session->decode_failed = 1;
+            pm_set_error(session, result, "WaveOut sink buffer collection failed");
+            return result;
+        }
+        if (session->decoder_eof) {
+            if (pmedia_waveout_sink_is_busy(session->waveout_sink)) {
+                return PMEDIA_WOULD_BLOCK;
+            }
+            if (!session->eof_sent) {
+                session->eof_sent = 1;
+                pm_emit(session, PMEDIA_EVENT_EOF, 0);
+            }
+            return PMEDIA_EOF;
+        }
+        if ((!session->sync_av || !session->ffmpeg_active) &&
+            !pmedia_waveout_sink_has_free_slot(session->waveout_sink)) {
+            return PMEDIA_WOULD_BLOCK;
+        }
+    }
+    if (session->schedule_video || session->schedule_audio ||
+        session->schedule_av || session->sync_av) {
         if (clock_us < 0 || (session->clock_valid && clock_us < session->last_clock_us))
             return PMEDIA_ERROR_ARGUMENT;
         if (session->clock_valid && !session->resume_clock)
@@ -1141,11 +1986,25 @@ PMEDIA_API int pm_pump(pm_session opaque_session, pm_position clock_us, int budg
             return PMEDIA_OK;
         }
         if (ff_result == PMEDIA_EOF) {
+            if (session->audio_waveout && session->waveout_sink != NULL &&
+                pmedia_waveout_sink_is_busy(session->waveout_sink)) {
+                session->decoder_eof = 1;
+                return PMEDIA_WOULD_BLOCK;
+            }
             if (!session->eof_sent) {
                 session->eof_sent = 1;
                 pm_emit(session, PMEDIA_EVENT_EOF, 0);
             }
         } else if (ff_result < 0) {
+            if (session->audio_waveout && session->waveout_sink_error < 0) {
+                ff_result = session->waveout_sink_error;
+                ff_message = session->waveout_sink_error_text[0] != '\0'
+                             ? session->waveout_sink_error_text
+                             : "WaveOut sink failed";
+                session->decode_failed = 1;
+                pm_set_error(session, ff_result, ff_message);
+                return ff_result;
+            }
             ff_message = pmedia_ffmpeg_clock_error((pmedia_ffmpeg *)session->ffmpeg);
             /* Explicit backend validation failures are terminal even outside
              * clock mode: a rejected SPS packet must never be skipped/retried
@@ -1161,11 +2020,31 @@ PMEDIA_API int pm_pump(pm_session opaque_session, pm_position clock_us, int budg
     }
 #endif
     if (session->audio_pending) return pm_deliver_pcm(session);
+    if (session->streaming_io) {
+        if (session->backend != PMEDIA_BACKEND_SOFT || !session->info.has_audio) {
+            return PMEDIA_ERROR_UNSUPPORTED;
+        }
+        result = pm_pump_wav_streaming(session);
+        if (session->sync_av) {
+            pm_position master_us;
+            if (pm_sync_clock_query(session, &master_us)) {
+                session->sync_stats.master_clock_us = master_us;
+            } else {
+                session->sync_stats.master_clock_us = session->elapsed_us;
+            }
+        }
+        return result;
+    }
     if (session->backend != PMEDIA_BACKEND_SOFT || !session->info.has_audio) {
         return PMEDIA_ERROR_UNSUPPORTED;
     }
     remaining = session->audio_total_frames - session->audio_cursor;
     if (remaining <= 0) {
+        if (session->audio_waveout && session->waveout_sink != NULL &&
+            pmedia_waveout_sink_is_busy(session->waveout_sink)) {
+            session->decoder_eof = 1;
+            return PMEDIA_WOULD_BLOCK;
+        }
         if (!session->eof_sent) {
             session->eof_sent = 1;
             pm_emit(session, PMEDIA_EVENT_EOF, 0);
@@ -1180,7 +2059,16 @@ PMEDIA_API int pm_pump(pm_session opaque_session, pm_position clock_us, int budg
         frames = session->samples_per_block;
         if (frames > remaining) frames = remaining;
     }
-    return pm_output_pcm(session, frames);
+    result = pm_output_pcm(session, frames);
+    if (session->sync_av) {
+        pm_position master_us;
+        if (pm_sync_clock_query(session, &master_us)) {
+            session->sync_stats.master_clock_us = master_us;
+        } else {
+            session->sync_stats.master_clock_us = session->elapsed_us;
+        }
+    }
+    return result;
 }
 
 PMEDIA_API int pm_pause(pm_session opaque_session)
@@ -1192,6 +2080,10 @@ PMEDIA_API int pm_pause(pm_session opaque_session)
     if (session->stopped || session->decode_failed) return PMEDIA_ERROR_STATE;
     if (session->waveout_active && session->waveout != NULL) {
         result = pmedia_waveout_pause(session->waveout);
+        if (result != PMEDIA_OK) return result;
+    }
+    if (session->audio_waveout && session->waveout_sink != NULL) {
+        result = pmedia_waveout_sink_pause(session->waveout_sink);
         if (result != PMEDIA_OK) return result;
     }
     session->paused = 1;
@@ -1209,8 +2101,13 @@ PMEDIA_API int pm_resume(pm_session opaque_session)
         result = pmedia_waveout_resume(session->waveout);
         if (result != PMEDIA_OK) return result;
     }
+    if (session->audio_waveout && session->waveout_sink != NULL) {
+        result = pmedia_waveout_sink_resume(session->waveout_sink);
+        if (result != PMEDIA_OK) return result;
+    }
     /* Only a real resume excludes the unobserved pause interval. */
-    if (session->paused && (session->schedule_video || session->schedule_audio || session->schedule_av))
+    if (session->paused && (session->schedule_video || session->schedule_audio ||
+                            session->schedule_av || session->sync_av))
         session->resume_clock = 1;
     session->paused = 0;
     return PMEDIA_OK;
@@ -1225,6 +2122,10 @@ PMEDIA_API int pm_stop(pm_session opaque_session)
     if (session->stopped) return PMEDIA_OK;
     if (session->waveout_active && session->waveout != NULL) {
         result = pmedia_waveout_stop(session->waveout);
+        if (result != PMEDIA_OK) return result;
+    }
+    if (session->audio_waveout && session->waveout_sink != NULL) {
+        result = pmedia_waveout_sink_stop(session->waveout_sink);
         if (result != PMEDIA_OK) return result;
     }
 #ifdef PMEDIA_HAS_FFMPEG
@@ -1259,11 +2160,22 @@ PMEDIA_API int pm_seek(pm_session opaque_session, pm_position position_us)
     if (session->ffmpeg_active && session->ffmpeg != NULL) {
         result = pmedia_ffmpeg_seek((pmedia_ffmpeg *)session->ffmpeg, position_us);
         if (result == PMEDIA_OK) {
+            if (session->audio_waveout && session->waveout_sink != NULL) {
+                (void)pmedia_waveout_sink_reset(session->waveout_sink);
+            }
+            session->decoder_eof = 0;
             session->eof_sent = 0;
-            if (session->schedule_video || session->schedule_audio || session->schedule_av) {
+            if (session->schedule_video || session->schedule_audio ||
+                session->schedule_av || session->sync_av) {
                 session->clock_valid = 0;
                 session->resume_clock = 0;
                 session->elapsed_us = 0;
+            }
+            if (session->sync_av) {
+                session->sync_stats.master_clock_us = 0;
+                session->sync_stats.last_video_pts_us = (pm_position)-1;
+                session->sync_stats.last_av_diff_us = 0;
+                session->sync_stats.suggested_wait_ms = 0;
             }
         }
         return result;
@@ -1274,20 +2186,94 @@ PMEDIA_API int pm_seek(pm_session opaque_session, pm_position position_us)
         if (result == PMEDIA_OK) session->eof_sent = 0;
         return result;
     }
+    if (session->streaming_io) {
+        pm_position target_frame;
+        pm_position byte_off;
+        pm_position actual;
+        int skip_frames;
+        int seek_res;
+
+        if (!session->source_seekable || session->source.seek == NULL) {
+            return PMEDIA_ERROR_NOT_SEEKABLE;
+        }
+        if (session->backend != PMEDIA_BACKEND_SOFT || !session->info.has_audio) {
+            return PMEDIA_ERROR_NOT_SEEKABLE;
+        }
+        if (position_us >= session->info.duration_us) {
+            target_frame = session->audio_total_frames_64;
+        } else {
+            target_frame = (position_us * (__int64)session->info.sample_rate) / (__int64)1000000;
+            if (target_frame > session->audio_total_frames_64) {
+                target_frame = session->audio_total_frames_64;
+            }
+        }
+        if (target_frame >= session->audio_total_frames_64) {
+            if (session->audio_waveout && session->waveout_sink != NULL) {
+                (void)pmedia_waveout_sink_reset(session->waveout_sink);
+            }
+            session->audio_cursor_64 = session->audio_total_frames_64;
+            session->stream_chunk_fill = 0;
+            session->stream_skip_frames = 0;
+            session->decoder_eof = 0;
+            session->eof_sent = 0;
+            return PMEDIA_OK;
+        }
+        skip_frames = 0;
+        if (session->format_tag == 1) {
+            byte_off = session->audio_data_offset_64 +
+                       target_frame * (pm_position)(session->info.channels * (session->info.bits_per_sample / 8));
+        } else {
+            pm_position block_idx;
+            block_idx = target_frame / (pm_position)session->samples_per_block;
+            skip_frames = (int)(target_frame % (pm_position)session->samples_per_block);
+            byte_off = session->audio_data_offset_64 + block_idx * (pm_position)session->block_align;
+        }
+        actual = 0;
+        seek_res = session->source.seek(session->source.context, byte_off, PMEDIA_SEEK_SET, &actual);
+        if (seek_res != PMEDIA_OK || actual != byte_off) {
+            return PMEDIA_ERROR_NOT_SEEKABLE;
+        }
+        if (session->audio_waveout && session->waveout_sink != NULL) {
+            (void)pmedia_waveout_sink_reset(session->waveout_sink);
+        }
+        session->audio_cursor_64 = target_frame;
+        session->stream_chunk_fill = 0;
+        session->stream_skip_frames = skip_frames;
+        session->decoder_eof = 0;
+        session->eof_sent = 0;
+        if (session->sync_av) {
+            session->clock_valid = 0;
+            session->resume_clock = 0;
+            session->elapsed_us = 0;
+            session->sync_stats.master_clock_us = 0;
+            session->sync_stats.last_video_pts_us = (pm_position)-1;
+            session->sync_stats.last_av_diff_us = 0;
+            session->sync_stats.suggested_wait_ms = 0;
+        }
+        return PMEDIA_OK;
+    }
     if (session->backend != PMEDIA_BACKEND_SOFT || !session->info.has_audio) {
         return PMEDIA_ERROR_NOT_SEEKABLE;
     }
     if (position_us >= session->info.duration_us) frame = session->audio_total_frames;
     else frame = (position_us * (__int64)session->info.sample_rate) / (__int64)1000000;
     if (frame > session->audio_total_frames) frame = session->audio_total_frames;
+    if (session->audio_waveout && session->waveout_sink != NULL) {
+        (void)pmedia_waveout_sink_reset(session->waveout_sink);
+    }
     session->audio_cursor = (int)frame;
+    session->decoder_eof = 0;
     session->eof_sent = 0;
-    if (session->schedule_audio) {
+    if (session->schedule_audio || session->sync_av) {
         session->audio_pending = 0;
         session->audio_clock_anchored = 0;
         session->clock_valid = 0;
         session->resume_clock = 0;
         session->elapsed_us = 0;
+        session->sync_stats.master_clock_us = 0;
+        session->sync_stats.last_video_pts_us = (pm_position)-1;
+        session->sync_stats.last_av_diff_us = 0;
+        session->sync_stats.suggested_wait_ms = 0;
     }
     return PMEDIA_OK;
 }
@@ -1329,4 +2315,220 @@ PMEDIA_API const char *pm_last_error(pm_session opaque_session)
     session = (pm_session_impl *)opaque_session;
     if (session == NULL) return "invalid media session";
     return session->error_text;
+}
+
+PMEDIA_API int pm_set_volume(pm_session opaque_session, int volume)
+{
+    pm_session_impl *session;
+    session = (pm_session_impl *)opaque_session;
+    if (session == NULL || volume < 0 || volume > PMEDIA_VOLUME_MAX) {
+        return PMEDIA_ERROR_ARGUMENT;
+    }
+    session->volume = volume;
+    return PMEDIA_OK;
+}
+
+PMEDIA_API int pm_get_volume(pm_session opaque_session, int *out_volume)
+{
+    pm_session_impl *session;
+    session = (pm_session_impl *)opaque_session;
+    if (session == NULL || out_volume == NULL) return PMEDIA_ERROR_ARGUMENT;
+    *out_volume = session->volume;
+    return PMEDIA_OK;
+}
+
+PMEDIA_API int pm_set_muted(pm_session opaque_session, int muted)
+{
+    pm_session_impl *session;
+    session = (pm_session_impl *)opaque_session;
+    if (session == NULL) return PMEDIA_ERROR_ARGUMENT;
+    session->muted = muted ? 1 : 0;
+    return PMEDIA_OK;
+}
+
+PMEDIA_API int pm_get_muted(pm_session opaque_session, int *out_muted)
+{
+    pm_session_impl *session;
+    session = (pm_session_impl *)opaque_session;
+    if (session == NULL || out_muted == NULL) return PMEDIA_ERROR_ARGUMENT;
+    *out_muted = session->muted;
+    return PMEDIA_OK;
+}
+
+PMEDIA_API int pm_get_playback_clock_us(pm_session opaque_session,
+                                        pm_position *out_clock_us)
+{
+    pm_session_impl *session;
+    session = (pm_session_impl *)opaque_session;
+    if (session == NULL || out_clock_us == NULL) return PMEDIA_ERROR_ARGUMENT;
+    if (session->stopped || session->decode_failed) return PMEDIA_ERROR_STATE;
+    if (session->audio_waveout && session->waveout_sink != NULL) {
+        return pmedia_waveout_sink_get_clock_us(session->waveout_sink, out_clock_us);
+    }
+    if (session->waveout_active && session->waveout != NULL) {
+        return pmedia_waveout_get_clock_us(session->waveout, out_clock_us);
+    }
+    return PMEDIA_ERROR_UNSUPPORTED;
+}
+
+static int pm_clamp8_asr8(int v)
+{
+    int s;
+    s = v >> 8;
+    if (s < 0) return 0;
+    if (s > 255) return 255;
+    return s;
+}
+
+static void pm_yuv420_to_rgb565_c(unsigned short *dst_rgb565,
+                                  int dst_stride_pixels,
+                                  const unsigned char *y_plane, int y_stride,
+                                  const unsigned char *u_plane, int u_stride,
+                                  const unsigned char *v_plane, int v_stride,
+                                  int width, int height, int full_range)
+{
+    int y;
+    int x;
+
+    for (y = 0; y < height; y += 2) {
+        const unsigned char *y0 = y_plane + y * y_stride;
+        const unsigned char *y1 = (y + 1 < height) ? (y0 + y_stride) : NULL;
+        const unsigned char *up = u_plane + (y >> 1) * u_stride;
+        const unsigned char *vp = v_plane + (y >> 1) * v_stride;
+        unsigned short *d0 = dst_rgb565 + y * dst_stride_pixels;
+        unsigned short *d1 = (y1 != NULL) ? (d0 + dst_stride_pixels) : NULL;
+
+        for (x = 0; x < width; x += 2) {
+            int d = (int)up[x >> 1] - 128;
+            int e = (int)vp[x >> 1] - 128;
+            int r_off;
+            int g_off;
+            int b_off;
+            int yv;
+            int r, g, b;
+
+            if (full_range) {
+                r_off = 359 * e;
+                g_off = -88 * d - 183 * e;
+                b_off = 454 * d;
+            } else {
+                r_off = 409 * e;
+                g_off = -100 * d - 208 * e;
+                b_off = 516 * d;
+            }
+
+            yv = full_range ? (((int)y0[x] << 8) + 128)
+                            : (298 * ((int)y0[x] - 16) + 128);
+            r = pm_clamp8_asr8(yv + r_off);
+            g = pm_clamp8_asr8(yv + g_off);
+            b = pm_clamp8_asr8(yv + b_off);
+            d0[x] = (unsigned short)(((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3));
+
+            if (x + 1 < width) {
+                yv = full_range ? (((int)y0[x + 1] << 8) + 128)
+                                : (298 * ((int)y0[x + 1] - 16) + 128);
+                r = pm_clamp8_asr8(yv + r_off);
+                g = pm_clamp8_asr8(yv + g_off);
+                b = pm_clamp8_asr8(yv + b_off);
+                d0[x + 1] = (unsigned short)(((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3));
+            }
+
+            if (y1 != NULL) {
+                yv = full_range ? (((int)y1[x] << 8) + 128)
+                                : (298 * ((int)y1[x] - 16) + 128);
+                r = pm_clamp8_asr8(yv + r_off);
+                g = pm_clamp8_asr8(yv + g_off);
+                b = pm_clamp8_asr8(yv + b_off);
+                d1[x] = (unsigned short)(((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3));
+
+                if (x + 1 < width) {
+                    yv = full_range ? (((int)y1[x + 1] << 8) + 128)
+                                    : (298 * ((int)y1[x + 1] - 16) + 128);
+                    r = pm_clamp8_asr8(yv + r_off);
+                    g = pm_clamp8_asr8(yv + g_off);
+                    b = pm_clamp8_asr8(yv + b_off);
+                    d1[x + 1] = (unsigned short)(((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3));
+                }
+            }
+        }
+    }
+}
+
+PMEDIA_API int pm_convert_video_rgb565(const pm_video_frame *frame,
+                                       unsigned short *dst_rgb565,
+                                       int dst_stride_pixels)
+{
+    const PositronAccelVTable *vt;
+    int chroma_w;
+    int full_range;
+
+    if (frame == NULL || dst_rgb565 == NULL) {
+        return PMEDIA_ERROR_ARGUMENT;
+    }
+    if (frame->size != 0 && frame->size < sizeof(*frame)) {
+        return PMEDIA_ERROR_ARGUMENT;
+    }
+    if (frame->format != PMEDIA_PIXEL_I420) {
+        return PMEDIA_ERROR_UNSUPPORTED;
+    }
+    if (frame->width <= 0 || frame->height <= 0 ||
+        dst_stride_pixels < frame->width) {
+        return PMEDIA_ERROR_ARGUMENT;
+    }
+    chroma_w = (frame->width + 1) >> 1;
+    if (frame->plane[0] == NULL || frame->plane[1] == NULL || frame->plane[2] == NULL ||
+        frame->stride[0] < frame->width ||
+        frame->stride[1] < chroma_w ||
+        frame->stride[2] < chroma_w) {
+        return PMEDIA_ERROR_ARGUMENT;
+    }
+    full_range = (frame->flags & PMEDIA_FRAME_FULL_RANGE) != 0 ? 1 : 0;
+    vt = PositronAccel_GetVTable();
+    if (vt != NULL && vt->yuv420_to_rgb565 != NULL) {
+        vt->yuv420_to_rgb565(dst_rgb565, dst_stride_pixels,
+                             frame->plane[0], frame->stride[0],
+                             frame->plane[1], frame->stride[1],
+                             frame->plane[2], frame->stride[2],
+                             frame->width, frame->height, full_range);
+    } else {
+        pm_yuv420_to_rgb565_c(dst_rgb565, dst_stride_pixels,
+                              frame->plane[0], frame->stride[0],
+                              frame->plane[1], frame->stride[1],
+                              frame->plane[2], frame->stride[2],
+                              frame->width, frame->height, full_range);
+    }
+    return PMEDIA_OK;
+}
+
+PMEDIA_API int pm_get_sync_stats(pm_session opaque_session,
+                                 pm_sync_stats *out_stats)
+{
+    pm_session_impl *session;
+    pm_position master_us;
+
+    session = (pm_session_impl *)opaque_session;
+    if (session == NULL || out_stats == NULL || out_stats->size < sizeof(*out_stats)) {
+        return PMEDIA_ERROR_ARGUMENT;
+    }
+    if (!session->sync_av) {
+        return PMEDIA_ERROR_UNSUPPORTED;
+    }
+#ifdef PMEDIA_HAS_FFMPEG
+    if (session->ffmpeg_active && session->ffmpeg != NULL) {
+        int res;
+        res = pmedia_ffmpeg_get_sync_stats((const pmedia_ffmpeg *)session->ffmpeg, out_stats);
+        if (res == PMEDIA_OK && pm_sync_clock_query(session, &master_us)) {
+            out_stats->master_clock_us = master_us;
+        }
+        return res;
+    }
+#endif
+    memcpy(out_stats, &session->sync_stats, sizeof(*out_stats));
+    out_stats->size = sizeof(*out_stats);
+    if (pm_sync_clock_query(session, &master_us)) {
+        out_stats->master_clock_us = master_us;
+    } else {
+        out_stats->master_clock_us = session->elapsed_us;
+    }
+    return PMEDIA_OK;
 }

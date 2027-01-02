@@ -39,6 +39,8 @@
 #include "app_pxi.h"
 #include "app_settings_store.h"
 #include "app_downloads.h"
+#include "app_media_loader.h"
+#include "app_media_player.h"
 #include "app_settings_services.h"
 #include "app_host.h"
 #include "app_tabs.h"
@@ -60,6 +62,8 @@
 #include "resource.h"
 
 static PositronAccelMode g_startup_accel_mode = POSITRON_ACCEL_MODE_AUTO;
+static AppMediaPlayer *g_media_player = NULL;
+static char g_startup_play_target[APP_HOST_URL_MAX];
 
 #ifndef WS_EX_CONTROLPARENT
 #define WS_EX_CONTROLPARENT 0x00010000L
@@ -98,6 +102,7 @@ static PositronAccelMode g_startup_accel_mode = POSITRON_ACCEL_MODE_AUTO;
 #define APP_WM_SETTINGS_WAKE    (WM_APP + 8)
 #define APP_WM_RUNTIME_WAKE     (WM_APP + 9)
 #define APP_WM_SCRIPT_WAKE      (WM_APP + 10)
+#define APP_WM_MEDIA_CLOSE      (WM_APP + 11)
 #define APP_CONTROLS_REFRESH_FORM_RESET 1
 #define APP_SCRIPT_TIMER_ID     7
 #define APP_LOADING_TIMER_ID    8
@@ -1405,6 +1410,79 @@ static void app_reposition_controls(HWND hwnd)
     }
 }
 
+static void app_media_on_close_cb(void *user_data)
+{
+    HWND target;
+
+    target = (HWND)user_data;
+    if (target != NULL) {
+        PostMessageW(target, APP_WM_MEDIA_CLOSE, 0, 0);
+    }
+}
+
+static int app_is_local_media_path(const char *url)
+{
+    if (url == NULL || url[0] == '\0') {
+        return 0;
+    }
+    if (strncmp(url, "file://", 7) == 0 || url[0] == '\\' ||
+            (((url[0] >= 'A' && url[0] <= 'Z') || (url[0] >= 'a' && url[0] <= 'z')) &&
+            url[1] == ':' && (url[2] == '\\' || url[2] == '/'))) {
+        return AppMediaLoader_IsMediaUrl(url);
+    }
+    return 0;
+}
+
+static void app_media_close_active(void)
+{
+    if (g_media_player != NULL) {
+        AppMediaPlayer_Close(g_media_player);
+        g_media_player = NULL;
+        if (g_page_window != NULL) {
+            InvalidateRect(g_page_window, NULL, FALSE);
+            SetFocus(g_page_window);
+        }
+    }
+}
+
+static int app_media_open_target(HWND hwnd, const char *target, int is_local)
+{
+    RECT page;
+    WCHAR temp_dir[MAX_PATH];
+    WCHAR *cache_dir;
+
+    if (hwnd == NULL || target == NULL || target[0] == '\0') {
+        return 0;
+    }
+    app_media_close_active();
+    app_page_rect(hwnd, &page);
+    cache_dir = NULL;
+    if (!is_local) {
+        DWORD n;
+        n = GetTempPathW(MAX_PATH, temp_dir);
+        if (n > 0 && n < MAX_PATH) {
+            while (n > 1 && temp_dir[n - 1] == L'\\') {
+                temp_dir[--n] = L'\0';
+            }
+            cache_dir = temp_dir;
+        }
+    }
+    g_media_player = AppMediaPlayer_Open(g_instance, hwnd, &page, target,
+            is_local, cache_dir, app_media_on_close_cb, hwnd);
+    if (g_media_player == NULL) {
+        if (!g_headless_mode && app_can_show_modal()) {
+            MessageBoxW(hwnd,
+                    AppI18n_CurrentLanguage() == APP_LANGUAGE_ZH_CN ?
+                    L"\x672a\x627e\x5230\x517c\x5bb9\x7684 positron_media.dll\xff0c\x65e0\x6cd5\x6253\x5f00\x5185\x7f6e\x97f3\x89c6\x9891\x64ad\x653e\x5668\x3002" :
+                    L"Compatible positron_media.dll was not found; cannot open built-in media player.",
+                    L"Positron", MB_OK | MB_ICONINFORMATION);
+        }
+        return 0;
+    }
+    SetFocus(AppMediaPlayer_Hwnd(g_media_player));
+    return 1;
+}
+
 static void app_reposition_page(HWND hwnd)
 {
     RECT page;
@@ -1415,6 +1493,9 @@ static void app_reposition_page(HWND hwnd)
     app_page_rect(hwnd, &page);
     MoveWindow(g_page_window, page.left, page.top,
             page.right - page.left, page.bottom - page.top, TRUE);
+    if (g_media_player != NULL) {
+        AppMediaPlayer_SetBounds(g_media_player, &page);
+    }
 }
 
 static void app_clamp_scroll(void)
@@ -2513,6 +2594,7 @@ static int app_parse_startup_arguments(LPWSTR command_line,
     g_headless_metrics_path[0] = L'\0';
     g_viewport_scale_override = -1;
     g_startup_accel_mode = POSITRON_ACCEL_MODE_AUTO;
+    g_startup_play_target[0] = '\0';
     out_script[0] = '\0';
     out_click_selector[0] = '\0';
     *out_has_reference = 0;
@@ -2551,6 +2633,23 @@ static int app_parse_startup_arguments(LPWSTR command_line,
         }
         if (app_command_ascii_equal(argument, "--force-ce5-shell")) {
             AppShell_SetForceCe5(1);
+            continue;
+        }
+        value_result = app_command_copy_value(argument, "--play", value,
+                sizeof(value) / sizeof(value[0]));
+        if (value_result != 0 || app_command_ascii_equal(argument, "--play")) {
+            if (value_result < 0 || g_startup_play_target[0] != '\0') {
+                return 1;
+            }
+            if (value_result == 0 && app_command_line_next_arg(&cursor, value,
+                    sizeof(value) / sizeof(value[0])) != 1) {
+                return 1;
+            }
+            if (app_wide_buffer_to_utf8(value, lstrlenW(value),
+                    g_startup_play_target, sizeof(g_startup_play_target)) != 0 ||
+                    g_startup_play_target[0] == '\0') {
+                return 1;
+            }
             continue;
         }
         value_result = app_command_copy_value(argument, "--accel", value,
@@ -8548,6 +8647,14 @@ static int app_load_page_from(HWND hwnd, const char *url, int history_mode,
         return 1;
     }
     if (url == NULL || url[0] == '\0') return 0;
+    if (!g_headless_mode &&
+            (source == APP_NAV_SOURCE_ADDRESS || source == APP_NAV_SOURCE_DOCUMENT ||
+            source == APP_NAV_SOURCE_STARTUP) && app_is_local_media_path(url)) {
+        return app_media_open_target(hwnd, url, 1);
+    }
+    if (g_media_player != NULL) {
+        app_media_close_active();
+    }
     if (AppUrlRouter_ClassifyScheme(url) == APP_URL_SCHEME_APP &&
             (g_app.tab_id != g_runtime_tab_id ||
             (AppRuntimeApp_RequiresSql(g_runtime_app) && !AppRuntimeApp_SqlReady(g_runtime_app)) ||
@@ -8597,6 +8704,13 @@ static int app_load_page_from(HWND hwnd, const char *url, int history_mode,
 #endif
         app_set_address(g_current_url);
         return 0;
+    }
+    if (!g_headless_mode && source != APP_NAV_SOURCE_HISTORY &&
+            AppMediaLoader_IsMediaUrl(canonical)) {
+        if (app_media_open_target(hwnd, canonical, 0)) {
+            app_set_address(canonical);
+            return 1;
+        }
     }
     if (g_page_kind == APP_I18N_PAGE_DOWNLOADS)
         AppDownloadPrepare_Cancel(g_tab->download_prepare);
@@ -11774,6 +11888,7 @@ static LRESULT CALLBACK app_window_proc(HWND hwnd, UINT message,
         return 0;
     case WM_ACTIVATE:
         g_window_active = (LOWORD(wparam) != WA_INACTIVE) ? 1 : 0;
+        AppMediaPlayer_HandleActivate(g_media_player, g_window_active);
         if (LOWORD(wparam) == WA_INACTIVE) {
             g_back_hotkey_held = 0;
             app_page_pointer_cancel(g_page_window);
@@ -11812,6 +11927,7 @@ static LRESULT CALLBACK app_window_proc(HWND hwnd, UINT message,
     case WM_HIBERNATE:
         {
             int slot;
+            AppMediaPlayer_HandleHibernate(g_media_player);
             PHttp_TrimCaches();
             PCore_TrimCaches();
             if (!g_tabs_closing) {
@@ -12058,6 +12174,9 @@ static LRESULT CALLBACK app_window_proc(HWND hwnd, UINT message,
     case APP_WM_SCRIPT_WAKE:
         app_script_timer_sync(hwnd);
         return 0;
+    case APP_WM_MEDIA_CLOSE:
+        app_media_close_active();
+        return 0;
     case WM_TIMER:
         if (wparam == APP_BACK_HINT_TIMER_ID) {
             KillTimer(hwnd, APP_BACK_HINT_TIMER_ID);
@@ -12178,6 +12297,7 @@ static LRESULT CALLBACK app_window_proc(HWND hwnd, UINT message,
         break;
 #endif
     case WM_CLOSE:
+        app_media_close_active();
         if (g_tabs_enabled) {
             app_tabs_close_all(hwnd);
             return 0;
@@ -12195,6 +12315,8 @@ static LRESULT CALLBACK app_window_proc(HWND hwnd, UINT message,
         DestroyWindow(hwnd);
         return 0;
     case WM_DESTROY:
+        app_media_close_active();
+        AppMediaLoader_Shutdown();
         /* Navigation has already drained before WM_DESTROY.  The private
          * host context is the single owner of the remaining page, history,
          * command bar and DLL shutdown sequence. */
@@ -14007,7 +14129,9 @@ static int app_start_runtime(HWND hwnd, char *url, int capacity)
                 ((info.requested_permissions & PRUNTIME_PERMISSION_CLIPBOARD) &&
                 app_runtime_append_capability(message,1024,APP_TEXT_CAPABILITY_CLIPBOARD)) ||
                 ((info.requested_permissions & PRUNTIME_PERMISSION_SOFTKEYS) &&
-                app_runtime_append_capability(message,1024,APP_TEXT_CAPABILITY_SOFTKEYS))) {
+                app_runtime_append_capability(message,1024,APP_TEXT_CAPABILITY_SOFTKEYS)) ||
+                ((info.requested_permissions & PRUNTIME_PERMISSION_MEDIA) &&
+                app_runtime_append_capability(message,1024,APP_TEXT_CAPABILITY_MEDIA))) {
             AppRuntimeApp_RequestClose(g_runtime_app);
             return 0;
         }
@@ -15049,9 +15173,17 @@ startup_ready:
     if (startup_invalid) {
         app_set_status(APP_TEXT_STATUS_ADDRESS_INVALID);
     }
+    if (g_startup_play_target[0] != '\0') {
+        int play_is_local;
+        play_is_local = (AppUrlRouter_ClassifyScheme(g_startup_play_target) != APP_URL_SCHEME_HTTP &&
+                AppUrlRouter_ClassifyScheme(g_startup_play_target) != APP_URL_SCHEME_HTTPS) ? 1 : 0;
+        (void)app_media_open_target(hwnd, g_startup_play_target, play_is_local);
+    }
     while (GetMessage(&message, NULL, 0, 0) > 0) {
         app_dispatch_ui_message(&message);
     }
+    app_media_close_active();
+    AppMediaLoader_Shutdown();
     app_script_warmup_stop();
     app_instance_release(&g_instance_guard);
     AppShell_Shutdown();

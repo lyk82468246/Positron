@@ -195,7 +195,7 @@ BOOL test1364_runtime_manifest_contract(void)
     CHECK(runtime_reject(input, PRUNTIME_INVALID), "case-conflicting migration file");
     CHECK(runtime_reject("{}", PRUNTIME_INVALID), "missing fields");
     runtime_fixture(input, "com.notes", "1", "index.html", "[]", "[]");
-    field = strstr(input, "\"runtimeApiVersion\":1"); field[strlen("\"runtimeApiVersion\":")] = '4';
+    field = strstr(input, "\"runtimeApiVersion\":1"); field[strlen("\"runtimeApiVersion\":")] = '5';
     CHECK(runtime_reject(input, PRUNTIME_UNSUPPORTED), "unknown runtime API version");
     runtime_fixture(input, "com.notes", "1", "index.html", "[]", "[]");
     field = strstr(input, "\"manifestVersion\":1"); field[strlen("\"manifestVersion\":")] = '2';

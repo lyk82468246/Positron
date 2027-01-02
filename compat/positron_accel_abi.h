@@ -75,13 +75,71 @@ typedef unsigned int (*positron_adler32_update_fn)(
         const unsigned char *buf,
         size_t len);
 
-/* Domain D: Media audio sample conversion (positron_media FFmpeg) */
+/* Domain D: Media audio sample & video pixel conversion (positron_media) */
 typedef void (*positron_pcm_fltp_to_s16le_fn)(
         short *dst_interleaved,
         const float *left_plane,
         const float *right_plane,
         int samples,
         int channels);
+
+typedef void (*positron_yuv420_to_rgb565_fn)(
+        unsigned short *dst_rgb565,
+        int dst_stride_pixels,
+        const unsigned char *y_plane,
+        int y_stride,
+        const unsigned char *u_plane,
+        int u_stride,
+        const unsigned char *v_plane,
+        int v_stride,
+        int width,
+        int height,
+        int full_range);
+
+/* Domain D3: Optional FFmpeg 3.4 decoder DSP acceleration hooks.
+ * Any member may be NULL to retain the built-in ARMV4I C implementation.
+ * All float-by-value parameters use ARM softfp integer register passing
+ * (r2 = IEEE-754 float bits), matching VS2008 ARMV4I and CeGCC softfp. */
+typedef struct PositronAccelMediaDsp {
+    unsigned int struct_size;
+    /* MPEG-1/2/4, H.263, MJPEG 8x8 IDCT (uses FF_IDCT_PERM_LIBMPEG2) */
+    void (*simple_idct)(short *block);
+    void (*simple_idct_put)(unsigned char *dest, ptrdiff_t line_size, short *block);
+    void (*simple_idct_add)(unsigned char *dest, ptrdiff_t line_size, short *block);
+    void (*add_pixels_clamped)(const short *block, unsigned char *dest, ptrdiff_t line_size);
+    /* MP2/MP3 fixed-point synthesis filterbank */
+    void (*mpadsp_apply_window_fixed)(int *synth_buf, int *window,
+                                      int *dither_state, short *samples,
+                                      ptrdiff_t incr);
+    /* H.264 8-bit 4x4 IDCT */
+    void (*h264_idct_add)(unsigned char *dst, short *block, int stride);
+    void (*h264_idct_dc_add)(unsigned char *dst, short *block, int stride);
+    void (*h264_idct_add16)(unsigned char *dst, const int *block_offset,
+                            short *block, int stride, const unsigned char *nnzc);
+    void (*h264_idct_add16intra)(unsigned char *dst, const int *block_offset,
+                                 short *block, int stride, const unsigned char *nnzc);
+    void (*h264_idct_add8)(unsigned char **dst, const int *block_offset,
+                           short *block, int stride, const unsigned char *nnzc);
+    /* H.264 8-bit Chroma Motion Compensation */
+    void (*put_h264_chroma_mc8)(unsigned char *dst, unsigned char *src,
+                                ptrdiff_t stride, int h, int x, int y);
+    void (*avg_h264_chroma_mc8)(unsigned char *dst, unsigned char *src,
+                                ptrdiff_t stride, int h, int x, int y);
+    void (*put_h264_chroma_mc4)(unsigned char *dst, unsigned char *src,
+                                ptrdiff_t stride, int h, int x, int y);
+    void (*avg_h264_chroma_mc4)(unsigned char *dst, unsigned char *src,
+                                ptrdiff_t stride, int h, int x, int y);
+    /* AAC-LC / Audio Float DSP */
+    void (*vector_fmul)(float *dst, const float *src0, const float *src1, int len);
+    void (*vector_fmac_scalar)(float *dst, const float *src, float mul, int len);
+    void (*vector_fmul_scalar)(float *dst, const float *src, float mul, int len);
+    void (*vector_fmul_window)(float *dst, const float *src0, const float *src1,
+                               const float *win, int len);
+    void (*vector_fmul_add)(float *dst, const float *src0, const float *src1,
+                            const float *src2, int len);
+    void (*vector_fmul_reverse)(float *dst, const float *src0, const float *src1, int len);
+    void (*butterflies_float)(float *v1, float *v2, int len);
+} PositronAccelMediaDsp;
 
 /* Self-test probe run inside Win32 SEH (__try / __except).
  * MUST execute target ISA instructions and verify exact numeric results.
@@ -100,6 +158,8 @@ typedef struct PositronAccelVTable {
     positron_crc32_update_fn          crc32_update;
     positron_adler32_update_fn        adler32_update;
     positron_pcm_fltp_to_s16le_fn     pcm_fltp_to_s16le;
+    positron_yuv420_to_rgb565_fn      yuv420_to_rgb565;
+    const PositronAccelMediaDsp      *media_dsp;
 } PositronAccelVTable;
 
 typedef struct PositronAccelPluginInfo {

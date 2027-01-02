@@ -445,6 +445,67 @@ static void ref_pcm_fltp_to_s16le(short *dst, const float *left,
     }
 }
 
+static int ref_clamp8_asr8(int v)
+{
+    int s = v >> 8;
+    if (s < 0) return 0;
+    if (s > 255) return 255;
+    return s;
+}
+
+static void ref_yuv420_to_rgb565(unsigned short *dst_rgb565,
+        int dst_stride_pixels,
+        const unsigned char *y_plane, int y_stride,
+        const unsigned char *u_plane, int u_stride,
+        const unsigned char *v_plane, int v_stride,
+        int width, int height, int full_range)
+{
+    int y, x;
+    for (y = 0; y < height; y += 2) {
+        const unsigned char *y0 = y_plane + y * y_stride;
+        const unsigned char *y1 = (y + 1 < height) ? (y0 + y_stride) : NULL;
+        const unsigned char *up = u_plane + (y >> 1) * u_stride;
+        const unsigned char *vp = v_plane + (y >> 1) * v_stride;
+        unsigned short *d0 = dst_rgb565 + y * dst_stride_pixels;
+        unsigned short *d1 = (y1 != NULL) ? (d0 + dst_stride_pixels) : NULL;
+        for (x = 0; x < width; x += 2) {
+            int d = (int) up[x >> 1] - 128;
+            int e = (int) vp[x >> 1] - 128;
+            int r_off = full_range ? (359 * e) : (409 * e);
+            int g_off = full_range ? (-88 * d - 183 * e) : (-100 * d - 208 * e);
+            int b_off = full_range ? (454 * d) : (516 * d);
+            int yv, r, g, b;
+
+            yv = full_range ? (((int) y0[x] << 8) + 128) : (298 * ((int) y0[x] - 16) + 128);
+            r = ref_clamp8_asr8(yv + r_off);
+            g = ref_clamp8_asr8(yv + g_off);
+            b = ref_clamp8_asr8(yv + b_off);
+            d0[x] = (unsigned short) (((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3));
+            if (x + 1 < width) {
+                yv = full_range ? (((int) y0[x + 1] << 8) + 128) : (298 * ((int) y0[x + 1] - 16) + 128);
+                r = ref_clamp8_asr8(yv + r_off);
+                g = ref_clamp8_asr8(yv + g_off);
+                b = ref_clamp8_asr8(yv + b_off);
+                d0[x + 1] = (unsigned short) (((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3));
+            }
+            if (y1 != NULL) {
+                yv = full_range ? (((int) y1[x] << 8) + 128) : (298 * ((int) y1[x] - 16) + 128);
+                r = ref_clamp8_asr8(yv + r_off);
+                g = ref_clamp8_asr8(yv + g_off);
+                b = ref_clamp8_asr8(yv + b_off);
+                d1[x] = (unsigned short) (((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3));
+                if (x + 1 < width) {
+                    yv = full_range ? (((int) y1[x + 1] << 8) + 128) : (298 * ((int) y1[x + 1] - 16) + 128);
+                    r = ref_clamp8_asr8(yv + r_off);
+                    g = ref_clamp8_asr8(yv + g_off);
+                    b = ref_clamp8_asr8(yv + b_off);
+                    d1[x + 1] = (unsigned short) (((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3));
+                }
+            }
+        }
+    }
+}
+
 /* ---------------- Bit-exact kernel verification ---------------- */
 
 static int verify_vtable_bit_exact(const PositronAccelVTable *vt,
@@ -796,6 +857,281 @@ static int verify_vtable_bit_exact(const PositronAccelVTable *vt,
                             tag, off, step);
                     msg[sizeof(msg) - 1U] = '\0';
                     accel_set_err(msg);
+                    return 0;
+                }
+            }
+        }
+    }
+
+    /* 10. yuv420_to_rgb565 (odd & even sizes, unaligned Y/U/V, limited & full range) */
+    if (vt->yuv420_to_rgb565 != NULL) {
+        static const int dims[3][2] = { { 16, 8 }, { 11, 7 }, { 5, 3 } };
+        unsigned char *y_raw = (unsigned char *) malloc(512U);
+        unsigned char *u_raw = (unsigned char *) malloc(256U);
+        unsigned char *v_raw = (unsigned char *) malloc(256U);
+        unsigned short *dst_ref = (unsigned short *) malloc(512U * sizeof(unsigned short));
+        unsigned short *dst_opt = (unsigned short *) malloc(512U * sizeof(unsigned short));
+        int d_idx, fr, off, i;
+
+        if (y_raw == NULL || u_raw == NULL || v_raw == NULL ||
+                dst_ref == NULL || dst_opt == NULL) {
+            free(y_raw); free(u_raw); free(v_raw); free(dst_ref); free(dst_opt);
+            accel_set_err("OOM in yuv420_to_rgb565 test");
+            return 0;
+        }
+        for (i = 0; i < 512; ++i) {
+            y_raw[i] = (unsigned char) ((i * 53 + 11) & 0xFF);
+        }
+        for (i = 0; i < 256; ++i) {
+            u_raw[i] = (unsigned char) ((i * 97 + 29) & 0xFF);
+            v_raw[i] = (unsigned char) ((i * 193 + 7) & 0xFF);
+        }
+        for (d_idx = 0; d_idx < 3; ++d_idx) {
+            int w = dims[d_idx][0];
+            int h = dims[d_idx][1];
+            int ys = w + 3;
+            int cs = ((w + 1) >> 1) + 2;
+            int ds = w + 3;
+            for (fr = 0; fr <= 1; ++fr) {
+                for (off = 0; off < 4; ++off) {
+                    for (i = 0; i < 512; ++i) {
+                        dst_ref[i] = 0xA55AU;
+                        dst_opt[i] = 0xA55AU;
+                    }
+                    ref_yuv420_to_rgb565(dst_ref + off, ds,
+                            y_raw + off, ys, u_raw + off, cs, v_raw + off, cs,
+                            w, h, fr);
+                    vt->yuv420_to_rgb565(dst_opt + off, ds,
+                            y_raw + off, ys, u_raw + off, cs, v_raw + off, cs,
+                            w, h, fr);
+                    if (memcmp(dst_ref, dst_opt, 512U * sizeof(unsigned short)) != 0) {
+                        free(y_raw); free(u_raw); free(v_raw);
+                        free(dst_ref); free(dst_opt);
+                        _snprintf(msg, sizeof(msg) - 1U,
+                                "%s: yuv420_to_rgb565 mismatch %dx%d fr=%d off=%d",
+                                tag, w, h, fr, off);
+                        msg[sizeof(msg) - 1U] = '\0';
+                        accel_set_err(msg);
+                        return 0;
+                    }
+                }
+            }
+        }
+        free(y_raw); free(u_raw); free(v_raw);
+        free(dst_ref); free(dst_opt);
+    }
+
+    /* 11. media_dsp (FFmpeg ARMv6 integer + ARMv7 NEON d0-d15 decoder kernels) */
+    if (vt->media_dsp != NULL) {
+        const PositronAccelMediaDsp *md = vt->media_dsp;
+        if (md->struct_size != (unsigned int) sizeof(PositronAccelMediaDsp)) {
+            accel_set_err("media_dsp struct_size mismatch");
+            return 0;
+        }
+        /* 11a. add_pixels_clamped (8-byte aligned + unaligned offsets 0..3) */
+        if (md->add_pixels_clamped != NULL) {
+            short blk[64];
+            unsigned char dst_ref[128];
+            unsigned char dst_opt[128];
+            int off, i, j;
+            for (i = 0; i < 64; ++i) {
+                blk[i] = (short) (((i * 47) % 500) - 250);
+            }
+            for (off = 0; off < 4; ++off) {
+                int stride = (off == 0) ? 8 : 9;
+                for (i = 0; i < 128; ++i) {
+                    dst_ref[i] = (unsigned char) ((i * 29 + 17) & 0xFF);
+                    dst_opt[i] = dst_ref[i];
+                }
+                for (i = 0; i < 8; ++i) {
+                    for (j = 0; j < 8; ++j) {
+                        int v = (int) dst_ref[off + i * stride + j] + (int) blk[i * 8 + j];
+                        if (v < 0) v = 0;
+                        else if (v > 255) v = 255;
+                        dst_ref[off + i * stride + j] = (unsigned char) v;
+                    }
+                }
+                md->add_pixels_clamped(blk, dst_opt + off, stride);
+                if (memcmp(dst_ref, dst_opt, 128U) != 0) {
+                    _snprintf(msg, sizeof(msg) - 1U,
+                            "%s: add_pixels_clamped mismatch off=%d", tag, off);
+                    msg[sizeof(msg) - 1U] = '\0';
+                    accel_set_err(msg);
+                    return 0;
+                }
+            }
+        }
+        /* 11b. H.264 4x4 IDCT & DC Add bit-exact check */
+        if (md->h264_idct_add != NULL && md->h264_idct_dc_add != NULL) {
+            short blk_ref[16];
+            short blk_opt[16];
+            unsigned char dst_ref[32];
+            unsigned char dst_opt[32];
+            int i, j;
+            for (i = 0; i < 16; ++i) {
+                blk_ref[i] = (short) ((i == 0) ? 720 : ((i * 73 - 400) & 255) - 128);
+                blk_opt[i] = blk_ref[i];
+            }
+            for (i = 0; i < 32; ++i) {
+                dst_ref[i] = (unsigned char) ((i * 19 + 40) & 0xFF);
+                dst_opt[i] = dst_ref[i];
+            }
+            /* Reference H.264 4x4 inverse integer transform (ITU-T H.264 8.5.12) */
+            blk_ref[0] = (short) (blk_ref[0] + 32);
+            for (i = 0; i < 4; ++i) {
+                int z0 = blk_ref[i + 0] + blk_ref[i + 8];
+                int z1 = blk_ref[i + 0] - blk_ref[i + 8];
+                int z2 = (blk_ref[i + 4] >> 1) - blk_ref[i + 12];
+                int z3 = blk_ref[i + 4] + (blk_ref[i + 12] >> 1);
+                blk_ref[i + 0]  = (short) (z0 + z3);
+                blk_ref[i + 4]  = (short) (z1 + z2);
+                blk_ref[i + 8]  = (short) (z1 - z2);
+                blk_ref[i + 12] = (short) (z0 - z3);
+            }
+            for (i = 0; i < 4; ++i) {
+                int z0 = blk_ref[i * 4 + 0] + blk_ref[i * 4 + 2];
+                int z1 = blk_ref[i * 4 + 0] - blk_ref[i * 4 + 2];
+                int z2 = (blk_ref[i * 4 + 1] >> 1) - blk_ref[i * 4 + 3];
+                int z3 = blk_ref[i * 4 + 1] + (blk_ref[i * 4 + 3] >> 1);
+                int r[4];
+                r[0] = (z0 + z3) >> 6;
+                r[1] = (z1 + z2) >> 6;
+                r[2] = (z1 - z2) >> 6;
+                r[3] = (z0 - z3) >> 6;
+                for (j = 0; j < 4; ++j) {
+                    int v = (int) dst_ref[i * 8 + j] + r[j];
+                    if (v < 0) v = 0;
+                    else if (v > 255) v = 255;
+                    dst_ref[i * 8 + j] = (unsigned char) v;
+                }
+            }
+            md->h264_idct_add(dst_opt, blk_opt, 8);
+            if (memcmp(dst_ref, dst_opt, 32U) != 0) {
+                _snprintf(msg, sizeof(msg) - 1U, "%s: h264_idct_add mismatch", tag);
+                msg[sizeof(msg) - 1U] = '\0';
+                accel_set_err(msg);
+                return 0;
+            }
+            for (i = 0; i < 16; ++i) {
+                if (blk_opt[i] != 0) {
+                    accel_set_err("h264_idct_add did not clear block");
+                    return 0;
+                }
+            }
+        }
+        /* 11c. H.264 Chroma MC8 & MC4 across all 4 sub-pixel MV cases */
+        if (md->put_h264_chroma_mc8 != NULL && md->avg_h264_chroma_mc8 != NULL &&
+            md->put_h264_chroma_mc4 != NULL && md->avg_h264_chroma_mc4 != NULL) {
+            static const int mv[4][2] = { { 0, 0 }, { 5, 0 }, { 0, 6 }, { 3, 5 } };
+            unsigned char src[24 * 10];
+            unsigned char dst_ref[24 * 8];
+            unsigned char dst_opt[24 * 8];
+            int m, wmode, avg, r, c;
+            for (r = 0; r < 24 * 10; ++r) {
+                src[r] = (unsigned char) ((r * 41 + 19) & 0xFF);
+            }
+            for (m = 0; m < 4; ++m) {
+                int x = mv[m][0], y = mv[m][1];
+                int A = (8 - x) * (8 - y), B = x * (8 - y);
+                int C = (8 - x) * y, D = x * y;
+                for (wmode = 0; wmode < 2; ++wmode) {
+                    int bw = (wmode == 0) ? 8 : 4;
+                    int bh = (wmode == 0) ? 8 : 4;
+                    for (avg = 0; avg < 2; ++avg) {
+                        for (r = 0; r < 24 * 8; ++r) {
+                            dst_ref[r] = (unsigned char) ((r * 23 + 7) & 0xFF);
+                            dst_opt[r] = dst_ref[r];
+                        }
+                        for (r = 0; r < bh; ++r) {
+                            for (c = 0; c < bw; ++c) {
+                                unsigned int v = ((unsigned int) (
+                                        A * src[r * 24 + c + 1] +
+                                        B * src[r * 24 + c + 2] +
+                                        C * src[(r + 1) * 24 + c + 1] +
+                                        D * src[(r + 1) * 24 + c + 2] + 32)) >> 6;
+                                if (avg) {
+                                    v = ((unsigned int) dst_ref[r * 24 + c] + v + 1U) >> 1;
+                                }
+                                dst_ref[r * 24 + c] = (unsigned char) v;
+                            }
+                        }
+                        /* src+1 intentionally tests odd 1-byte alignment under CP15 A=1! */
+                        if (wmode == 0 && !avg) md->put_h264_chroma_mc8(dst_opt, src + 1, 24, bh, x, y);
+                        else if (wmode == 0 && avg) md->avg_h264_chroma_mc8(dst_opt, src + 1, 24, bh, x, y);
+                        else if (wmode == 1 && !avg) md->put_h264_chroma_mc4(dst_opt, src + 1, 24, bh, x, y);
+                        else md->avg_h264_chroma_mc4(dst_opt, src + 1, 24, bh, x, y);
+                        if (memcmp(dst_ref, dst_opt, 24U * 8U) != 0) {
+                            _snprintf(msg, sizeof(msg) - 1U,
+                                    "%s: h264_chroma_mc%d avg=%d mv=(%d,%d) mismatch",
+                                    tag, bw, avg, x, y);
+                            msg[sizeof(msg) - 1U] = '\0';
+                            accel_set_err(msg);
+                            return 0;
+                        }
+                    }
+                }
+            }
+        }
+        /* 11d. AAC-LC Float DSP kernels */
+        if (md->vector_fmul != NULL && md->vector_fmac_scalar != NULL &&
+            md->vector_fmul_scalar != NULL && md->vector_fmul_window != NULL &&
+            md->vector_fmul_add != NULL && md->vector_fmul_reverse != NULL &&
+            md->butterflies_float != NULL) {
+            float s0[16], s1[16], s2[16], win[32];
+            float out_ref[32], out_opt[32];
+            float v1_ref[16], v2_ref[16], v1_opt[16], v2_opt[16];
+            int i;
+            for (i = 0; i < 16; ++i) {
+                s0[i] = ((float) (i - 7)) * 0.25f;
+                s1[i] = ((float) (11 - i)) * 0.125f;
+                s2[i] = ((float) (i + 1)) * 0.5f;
+                v1_ref[i] = v1_opt[i] = s0[i];
+                v2_ref[i] = v2_opt[i] = s1[i];
+            }
+            for (i = 0; i < 32; ++i) {
+                win[i] = ((float) (i + 1)) * 0.03125f;
+            }
+            md->vector_fmul(out_opt, s0, s1, 16);
+            for (i = 0; i < 16; ++i) {
+                float d = out_opt[i] - (s0[i] * s1[i]);
+                if (d < -1e-4f || d > 1e-4f) { accel_set_err("vector_fmul mismatch"); return 0; }
+            }
+            md->vector_fmul_scalar(out_opt, s0, -1.5f, 16);
+            for (i = 0; i < 16; ++i) {
+                float d = out_opt[i] - (s0[i] * -1.5f);
+                if (d < -1e-4f || d > 1e-4f) { accel_set_err("vector_fmul_scalar mismatch"); return 0; }
+            }
+            md->vector_fmac_scalar(out_opt, s1, 2.0f, 16);
+            for (i = 0; i < 16; ++i) {
+                float d = out_opt[i] - (s0[i] * -1.5f + s1[i] * 2.0f);
+                if (d < -1e-4f || d > 1e-4f) { accel_set_err("vector_fmac_scalar mismatch"); return 0; }
+            }
+            md->vector_fmul_add(out_opt, s0, s1, s2, 16);
+            for (i = 0; i < 16; ++i) {
+                float d = out_opt[i] - (s0[i] * s1[i] + s2[i]);
+                if (d < -1e-4f || d > 1e-4f) { accel_set_err("vector_fmul_add mismatch"); return 0; }
+            }
+            md->vector_fmul_reverse(out_opt, s0, s1, 16);
+            for (i = 0; i < 16; ++i) {
+                float d = out_opt[i] - (s0[i] * s1[15 - i]);
+                if (d < -1e-4f || d > 1e-4f) { accel_set_err("vector_fmul_reverse mismatch"); return 0; }
+            }
+            for (i = 0; i < 16; ++i) {
+                int j = 15 - i;
+                out_ref[i] = s0[i] * win[16 + j] - s1[j] * win[i];
+                out_ref[16 + j] = s0[i] * win[i] + s1[j] * win[16 + j];
+            }
+            md->vector_fmul_window(out_opt, s0, s1, win, 16);
+            for (i = 0; i < 32; ++i) {
+                float d = out_opt[i] - out_ref[i];
+                if (d < -1e-4f || d > 1e-4f) { accel_set_err("vector_fmul_window mismatch"); return 0; }
+            }
+            md->butterflies_float(v1_opt, v2_opt, 16);
+            for (i = 0; i < 16; ++i) {
+                float d1 = v1_opt[i] - (v1_ref[i] + v2_ref[i]);
+                float d2 = v2_opt[i] - (v1_ref[i] - v2_ref[i]);
+                if (d1 < -1e-4f || d1 > 1e-4f || d2 < -1e-4f || d2 > 1e-4f) {
+                    accel_set_err("butterflies_float mismatch");
                     return 0;
                 }
             }
