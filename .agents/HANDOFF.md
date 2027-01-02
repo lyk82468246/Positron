@@ -6,7 +6,7 @@
 
 Positron 为 CE 5.0 / WM 5.0 / WM 6.x ARMV4I 提供十一个资源有界、稳定 C ABI 的公共 DLL 及独立消费者 positron.exe（单二进制 `5.00`、动态 `aygshell.dll`/纯 CE5 `CommandBar` 及免 `commdlg.dll` 选择器）。Runtime 具备元数据/app 引用、开发目录/只读资源及受限开发存储，JSON 提供严格解析/标量编码；产品语义属于 DLL，test_host 只拥有 fixture/接线/断言。旧 ABI 与 v1–v4 表保留，EXE 主库 v5–v9 引入安装、更新登记、`app_preferences_ui`（SIP 开关）、`app_preferences_viewport`（网页视口倍率）与 `app_preferences_instance`（默认单实例、可选多实例）；目录空资源、SQL 队列与 SDK 已过自动门，Notes Debug 人工基本通过。
 
-Media 既有解码/守卫与旧时钟基线保持；Stage M0–M4B（ABI 1.6、P4 FFmpeg ARMv6/ARMv7 `d0–d15` NEON 汇编、`positron_http` Range/206、`app_media_source`、`positron.exe` 懒加载 `positron_media.dll` + 内置播放器、Runtime API v4 `media.playback` + `app_runtime_media` + SDK v4、`TEST 1403–1406/1408`）已过 Win32 61/61、CeGCC 双反汇编门与 ARMV4I 构建/PE 门，待 ARMV4I 设备门（下一步 M4C HTML5 `<audio>`/`<video>`）。Fragment CSS 坐标与 DB 契约验收有效；既有 EXE 人工门仍为 About 章节位置、Debug 构建时间和 Release CAB 安装版本。
+Media 既有解码/守卫与旧时钟基线保持；Stage M0–M4C（ABI 1.6、P4 FFmpeg ARMv6/ARMv7 `d0–d15` NEON 汇编、`positron_http` Range/206、`app_media_source`、`positron.exe` 懒加载 `positron_media.dll` + 内置播放器、Runtime API v4 `media.playback` + `app_runtime_media` + SDK v4、有界 HTML5 `<audio>`/`<video>` Core/Browser/`app_page_media`、`TEST 1403–1408`）已过 Win32 62/62、CeGCC 双反汇编门与 ARMV4I 构建/PE 门，待 ARMV4I 设备门（下一步 M5 CAB 打包与 FFmpeg 合规审计）。Fragment CSS 坐标与 DB 契约验收有效；既有 EXE 人工门仍为 About 章节位置、Debug 构建时间和 Release CAB 安装版本。
 
 用户已确认 WinWorld 菜单展开/收起、SVG 与作者按钮外观正常；性能修正后的实际展开/收起不超过约 2 秒，期间地址栏与菜单可响应。不要恢复旧的“按钮无响应/图标仍损坏”假设；Release 点按耗时对照仍未完成，不把 Debug 体验扩大为全部设备的保证。
 
@@ -195,7 +195,7 @@ Debug 增量时间头由 `build.bat` 调 `write_build_time.ps1 -IfDirty` 刷新�
 
 ### Media 既有短媒体与 MP4 边界已验收
 
-ABI 1.6 兼容既有 1.3–1.5 合同，调用与范围见 [Media README](../positron_media/README.md)、[能力矩阵](../docs/CAPABILITIES.md)；夹具见 [媒体夹具](../test_host/fixtures/media/README.md)。MP4 H.264/AAC 严格错误检测与既有双配置 25/25 验收保持。Stage M0–M4B（流式 AVIO/WaveOut 主时钟/RGB565/A-V 同步、FFmpeg ARMv6+ARMv7 `d0–d15` NEON 汇编、`positron_http` Range/206、`app_media_*`、Runtime v4 `media.playback` 与 `TEST 1403–1406/1408`）已过 Win32 61/61、CeGCC 双反汇编门与 ARMV4I 构建/PE 门，待真机/WM6 设备门；M4C–M5 见 [ROADMAP](ROADMAP.md)。
+ABI 1.6 兼容既有 1.3–1.5 合同，调用与范围见 [Media README](../positron_media/README.md)、[能力矩阵](../docs/CAPABILITIES.md)；夹具见 [媒体夹具](../test_host/fixtures/media/README.md)。MP4 H.264/AAC 严格错误检测与既有双配置 25/25 验收保持。Stage M0–M4C（流式 AVIO/WaveOut 主时钟/RGB565/A-V 同步、FFmpeg ARMv6+ARMv7 `d0–d15` NEON 汇编、`positron_http` Range/206、`app_media_*`、Runtime v4 `media.playback`、HTML5 `<audio>`/`<video>` Core/Browser/`app_page_media` 与 `TEST 1403–1408`）已过 Win32 62/62、CeGCC 双反汇编门与 ARMV4I 构建/PE 门，待真机/WM6 设备门；M5 见 [ROADMAP](ROADMAP.md)。
 
 ### Core Fragment DPI 已验收与应用人工门
 

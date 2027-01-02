@@ -199,6 +199,8 @@ extern BOOL test1402_page_input_override_contract(void);
 extern const char *test1402_page_input_override_last_error(void);
 extern BOOL test1406_http_range_contract(void);
 extern const char *test1406_http_range_last_error(void);
+extern BOOL test1407_html_media_contract(void);
+extern const char *test1407_html_media_last_error(void);
 extern BOOL test1408_runtime_v4_media_contract(void);
 extern const char *test1408_runtime_v4_media_last_error(void);
 extern const char *test1399_browser_service_v2_last_error(void);
@@ -118861,6 +118863,11 @@ static int run_configured_tests(const unsigned char *selected,
             ok = test1406_http_range_contract();
             if (ok) { show_info(L"TEST 1406 OK", "HTTP Range/206 contract, fail-closed bounds, and Media streaming integration passed."); }
             else { show_error(L"TEST 1406 FAIL", test1406_http_range_last_error()); }
+            break;
+        case 1407:
+            ok = test1407_html_media_contract();
+            if (ok) { show_info(L"TEST 1407 OK", "HTML5 <audio>/<video> Core layout/enumeration and Browser HTMLMediaElement bridge passed."); }
+            else { show_error(L"TEST 1407 FAIL", test1407_html_media_last_error()); }
             break;
         case 1408:
             ok = test1408_runtime_v4_media_contract();

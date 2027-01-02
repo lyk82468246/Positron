@@ -252,6 +252,7 @@ int AppScript_DispatchInvalidEvent(AppScriptContext *context, int x, int y,
 void AppScript_ResetNativeButtonState(AppScriptContext *context);
 
 HANDLE AppScript_Document(AppScriptContext *context);
+HANDLE AppScript_Session(AppScriptContext *context);
 const char *AppScript_DocumentUrl(AppScriptContext *context);
 int AppScript_QueueNavigation(AppScriptContext *context,
         const PBrowserScriptNavigationInfo *info);

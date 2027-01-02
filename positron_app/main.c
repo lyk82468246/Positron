@@ -41,6 +41,7 @@
 #include "app_downloads.h"
 #include "app_media_loader.h"
 #include "app_media_player.h"
+#include "app_page_media.h"
 #include "app_settings_services.h"
 #include "app_host.h"
 #include "app_tabs.h"
@@ -63,6 +64,7 @@
 
 static PositronAccelMode g_startup_accel_mode = POSITRON_ACCEL_MODE_AUTO;
 static AppMediaPlayer *g_media_player = NULL;
+static AppPageMedia *g_page_media = NULL;
 static char g_startup_play_target[APP_HOST_URL_MAX];
 
 #ifndef WS_EX_CONTROLPARENT
@@ -1687,6 +1689,9 @@ static int app_scroll_to_position(HWND hwnd, int target_x, int target_y)
     if (g_controls != NULL) {
         AppControls_RepositionForScroll(g_controls, g_document, g_scroll_x,
                 g_scroll_y);
+    }
+    if (g_page_media != NULL) {
+        AppPageMedia_RepositionForScroll(g_page_media, g_scroll_x, g_scroll_y);
     }
 #ifdef _DEBUG
     if (scroll_result == ERROR || g_scroll_paint_probe) {
@@ -4793,6 +4798,9 @@ static int app_load_local_page(HWND hwnd, const char *url, int history_mode,
     }
     if (g_controls != NULL) {
         AppControls_ClearPage(g_controls);
+    }
+    if (g_page_media != NULL) {
+        AppPageMedia_ClearPage(g_page_media);
     }
     if (AppHostContext_ReplacePage(&g_app, new_document, new_stylesheet,
             new_page_kind, url) != 0) {
@@ -8083,6 +8091,9 @@ static int app_navigation_advance(HWND hwnd, AppNavigationRequest *request)
         if (g_controls != NULL) {
             AppControls_ClearPage(g_controls);
         }
+        if (g_page_media != NULL) {
+            AppPageMedia_ClearPage(g_page_media);
+        }
         if (AppHostContext_ReplacePageWithScript(&g_app,
                 request->document_candidate, request->stylesheet_candidate,
                 request->script_candidate, 0, request->url) != 0) {
@@ -8121,6 +8132,10 @@ static int app_navigation_advance(HWND hwnd, AppNavigationRequest *request)
         if (g_controls != NULL) {
             (void) AppControls_Rebuild(g_controls, g_document, g_script,
                     g_scroll_x, g_scroll_y);
+        }
+        if (g_page_media != NULL) {
+            AppPageMedia_Rebuild(g_page_media, g_document, g_current_url,
+                    AppScript_Session(g_script), g_scroll_x, g_scroll_y);
         }
         app_update_history_buttons();
         if (request->method == PCORE_FORM_METHOD_GET &&
@@ -11928,6 +11943,7 @@ static LRESULT CALLBACK app_window_proc(HWND hwnd, UINT message,
         {
             int slot;
             AppMediaPlayer_HandleHibernate(g_media_player);
+            AppPageMedia_HandleHibernate(g_page_media);
             PHttp_TrimCaches();
             PCore_TrimCaches();
             if (!g_tabs_closing) {
@@ -12316,6 +12332,10 @@ static LRESULT CALLBACK app_window_proc(HWND hwnd, UINT message,
         return 0;
     case WM_DESTROY:
         app_media_close_active();
+        if (g_page_media != NULL) {
+            AppPageMedia_Destroy(g_page_media);
+            g_page_media = NULL;
+        }
         AppMediaLoader_Shutdown();
         /* Navigation has already drained before WM_DESTROY.  The private
          * host context is the single owner of the remaining page, history,
@@ -15026,6 +15046,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous,
         app_abort_startup(hwnd);
         return 1;
     }
+    g_page_media = AppPageMedia_Create(g_page_window, g_instance);
     app_bind_controls(g_controls);
     app_apply_sip_preferences();
     app_reposition_controls(hwnd);

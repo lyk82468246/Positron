@@ -2769,6 +2769,12 @@ static struct box *pcore_make_float_wrapper(dom_node *child,
         if (cbox != NULL) {
             cbox->type = BOX_BLOCK;
         }
+    } else if (pcore_node_name_is(child, "video") ||
+            pcore_node_name_is(child, "audio")) {
+        cbox = pcore_box_new(BOX_BLOCK, cs, ctx);
+        if (cbox != NULL) {
+            pcore_box_attach_dom_node(cbox, child);
+        }
     } else if (d == CSS_DISPLAY_TABLE || d == CSS_DISPLAY_INLINE_TABLE) {
         cbox = pcore_construct_table(child, cs, ctx, stats);
     } else if (d == CSS_DISPLAY_FLEX || d == CSS_DISPLAY_INLINE_FLEX ||
@@ -2896,6 +2902,14 @@ static void pcore_construct_inline(dom_node *node, css_computed_style *style,
                             }
                             pcore_box_add_child(cont, svgb);
                         }
+                    } else if (pcore_node_name_is(child, "video") ||
+                            pcore_node_name_is(child, "audio")) {
+                        struct box *mbox = pcore_box_new(BOX_INLINE_BLOCK,
+                                cs, ctx);
+                        if (mbox != NULL) {
+                            pcore_box_attach_dom_node(mbox, child);
+                            pcore_box_add_child(cont, mbox);
+                        }
                     } else if (pcore_is_positioned_inline(cs, d)) {
                         struct box *ib = pcore_construct_block(child, cs, 0,
                                 ctx, stats);
@@ -3015,6 +3029,8 @@ static void pcore_construct_block_children(dom_node *parent_node,
                     if (pcore_is_display_contents(cs) && gadget_type == 0 &&
                             !pcore_node_name_is(child, "img") &&
                             !pcore_node_name_is(child, "svg") &&
+                            !pcore_node_name_is(child, "video") &&
+                            !pcore_node_name_is(child, "audio") &&
                             !pcore_node_name_is(child, "br") &&
                             contents_depth < 8) {
                         pcore_construct_block_children(child, box,
@@ -3129,6 +3145,27 @@ static void pcore_construct_block_children(dom_node *parent_node,
                                     pcore_box_add_child(box, inline_cont);
                                 }
                                 pcore_box_add_child(inline_cont, svgb);
+                            }
+                        }
+                    } else if (pcore_node_name_is(child, "video") ||
+                            pcore_node_name_is(child, "audio")) {
+                        int as_block = (d == CSS_DISPLAY_BLOCK ||
+                                pcore_is_out_of_flow_positioned(cs));
+                        struct box *mbox = pcore_box_new(
+                                as_block ? BOX_BLOCK : BOX_INLINE_BLOCK,
+                                cs, ctx);
+                        if (mbox != NULL) {
+                            pcore_box_attach_dom_node(mbox, child);
+                            if (as_block) {
+                                inline_cont = NULL;
+                                pcore_box_add_child(box, mbox);
+                            } else {
+                                if (inline_cont == NULL) {
+                                    inline_cont = pcore_box_new(
+                                            BOX_INLINE_CONTAINER, NULL, ctx);
+                                    pcore_box_add_child(box, inline_cont);
+                                }
+                                pcore_box_add_child(inline_cont, mbox);
                             }
                         }
                     } else if (pcore_is_positioned_inline(cs, d)) {
@@ -18273,4 +18310,286 @@ PCORE_API int PCore_PaintDocumentWithModal(HANDLE hDoc, HDC hdc,
         RestoreDC(hdc, saved_dc);
     }
     return status;
+}
+
+static int pcore_media_copy_attr_buf(dom_node *node, const char *attr,
+        char *dst, size_t cap)
+{
+    dom_string *name = NULL;
+    dom_string *val = NULL;
+    int present = 0;
+
+    if (dst != NULL && cap > 0) {
+        dst[0] = '\0';
+    }
+    if (node == NULL || attr == NULL || dst == NULL || cap <= 1) {
+        return 0;
+    }
+    if (dom_string_create((const uint8_t *) attr, strlen(attr), &name) != DOM_NO_ERR ||
+            name == NULL) {
+        return 0;
+    }
+    if (dom_element_get_attribute(node, name, &val) == DOM_NO_ERR && val != NULL) {
+        const char *data = dom_string_data(val);
+        size_t len = dom_string_byte_length(val);
+        present = 1;
+        if (len >= cap) {
+            len = cap - 1;
+        }
+        if (len > 0 && data != NULL) {
+            memcpy(dst, data, len);
+        }
+        dst[len] = '\0';
+        dom_string_unref(val);
+    }
+    dom_string_unref(name);
+    return present;
+}
+
+static struct box *pcore_media_find_box_for_node(struct box *root, dom_node *target)
+{
+    struct box *child;
+    struct box *found;
+
+    if (root == NULL || target == NULL) {
+        return NULL;
+    }
+    if (root->node == target) {
+        return root;
+    }
+    for (child = root->children; child != NULL; child = child->next) {
+        found = pcore_media_find_box_for_node(child, target);
+        if (found != NULL) {
+            return found;
+        }
+    }
+    if (root->float_children != NULL) {
+        for (child = root->float_children; child != NULL; child = child->next_float) {
+            found = pcore_media_find_box_for_node(child, target);
+            if (found != NULL) {
+                return found;
+            }
+        }
+    }
+    return NULL;
+}
+
+static void pcore_media_collect_nodes(dom_node *node, dom_node **out_nodes,
+        unsigned int *out_count, unsigned int depth)
+{
+    dom_node_type ntype;
+    dom_node *child;
+    dom_node *next;
+
+    if (node == NULL || *out_count >= PCORE_MEDIA_ELEMENT_MAX || depth > 64) {
+        return;
+    }
+    if (dom_node_get_node_type(node, &ntype) != DOM_NO_ERR) {
+        return;
+    }
+    if (ntype == DOM_ELEMENT_NODE) {
+        if (pcore_node_name_is(node, "video") || pcore_node_name_is(node, "audio")) {
+            dom_node_ref(node);
+            out_nodes[(*out_count)++] = node;
+            return; /* Do not descend into nested fallback media */
+        }
+    }
+    child = NULL;
+    if (dom_node_get_first_child(node, &child) != DOM_NO_ERR) {
+        return;
+    }
+    while (child != NULL && *out_count < PCORE_MEDIA_ELEMENT_MAX) {
+        pcore_media_collect_nodes(child, out_nodes, out_count, depth + 1);
+        next = NULL;
+        if (dom_node_get_next_sibling(child, &next) != DOM_NO_ERR) {
+            next = NULL;
+        }
+        dom_node_unref(child);
+        child = next;
+    }
+    if (child != NULL) {
+        dom_node_unref(child);
+    }
+}
+
+static void pcore_media_fill_info(pcore_render *st, dom_node *node,
+        PCoreMediaElementInfo *out)
+{
+    struct box *mbox;
+    char preload_val[32];
+    int ax;
+    int ay;
+
+    memset(out, 0, sizeof(*out));
+    out->size = sizeof(*out);
+    out->version = PCORE_MEDIA_ELEMENT_VERSION;
+    out->kind = pcore_node_name_is(node, "video") ?
+            PCORE_MEDIA_KIND_VIDEO : PCORE_MEDIA_KIND_AUDIO;
+    if (pcore_node_has_attr(node, "controls")) {
+        out->flags |= PCORE_MEDIA_FLAG_CONTROLS;
+    }
+    if (pcore_node_has_attr(node, "autoplay")) {
+        out->flags |= PCORE_MEDIA_FLAG_AUTOPLAY;
+    }
+    if (pcore_node_has_attr(node, "loop")) {
+        out->flags |= PCORE_MEDIA_FLAG_LOOP;
+    }
+    if (pcore_node_has_attr(node, "muted")) {
+        out->flags |= PCORE_MEDIA_FLAG_MUTED;
+    }
+    if (pcore_media_copy_attr_buf(node, "preload", preload_val, sizeof(preload_val)) &&
+            _stricmp(preload_val, "none") == 0) {
+        out->flags |= PCORE_MEDIA_FLAG_PRELOAD_NONE;
+    }
+    (void)pcore_media_copy_attr_buf(node, "id", out->id, sizeof(out->id));
+    (void)pcore_media_copy_attr_buf(node, "src", out->src, sizeof(out->src));
+    if (out->kind == PCORE_MEDIA_KIND_VIDEO) {
+        (void)pcore_media_copy_attr_buf(node, "poster", out->poster, sizeof(out->poster));
+    }
+    /* If direct src is empty, pick first direct child <source src="...">. */
+    if (out->src[0] == '\0') {
+        dom_node *child = NULL;
+        dom_node *next = NULL;
+        int checked = 0;
+        if (dom_node_get_first_child(node, &child) == DOM_NO_ERR) {
+            while (child != NULL && checked < 16) {
+                dom_node_type ct = 0;
+                if (dom_node_get_node_type(child, &ct) == DOM_NO_ERR &&
+                        ct == DOM_ELEMENT_NODE &&
+                        pcore_node_name_is(child, "source")) {
+                    checked++;
+                    if (pcore_media_copy_attr_buf(child, "src", out->src, sizeof(out->src)) &&
+                            out->src[0] != '\0') {
+                        (void)pcore_media_copy_attr_buf(child, "type",
+                                out->mime_type, sizeof(out->mime_type));
+                        dom_node_unref(child);
+                        break;
+                    }
+                }
+                next = NULL;
+                if (dom_node_get_next_sibling(child, &next) != DOM_NO_ERR) {
+                    next = NULL;
+                }
+                dom_node_unref(child);
+                child = next;
+            }
+            if (child != NULL && out->src[0] == '\0') {
+                dom_node_unref(child);
+            }
+        }
+    }
+    if (st != NULL && st->root_box != NULL) {
+        mbox = pcore_media_find_box_for_node(st->root_box, node);
+        if (mbox != NULL && !pcore_box_is_visually_hidden(mbox)) {
+            ax = 0;
+            ay = 0;
+            box_coords(mbox, &ax, &ay);
+            out->x = ax;
+            out->y = ay;
+            out->w = mbox->width;
+            out->h = mbox->height;
+        }
+    }
+}
+
+PCORE_API unsigned int PCore_MediaElementCount(HANDLE hDoc)
+{
+    dom_document *doc;
+    dom_element *root;
+    dom_node *nodes[PCORE_MEDIA_ELEMENT_MAX];
+    unsigned int count;
+    unsigned int i;
+
+    doc = (dom_document *) hDoc;
+    if (doc == NULL) {
+        return 0;
+    }
+    root = NULL;
+    if (dom_document_get_document_element(doc, &root) != DOM_NO_ERR || root == NULL) {
+        return 0;
+    }
+    count = 0;
+    pcore_media_collect_nodes((dom_node *) root, nodes, &count, 0);
+    for (i = 0; i < count; i++) {
+        dom_node_unref(nodes[i]);
+    }
+    dom_node_unref(root);
+    return count;
+}
+
+PCORE_API int PCore_MediaElementInfo(HANDLE hDoc, unsigned int index,
+        PCoreMediaElementInfo *out_info)
+{
+    dom_document *doc;
+    pcore_render *st;
+    dom_element *root;
+    dom_node *nodes[PCORE_MEDIA_ELEMENT_MAX];
+    unsigned int count;
+    unsigned int i;
+    int rc;
+
+    doc = (dom_document *) hDoc;
+    if (doc == NULL || out_info == NULL ||
+            out_info->size != sizeof(*out_info) ||
+            out_info->version != PCORE_MEDIA_ELEMENT_VERSION) {
+        return 1;
+    }
+    root = NULL;
+    if (dom_document_get_document_element(doc, &root) != DOM_NO_ERR || root == NULL) {
+        return 1;
+    }
+    count = 0;
+    pcore_media_collect_nodes((dom_node *) root, nodes, &count, 0);
+    rc = 1;
+    if (index < count) {
+        st = pcore_get_render(doc);
+        pcore_media_fill_info(st, nodes[index], out_info);
+        rc = 0;
+    }
+    for (i = 0; i < count; i++) {
+        dom_node_unref(nodes[i]);
+    }
+    dom_node_unref(root);
+    return rc;
+}
+
+PCORE_API int PCore_MediaElementInfoById(HANDLE hDoc, const char *element_id,
+        PCoreMediaElementInfo *out_info)
+{
+    dom_document *doc;
+    pcore_render *st;
+    dom_element *root;
+    dom_node *nodes[PCORE_MEDIA_ELEMENT_MAX];
+    unsigned int count;
+    unsigned int i;
+    char id_buf[128];
+    int rc;
+
+    doc = (dom_document *) hDoc;
+    if (doc == NULL || element_id == NULL || element_id[0] == '\0' ||
+            out_info == NULL || out_info->size != sizeof(*out_info) ||
+            out_info->version != PCORE_MEDIA_ELEMENT_VERSION) {
+        return 1;
+    }
+    root = NULL;
+    if (dom_document_get_document_element(doc, &root) != DOM_NO_ERR || root == NULL) {
+        return 1;
+    }
+    count = 0;
+    pcore_media_collect_nodes((dom_node *) root, nodes, &count, 0);
+    rc = 1;
+    st = pcore_get_render(doc);
+    for (i = 0; i < count; i++) {
+        if (pcore_media_copy_attr_buf(nodes[i], "id", id_buf, sizeof(id_buf)) &&
+                strcmp(id_buf, element_id) == 0) {
+            pcore_media_fill_info(st, nodes[i], out_info);
+            rc = 0;
+            break;
+        }
+    }
+    for (i = 0; i < count; i++) {
+        dom_node_unref(nodes[i]);
+    }
+    dom_node_unref(root);
+    return rc;
 }

@@ -210,6 +210,8 @@
 		<File RelativePath=".\app_media_loader.h" />
 		<File RelativePath=".\app_media_player.c" />
 		<File RelativePath=".\app_media_player.h" />
+		<File RelativePath=".\app_page_media.c" />
+		<File RelativePath=".\app_page_media.h" />
 		<File RelativePath=".\app_cookie_debug.c" />
 		<File RelativePath=".\app_cookie_debug.h" />
 		<File RelativePath=".\app_download_record.h" />

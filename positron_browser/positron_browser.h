@@ -3719,6 +3719,51 @@ PBROWSER_API unsigned long PBrowser_ScriptSessionPeakMemoryUsed(
         HANDLE hSession);
 PBROWSER_API unsigned long PBrowser_ScriptSessionMemoryLimit(HANDLE hSession);
 
+/* Bounded HTML5 <audio>/<video> (HTMLMediaElement) script bridge.
+ * Registration is additive and uses one native slot only when explicitly
+ * registered; unregistered sessions incur zero native-slot or bootstrap cost.
+ * All callbacks run synchronously on the session owner thread. */
+#define PBROWSER_MEDIA_CALLBACKS_VERSION 1U
+
+typedef struct PBrowserMediaState {
+    unsigned int size;
+    unsigned int version;
+    int paused;           /* 1 paused, 0 playing */
+    int ended;            /* 1 ended, 0 otherwise */
+    int muted;            /* 1 muted, 0 otherwise */
+    int ready_state;      /* 0..4 (HAVE_NOTHING..HAVE_ENOUGH_DATA) */
+    int network_state;    /* 0..3 (NETWORK_EMPTY..NETWORK_NO_SOURCE) */
+    int video_width;
+    int video_height;
+    double volume;        /* 0.0..1.0 */
+    double current_time;  /* seconds */
+    double duration;      /* seconds, < 0 for NaN/unknown */
+    char current_src[2048];
+} PBrowserMediaState;
+
+typedef struct PBrowserScriptMediaCallbacks {
+    unsigned int size;
+    unsigned int version;
+    void *pw;
+    /* op: "play", "pause", "load", "seek", "setVolume", "setMuted", "setSrc".
+     * Return 0 on accepted, non-zero on fail-closed error. */
+    int (*command)(void *pw, const char *element_id, const char *op,
+            const char *str_arg, double num_arg);
+    /* Return 0 on success (populating out_state), non-zero when unavailable. */
+    int (*get_state)(void *pw, const char *element_id,
+            PBrowserMediaState *out_state);
+    /* Optional; return 0="", 1="maybe", 2="probably". NULL uses honest built-in table. */
+    int (*can_play_type)(void *pw, const char *mime_type);
+} PBrowserScriptMediaCallbacks;
+
+PBROWSER_API int PBrowser_ScriptSessionRegisterMediaCallbacks(
+        HANDLE hSession, const PBrowserScriptMediaCallbacks *callbacks);
+/* Dispatch an allowlisted HTML5 media event (loadstart, loadedmetadata,
+ * canplay, play, playing, pause, seeking, seeked, timeupdate, ended, error)
+ * to the element identified by `element_id`. */
+PBROWSER_API int PBrowser_ScriptSessionDispatchMediaEvent(
+        HANDLE hSession, const char *element_id, const char *event_type);
+
 /* Borrowed compatibility handle for consumers that still use read-only
  * positron_script diagnostics during this migration. The returned HANDLE is
  * owned by the browser session; callers must never pass it to PScript_Destroy

@@ -387,6 +387,7 @@
 			<File RelativePath=".\runtime_v2_and_budgets_tests.c"></File>
 			<File RelativePath=".\runtime_v3_launch_mode_tests.c"></File>
 			<File RelativePath=".\runtime_v4_media_tests.c"></File>
+			<File RelativePath=".\html_media_tests.c"></File>
 			<File RelativePath=".\http_stream_tests.c"></File>
 			<File RelativePath=".\http_stream_request_tests.c"></File>
 			<File RelativePath=".\http_range_tests.c"></File>

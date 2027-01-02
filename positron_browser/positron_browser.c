@@ -6,6 +6,7 @@
  */
 
 #include <windows.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -8936,6 +8937,13 @@ typedef struct p_browser_script_dom_relation_binding {
     PBrowserScriptDomRelationCallbacks callbacks;
 } p_browser_script_dom_relation_binding;
 
+typedef struct p_browser_script_media_binding {
+    PBrowserScriptMediaCallbacks callbacks;
+    int js_installed;
+} p_browser_script_media_binding;
+
+static int p_browser_install_media_js(struct p_browser_script_session *session);
+
 typedef struct p_browser_script_dom_query_binding {
     PBrowserDomQueryCallbacks callbacks;
 } p_browser_script_dom_query_binding;
@@ -9202,6 +9210,7 @@ typedef struct p_browser_script_session {
     p_browser_script_focus_request_binding *focus_request;
     p_browser_script_dom_relation_binding *dom_relation;
     p_browser_script_dom_query_binding *dom_query;
+    p_browser_script_media_binding *media_element;
     p_browser_script_dom_child_ids_binding *dom_child_ids;
     p_browser_script_dom_write_binding *dom_write;
     p_browser_script_dom_mutation_binding *dom_mutation;
@@ -9552,6 +9561,9 @@ static int p_browser_bootstrap_advance(p_browser_script_session *session)
     } else if (info->next_stage == info->stage_slots) {
         session->bootstrap_ready = 1;
         info->state = PBROWSER_BOOTSTRAP_COMPLETE;
+        if (session->media_element != NULL && !session->media_element->js_installed) {
+            (void) p_browser_install_media_js(session);
+        }
         p_browser_script_bootstrap_timing_end((HANDLE) session, result);
     }
     session->bootstrap_busy = 0;
@@ -12878,6 +12890,7 @@ PBROWSER_API HANDLE PBrowser_ScriptSessionCreateEx(unsigned long budget_ms,
     session->focus_request = NULL;
     session->dom_relation = NULL;
     session->dom_query = NULL;
+    session->media_element = NULL;
     session->dom_child_ids = NULL;
     session->dom_write = NULL;
     session->dom_mutation = NULL;
@@ -12975,6 +12988,12 @@ PBROWSER_API void PBrowser_ScriptSessionDestroy(HANDLE hSession)
                 "__pcoreQuerySimple", -1);
         free(session->dom_query);
         session->dom_query = NULL;
+    }
+    if (session->media_element != NULL) {
+        PScript_UnregisterGlobalJsonFunction(session->runtime,
+                "__pcoreMedia", -1);
+        free(session->media_element);
+        session->media_element = NULL;
     }
     if (session->dom_child_ids != NULL) {
         PScript_UnregisterGlobalJsonFunction(session->runtime,
@@ -20537,4 +20556,325 @@ PBROWSER_API int PBrowser_SaveBootstrapCache(const char *path_utf8)
     }
     return PScript_SaveStaticCache(path_utf8, sources, (int) count) ==
             PSCRIPT_OK ? PBROWSER_OK : PBROWSER_ERROR_STATE;
+}
+
+/* ---- Bounded HTML5 <audio>/<video> (HTMLMediaElement) bridge ---------- */
+
+static const char P_BROWSER_MEDIA_ELEMENT_JS[] =
+    "(function(g){var P=g.__pcorePElement;if(!P||!P.prototype||P.prototype.__pmediaInstalled){return;}"
+    "P.prototype.__pmediaInstalled=true;"
+    "function isM(e){var t=e&&e.tagName?String(e.tagName).toUpperCase():'';return t==='AUDIO'||t==='VIDEO';}"
+    "function callM(e,op,s,n){if(typeof g.__pcoreMedia!=='function'||!isM(e)||!e.__id){return null;}"
+    "return g.__pcoreMedia({id:String(e.__id),op:op,s:s===undefined?'':String(s),n:n===undefined?0:Number(n)});}"
+    "function st(e){var r=callM(e,'getState','',0);return r&&typeof r==='object'?r:"
+    "{paused:true,ended:false,muted:false,readyState:0,networkState:0,videoWidth:0,videoHeight:0,volume:1,currentTime:0,duration:-1,currentSrc:''};}"
+    "function mkP(ok){var p={then:function(res,rej){if(ok){if(typeof res==='function'){res();}}else if(typeof rej==='function'){rej(new Error('media play failed'));}return p;},"
+    "'catch':function(rej){if(!ok&&typeof rej==='function'){rej(new Error('media play failed'));}return p;}};return p;}"
+    "P.prototype.play=function(){if(!isM(this)){return undefined;}var r=callM(this,'play','',0);return mkP(!!(r&&r.ok));};"
+    "P.prototype.pause=function(){if(isM(this)){callM(this,'pause','',0);}};"
+    "P.prototype.load=function(){if(isM(this)){callM(this,'load','',0);}};"
+    "P.prototype.canPlayType=function(m){if(!isM(this)){return '';}var r=typeof g.__pcoreMedia==='function'?g.__pcoreMedia({id:'',op:'canPlayType',s:String(m||''),n:0}):null;return r&&typeof r.v==='string'?r.v:'';};"
+    "function ro(name,fn){Object.defineProperty(P.prototype,name,{configurable:true,get:function(){return isM(this)?fn(this):undefined;}});}"
+    "ro('paused',function(e){return !!st(e).paused;});"
+    "ro('ended',function(e){return !!st(e).ended;});"
+    "ro('readyState',function(e){return st(e).readyState|0;});"
+    "ro('networkState',function(e){return st(e).networkState|0;});"
+    "ro('videoWidth',function(e){return st(e).videoWidth|0;});"
+    "ro('videoHeight',function(e){return st(e).videoHeight|0;});"
+    "ro('currentSrc',function(e){return String(st(e).currentSrc||'');});"
+    "ro('duration',function(e){var d=Number(st(e).duration);return d<0?NaN:d;});"
+    "Object.defineProperty(P.prototype,'currentTime',{configurable:true,"
+    "get:function(){return isM(this)?Number(st(this).currentTime)||0:undefined;},"
+    "set:function(v){if(isM(this)){var n=Number(v);if(isFinite(n)&&n>=0){callM(this,'seek','',n);}}}});"
+    "Object.defineProperty(P.prototype,'volume',{configurable:true,"
+    "get:function(){return isM(this)?Number(st(this).volume):undefined;},"
+    "set:function(v){if(isM(this)){var n=Number(v);if(isFinite(n)){if(n<0)n=0;if(n>1)n=1;callM(this,'setVolume','',n);}}}});"
+    "Object.defineProperty(P.prototype,'muted',{configurable:true,"
+    "get:function(){return isM(this)?!!st(this).muted:undefined;},"
+    "set:function(v){if(isM(this)){callM(this,'setMuted','',v?1:0);}}});"
+    "['controls','loop','autoplay'].forEach(function(a){Object.defineProperty(P.prototype,a,{configurable:true,"
+    "get:function(){return isM(this)?this.hasAttribute(a):undefined;},"
+    "set:function(v){if(isM(this)){if(v){this.setAttribute(a,'');}else{this.removeAttribute(a);}}}});});"
+    "var oldSrc=Object.getOwnPropertyDescriptor(P.prototype,'src');"
+    "Object.defineProperty(P.prototype,'src',{configurable:true,"
+    "get:function(){if(isM(this)){return this.getAttribute('src')||'';}return oldSrc&&oldSrc.get?oldSrc.get.call(this):this.getAttribute('src')||'';},"
+    "set:function(v){var s=String(v===null||v===undefined?'':v);if(isM(this)){this.setAttribute('src',s);callM(this,'setSrc',s,0);return;}"
+    "if(oldSrc&&oldSrc.set){oldSrc.set.call(this,s);}else{this.setAttribute('src',s);}}});"
+    "})(this);";
+
+static int p_browser_media_ci_has(const char *hay, const char *needle)
+{
+    size_t nlen;
+    size_t i;
+    if (hay == NULL || needle == NULL) { return 0; }
+    nlen = strlen(needle);
+    if (nlen == 0) { return 0; }
+    while (*hay != '\0') {
+        for (i = 0; i < nlen; i++) {
+            int a = (unsigned char)hay[i];
+            int b = (unsigned char)needle[i];
+            if (a == 0) { return 0; }
+            if (a >= 'A' && a <= 'Z') { a += 32; }
+            if (b >= 'A' && b <= 'Z') { b += 32; }
+            if (a != b) { break; }
+        }
+        if (i == nlen) { return 1; }
+        hay++;
+    }
+    return 0;
+}
+
+static int p_browser_media_default_can_play(const char *mime)
+{
+    if (mime == NULL || mime[0] == '\0') { return 0; }
+    if (p_browser_media_ci_has(mime, "vp9") ||
+            p_browser_media_ci_has(mime, "vp8") ||
+            p_browser_media_ci_has(mime, "av01") ||
+            p_browser_media_ci_has(mime, "hev1") ||
+            p_browser_media_ci_has(mime, "hvc1") ||
+            p_browser_media_ci_has(mime, "webm") ||
+            p_browser_media_ci_has(mime, "ogg") ||
+            p_browser_media_ci_has(mime, "opus") ||
+            p_browser_media_ci_has(mime, "theora") ||
+            p_browser_media_ci_has(mime, "flac")) {
+        return 0;
+    }
+    if (p_browser_media_ci_has(mime, "audio/mpeg") ||
+            p_browser_media_ci_has(mime, "audio/mp3") ||
+            p_browser_media_ci_has(mime, "audio/wav") ||
+            p_browser_media_ci_has(mime, "audio/x-wav") ||
+            p_browser_media_ci_has(mime, "audio/aac") ||
+            p_browser_media_ci_has(mime, "audio/amr")) {
+        return 2;
+    }
+    if (p_browser_media_ci_has(mime, "audio/mp4")) {
+        return p_browser_media_ci_has(mime, "mp4a") ? 2 : 1;
+    }
+    if (p_browser_media_ci_has(mime, "video/mp4")) {
+        return (p_browser_media_ci_has(mime, "avc1") ||
+                p_browser_media_ci_has(mime, "mp4v")) ? 2 : 1;
+    }
+    if (p_browser_media_ci_has(mime, "video/x-flv") ||
+            p_browser_media_ci_has(mime, "video/x-msvideo") ||
+            p_browser_media_ci_has(mime, "video/avi") ||
+            p_browser_media_ci_has(mime, "video/mpeg") ||
+            p_browser_media_ci_has(mime, "video/mp2t")) {
+        return 1;
+    }
+    return 0;
+}
+
+static size_t p_browser_media_escape_json(const char *src, char *dst, size_t cap)
+{
+    size_t out;
+    unsigned char c;
+
+    out = 0;
+    if (dst == NULL || cap == 0) { return 0; }
+    while (src != NULL && *src != '\0' && out + 2 < cap) {
+        c = (unsigned char)*src++;
+        if (c == '"' || c == '\\') {
+            if (out + 3 >= cap) { break; }
+            dst[out++] = '\\';
+            dst[out++] = (char)c;
+        } else if (c >= 32 && c != 127) {
+            dst[out++] = (char)c;
+        }
+    }
+    dst[out] = '\0';
+    return out;
+}
+
+static int p_browser_script_media_native(void *pw, const char *args_json,
+        int args_len, char *result_json, int result_capacity, int *out_len)
+{
+    p_browser_script_media_binding *binding;
+    HANDLE arr;
+    HANDLE obj;
+    const char *id;
+    const char *op;
+    const char *str_arg;
+    double num_arg;
+    int rc;
+
+    (void)args_len;
+    binding = (p_browser_script_media_binding *) pw;
+    if (binding == NULL || args_json == NULL || result_json == NULL ||
+            result_capacity < 32 || out_len == NULL) {
+        return -1;
+    }
+    strcpy(result_json, "{\"ok\":false}");
+    *out_len = (int)strlen(result_json);
+    arr = PJson_Parse(args_json);
+    if (arr == NULL) { return 0; }
+    obj = PJson_GetArrayItem(arr, 0);
+    if (obj == NULL || PJson_GetType(obj) != PJSON_TYPE_OBJECT) {
+        PJson_Free(arr);
+        return 0;
+    }
+    id = PJson_GetString(obj, "id");
+    op = PJson_GetString(obj, "op");
+    str_arg = PJson_GetString(obj, "s");
+    num_arg = 0.0;
+    (void) PJson_GetDouble(obj, "n", &num_arg);
+    if (op == NULL) {
+        PJson_Free(arr);
+        return 0;
+    }
+    if (strcmp(op, "canPlayType") == 0) {
+        int lvl;
+        const char *text;
+        lvl = binding->callbacks.can_play_type != NULL ?
+                binding->callbacks.can_play_type(binding->callbacks.pw, str_arg ? str_arg : "") :
+                p_browser_media_default_can_play(str_arg ? str_arg : "");
+        text = lvl >= 2 ? "probably" : (lvl == 1 ? "maybe" : "");
+        _snprintf(result_json, (size_t)result_capacity - 1, "{\"v\":\"%s\"}", text);
+        result_json[result_capacity - 1] = '\0';
+        *out_len = (int)strlen(result_json);
+        PJson_Free(arr);
+        return 0;
+    }
+    if (id == NULL || id[0] == '\0') {
+        PJson_Free(arr);
+        return 0;
+    }
+    if (strcmp(op, "getState") == 0) {
+        PBrowserMediaState st;
+        char esc_src[2200];
+        memset(&st, 0, sizeof(st));
+        st.size = sizeof(st);
+        st.version = PBROWSER_MEDIA_CALLBACKS_VERSION;
+        st.paused = 1;
+        st.volume = 1.0;
+        st.duration = -1.0;
+        if (binding->callbacks.get_state != NULL) {
+            (void) binding->callbacks.get_state(binding->callbacks.pw, id, &st);
+        }
+        p_browser_media_escape_json(st.current_src, esc_src, sizeof(esc_src));
+        _snprintf(result_json, (size_t)result_capacity - 1,
+                "{\"paused\":%s,\"ended\":%s,\"muted\":%s,\"readyState\":%d,"
+                "\"networkState\":%d,\"videoWidth\":%d,\"videoHeight\":%d,"
+                "\"volume\":%.4f,\"currentTime\":%.4f,\"duration\":%.4f,"
+                "\"currentSrc\":\"%s\"}",
+                st.paused ? "true" : "false",
+                st.ended ? "true" : "false",
+                st.muted ? "true" : "false",
+                st.ready_state, st.network_state,
+                st.video_width, st.video_height,
+                st.volume, st.current_time, st.duration, esc_src);
+        result_json[result_capacity - 1] = '\0';
+        *out_len = (int)strlen(result_json);
+        PJson_Free(arr);
+        return 0;
+    }
+    if (binding->callbacks.command != NULL &&
+            (strcmp(op, "play") == 0 || strcmp(op, "pause") == 0 ||
+            strcmp(op, "load") == 0 || strcmp(op, "seek") == 0 ||
+            strcmp(op, "setVolume") == 0 || strcmp(op, "setMuted") == 0 ||
+            strcmp(op, "setSrc") == 0)) {
+        rc = binding->callbacks.command(binding->callbacks.pw, id, op,
+                str_arg ? str_arg : "", num_arg);
+        _snprintf(result_json, (size_t)result_capacity - 1, "{\"ok\":%s}",
+                rc == 0 ? "true" : "false");
+        result_json[result_capacity - 1] = '\0';
+        *out_len = (int)strlen(result_json);
+    }
+    PJson_Free(arr);
+    return 0;
+}
+
+static int p_browser_install_media_js(p_browser_script_session *session)
+{
+    int rc;
+
+    if (session == NULL || session->runtime == NULL || session->media_element == NULL) {
+        return PSCRIPT_ERROR_ARGUMENT;
+    }
+    rc = PScript_Evaluate(session->runtime, P_BROWSER_MEDIA_ELEMENT_JS, -1);
+    if (rc == PSCRIPT_OK) {
+        session->media_element->js_installed = 1;
+    }
+    return rc;
+}
+
+PBROWSER_API int PBrowser_ScriptSessionRegisterMediaCallbacks(
+        HANDLE hSession, const PBrowserScriptMediaCallbacks *callbacks)
+{
+    p_browser_script_session *session;
+    p_browser_script_media_binding *binding;
+    PScriptJsonFunctionOptions fopts;
+    int rc;
+
+    session = p_script_session(hSession);
+    if (!p_script_session_valid(session) || callbacks == NULL ||
+            callbacks->size < sizeof(*callbacks) ||
+            callbacks->version != PBROWSER_MEDIA_CALLBACKS_VERSION) {
+        return PSCRIPT_ERROR_ARGUMENT;
+    }
+    if (session->media_element != NULL) {
+        return PSCRIPT_ERROR_GLOBAL;
+    }
+    binding = (p_browser_script_media_binding *) calloc(1, sizeof(*binding));
+    if (binding == NULL) {
+        return PSCRIPT_ERROR_FATAL;
+    }
+    memcpy(&binding->callbacks, callbacks, sizeof(*callbacks));
+    memset(&fopts, 0, sizeof(fopts));
+    fopts.size = sizeof(fopts);
+    fopts.version = PSCRIPT_JSON_FUNCTION_VERSION;
+    fopts.result_capacity = 4096;
+    rc = PScript_RegisterGlobalJsonFunctionEx(session->runtime, "__pcoreMedia", -1,
+            p_browser_script_media_native, binding, &fopts);
+    if (rc != PSCRIPT_OK) {
+        free(binding);
+        return rc;
+    }
+    session->media_element = binding;
+    if (session->bootstrap_ready) {
+        rc = p_browser_install_media_js(session);
+        if (rc != PSCRIPT_OK) {
+            return rc;
+        }
+    }
+    return PSCRIPT_OK;
+}
+
+PBROWSER_API int PBrowser_ScriptSessionDispatchMediaEvent(
+        HANDLE hSession, const char *element_id, const char *event_type)
+{
+    static const char *ALLOWED[] = {
+        "loadstart", "loadedmetadata", "canplay", "play", "playing",
+        "pause", "seeking", "seeked", "timeupdate", "ended", "error"
+    };
+    p_browser_script_session *session;
+    char esc_id[256];
+    char script[768];
+    size_t i;
+    int ok_ev;
+
+    session = p_script_session(hSession);
+    if (!p_script_session_valid(session) || !session->bootstrap_ready ||
+            element_id == NULL || element_id[0] == '\0' || strlen(element_id) >= 128 ||
+            event_type == NULL || event_type[0] == '\0') {
+        return PSCRIPT_ERROR_ARGUMENT;
+    }
+    ok_ev = 0;
+    for (i = 0; i < sizeof(ALLOWED) / sizeof(ALLOWED[0]); i++) {
+        if (strcmp(event_type, ALLOWED[i]) == 0) {
+            ok_ev = 1;
+            break;
+        }
+    }
+    if (!ok_ev) {
+        return PSCRIPT_ERROR_ARGUMENT;
+    }
+    p_browser_media_escape_json(element_id, esc_id, sizeof(esc_id));
+    _snprintf(script, sizeof(script) - 1,
+            "(function(){var e=document.getElementById(\"%s\");if(!e){return;}"
+            "var ev=new Event(\"%s\",{bubbles:false,cancelable:false});"
+            "e.dispatchEvent(ev);"
+            "var h=e[\"on%s\"];if(typeof h==='function'){h.call(e,ev);}})();",
+            esc_id, event_type, event_type);
+    script[sizeof(script) - 1] = '\0';
+    return PScript_Evaluate(session->runtime, script, -1);
 }

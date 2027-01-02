@@ -2436,6 +2436,41 @@ PCORE_API int PCore_OverflowScrollSnapshot(HANDLE hDoc, char *element_id,
         int element_capacity, int *element_bytes, int *scroll_x,
         int *scroll_y);
 
+/* --- Bounded HTML5 <audio> / <video> element layout & geometry query -- */
+
+#define PCORE_MEDIA_ELEMENT_VERSION   1U
+#define PCORE_MEDIA_ELEMENT_MAX       8U
+#define PCORE_MEDIA_KIND_AUDIO        1
+#define PCORE_MEDIA_KIND_VIDEO        2
+#define PCORE_MEDIA_FLAG_CONTROLS     0x00000001UL
+#define PCORE_MEDIA_FLAG_AUTOPLAY     0x00000002UL
+#define PCORE_MEDIA_FLAG_LOOP         0x00000004UL
+#define PCORE_MEDIA_FLAG_MUTED        0x00000008UL
+#define PCORE_MEDIA_FLAG_PRELOAD_NONE 0x00000010UL
+
+typedef struct PCoreMediaElementInfo {
+    unsigned int size;
+    unsigned int version;
+    int kind;              /* PCORE_MEDIA_KIND_AUDIO or _VIDEO */
+    unsigned long flags;   /* PCORE_MEDIA_FLAG_* */
+    int x;                 /* Document-space px (0 when display:none) */
+    int y;
+    int w;
+    int h;
+    char id[128];          /* UTF-8 DOM id attribute, empty if absent */
+    char src[2048];        /* Direct src attribute or first child <source src> */
+    char mime_type[128];   /* <source type> when selected from <source> */
+    char poster[2048];     /* <video poster> attribute */
+} PCoreMediaElementInfo;
+
+/* Enumerate up to PCORE_MEDIA_ELEMENT_MAX <audio>/<video> elements in document
+ * order. Does not perform decoding, networking, or create native windows. */
+PCORE_API unsigned int PCore_MediaElementCount(HANDLE hDoc);
+PCORE_API int PCore_MediaElementInfo(HANDLE hDoc, unsigned int index,
+        PCoreMediaElementInfo *out_info);
+PCORE_API int PCore_MediaElementInfoById(HANDLE hDoc, const char *element_id,
+        PCoreMediaElementInfo *out_info);
+
 /* --- NetSurf layout/redraw port (milestone H) ----------------------- */
 
 /* M1 self-test for the GDI-backed NetSurf plotter table: draws a bordered box,

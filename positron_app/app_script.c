@@ -3696,6 +3696,11 @@ HANDLE AppScript_Document(AppScriptContext *context)
     return context == NULL ? NULL : context->document;
 }
 
+HANDLE AppScript_Session(AppScriptContext *context)
+{
+    return context == NULL ? NULL : context->session;
+}
+
 const char *AppScript_DocumentUrl(AppScriptContext *context)
 {
     return context == NULL ? NULL : context->document_url;

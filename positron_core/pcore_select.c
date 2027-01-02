@@ -1698,6 +1698,7 @@ static css_error node_presentational_hint(void *pw, void *node,
     dom_exception err;
     css_hint *hint;
     int is_img;
+    int is_video;
     int is_table;
     int is_cell;
     int is_tr;
@@ -1718,7 +1719,8 @@ static css_error node_presentational_hint(void *pw, void *node,
         return CSS_OK;
     }
     is_img = pcore_node_name_is(n, "img");
-    is_table = !is_img && pcore_node_name_is(n, "table");
+    is_video = !is_img && pcore_node_name_is(n, "video");
+    is_table = !is_img && !is_video && pcore_node_name_is(n, "table");
     is_cell = !is_img && !is_table &&
             (pcore_node_name_is(n, "td") || pcore_node_name_is(n, "th"));
     is_tr = !is_img && !is_table && !is_cell && pcore_node_name_is(n, "tr");
@@ -1733,7 +1735,7 @@ static css_error node_presentational_hint(void *pw, void *node,
     is_center = !is_img && !is_table && !is_cell && !is_tr && !is_tsection &&
             !is_body && !is_hr && pcore_node_name_is(n, "center");
 
-    allow_dim = is_img || is_table || is_cell || is_hr;
+    allow_dim = is_img || is_video || is_table || is_cell || is_hr;
     allow_bgcolor = is_body || is_table || is_tsection || is_tr || is_cell;
     allow_valign = is_tsection || is_tr || is_cell;
     allow_text_align = is_cell || is_tr || is_tsection ||
@@ -2270,7 +2272,12 @@ static const char PCORE_UA_CSS[] =
     "tr { display: table-row; }\n"
     "td, th { display: table-cell; vertical-align: inherit; }\n"
     "th { font-weight: bold; }\n"
-    "head, title, meta, link, style, script, base, template { display: none; }\n"
+    "head, title, meta, link, style, script, base, template, source, track { display: none; }\n"
+    "video { display: inline-block; width: 300px; height: 150px;"
+    " background-color: #10141a; border: 1px solid #444; }\n"
+    "audio { display: none; }\n"
+    "audio[controls] { display: inline-block; width: 240px; height: 36px;"
+    " background-color: #20242c; border: 1px solid #555; }\n"
     "[hidden] { display: none; }\n"
     "details, dialog { display: block; }\n"
     "summary { display: list-item; }\n"
