@@ -32,6 +32,7 @@ typedef BOOL (WINAPI *pfn_SHHandleWMSettingChange_t)(HWND, WPARAM, LPARAM,
         SHACTIVATEINFO *);
 typedef BOOL (WINAPI *pfn_SHSipInfo_t)(UINT, UINT, PVOID, UINT);
 typedef BOOL (WINAPI *pfn_SHSipPreference_t)(HWND, SIPSTATE);
+typedef BOOL (WINAPI *pfn_SHFullScreen_t)(HWND, DWORD);
 typedef BOOL (WINAPI *pfn_GetOpenFileNameEx_t)(LPOPENFILENAMEEX);
 typedef void (WINAPI *pfn_SHSendBackToFocusWindow_t)(UINT, WPARAM, LPARAM);
 
@@ -40,6 +41,7 @@ typedef void (WINAPI *pfn_SHSendBackToFocusWindow_t)(UINT, WPARAM, LPARAM);
 #define APP_SHELL_ORD_SHSipPreference           21
 #define APP_SHELL_ORD_SHCreateMenuBar           34
 #define APP_SHELL_ORD_SHInitDialog              56
+#define APP_SHELL_ORD_SHFullScreen              65
 #define APP_SHELL_ORD_SHHandleWMSettingChange   83
 #define APP_SHELL_ORD_SHHandleWMActivate        84
 #define APP_SHELL_ORD_SHSendBackToFocusWindow   97
@@ -69,6 +71,7 @@ typedef struct AppShellState {
     pfn_SHHandleWMSettingChange_t pSHHandleWMSettingChange;
     pfn_SHSipInfo_t pSHSipInfo;
     pfn_SHSipPreference_t pSHSipPreference;
+    pfn_SHFullScreen_t pSHFullScreen;
     pfn_GetOpenFileNameEx_t pGetOpenFileNameEx;
     pfn_SHSendBackToFocusWindow_t pSHSendBackToFocusWindow;
 } AppShellState;
@@ -116,6 +119,8 @@ static void app_shell_ensure_loaded(void)
             g_shell.module, L"SHSipInfo", APP_SHELL_ORD_SHSipInfo);
     g_shell.pSHSipPreference = (pfn_SHSipPreference_t) app_shell_resolve(
             g_shell.module, L"SHSipPreference", APP_SHELL_ORD_SHSipPreference);
+    g_shell.pSHFullScreen = (pfn_SHFullScreen_t) app_shell_resolve(
+            g_shell.module, L"SHFullScreen", APP_SHELL_ORD_SHFullScreen);
     g_shell.pGetOpenFileNameEx = (pfn_GetOpenFileNameEx_t) app_shell_resolve(
             g_shell.module, L"GetOpenFileNameEx",
             APP_SHELL_ORD_GetOpenFileNameEx);
@@ -162,6 +167,7 @@ void AppShell_Shutdown(void)
     g_shell.pSHHandleWMSettingChange = NULL;
     g_shell.pSHSipInfo = NULL;
     g_shell.pSHSipPreference = NULL;
+    g_shell.pSHFullScreen = NULL;
     g_shell.pGetOpenFileNameEx = NULL;
     g_shell.pSHSendBackToFocusWindow = NULL;
 }
@@ -225,6 +231,15 @@ BOOL AppShell_SipInfo(UINT uiAction, UINT uiParam, PVOID pvParam, UINT fWinIni)
     if (uiAction == SPI_GETSIPINFO && pvParam != NULL) {
         SIPINFO *sip = (SIPINFO *) pvParam;
         sip->fdwFlags = 0;
+    }
+    return FALSE;
+}
+
+BOOL AppShell_FullScreen(HWND hwnd, DWORD dwState)
+{
+    app_shell_ensure_loaded();
+    if (g_shell.pSHFullScreen != NULL && hwnd != NULL) {
+        return g_shell.pSHFullScreen(hwnd, dwState);
     }
     return FALSE;
 }
@@ -306,6 +321,12 @@ BOOL AppShell_SipPreference(HWND hwnd, SIPSTATE state)
 BOOL AppShell_SipInfo(UINT uiAction, UINT uiParam, PVOID pvParam, UINT fWinIni)
 {
     (void) uiAction; (void) uiParam; (void) pvParam; (void) fWinIni;
+    return FALSE;
+}
+
+BOOL AppShell_FullScreen(HWND hwnd, DWORD dwState)
+{
+    (void) hwnd; (void) dwState;
     return FALSE;
 }
 

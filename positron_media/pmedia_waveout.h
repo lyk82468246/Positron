@@ -42,6 +42,9 @@ int pmedia_waveout_sink_write(pmedia_waveout_sink *sink,
                               int muted,
                               char *error_text,
                               int error_text_bytes);
+int pmedia_waveout_sink_flush(pmedia_waveout_sink *sink,
+                              char *error_text,
+                              int error_text_bytes);
 int pmedia_waveout_sink_pause(pmedia_waveout_sink *sink);
 int pmedia_waveout_sink_resume(pmedia_waveout_sink *sink);
 int pmedia_waveout_sink_reset(pmedia_waveout_sink *sink);

@@ -38,6 +38,16 @@ BOOL AppShell_HandleWMSettingChange(HWND hwnd, WPARAM wparam, LPARAM lparam,
         SHACTIVATEINFO *psai);
 BOOL AppShell_SipPreference(HWND hwnd, SIPSTATE state);
 BOOL AppShell_SipInfo(UINT uiAction, UINT uiParam, PVOID pvParam, UINT fWinIni);
+BOOL AppShell_FullScreen(HWND hwnd, DWORD dwState);
+
+#ifndef SHFS_SHOWTASKBAR
+#define SHFS_SHOWTASKBAR            0x0001
+#define SHFS_HIDETASKBAR            0x0002
+#define SHFS_SHOWSIPBUTTON          0x0004
+#define SHFS_HIDESIPBUTTON          0x0008
+#define SHFS_SHOWSTARTICON          0x0010
+#define SHFS_HIDESTARTICON          0x0020
+#endif
 
 /* Smartphone/WM hardware Back key (VK_TBACK) override and text-edit helper. */
 void AppShell_OverrideBackKey(HWND menu_bar);

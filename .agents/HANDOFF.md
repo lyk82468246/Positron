@@ -6,7 +6,7 @@
 
 Positron 为 CE 5.0 / WM 5.0 / WM 6.x ARMV4I 提供十一个资源有界、稳定 C ABI 的公共 DLL 及独立消费者 positron.exe（单二进制 `5.00`、动态 `aygshell.dll`/纯 CE5 `CommandBar` 及免 `commdlg.dll` 选择器）。Runtime 具备元数据/app 引用、开发目录/只读资源及受限开发存储，JSON 提供严格解析/标量编码；产品语义属于 DLL，test_host 只拥有 fixture/接线/断言。旧 ABI 与 v1–v4 表保留，EXE 主库 v5–v9 引入安装、更新登记、`app_preferences_ui`（SIP 开关）、`app_preferences_viewport`（网页视口倍率）与 `app_preferences_instance`（默认单实例、可选多实例）；目录空资源、SQL 队列与 SDK 已过自动门，Notes Debug 人工基本通过。
 
-Media 既有解码/守卫与旧时钟基线保持；完整音视频路线 Stage M0–M5（ABI 1.6、P4 5 档多 ISA 含新增 `positron_accel_armv6_vfp.dll` VFP11 RunFast + FFmpeg `float_dsp_vfp.S` 与 ARMv7 `d0–d15` NEON、HTTP Range/206、懒加载内置播放器、Runtime v4 `media.playback`、有界 HTML5 `<audio>`/`<video>` 与 FFmpeg LGPLv2.1/专利审计及统一 25 文件 CAB）已通过 **EC T820（S3C6410 ARMv6+VFP11 / 800×480 / 192 DPI）Release + Debug 双配置真机门**、Win32 双配置 62/62、CeGCC 双反汇编、ARMV4I 15+4 PE 与 CAB SHA-256 校验（详单见下方 Media 节）；ARMv7 NEON 实机门待连 PA690，真机听感/视频/CAB 安装升级留人工。Fragment CSS 坐标与 DB 契约验收有效；既有 EXE 人工门仍为 About 章节位置、Debug 构建时间和 Release CAB 安装版本。
+Media 既有解码/守卫与旧时钟基线保持；Stage M0–M5（ABI 1.6、5 档多 ISA 含 `positron_accel_armv6_vfp.dll`、HTTP Range/206、独立全屏播放器、Runtime v4 `media.playback`、HTML5 `<audio>`/`<video>` 及统一 25 文件 CAB）已过 **EC T820 双配置真机门与 CAB 升级/全屏播放人工实测**（详单见下方 Media 节）；ARMv7 NEON 实机门待连 PA690。Fragment CSS 坐标与 DB 契约验收有效；既有 EXE 人工门仍为 About 章节位置、Debug 构建时间和 Release CAB 安装版本。
 
 用户已确认 WinWorld 菜单展开/收起、SVG 与作者按钮外观正常；性能修正后的实际展开/收起不超过约 2 秒，期间地址栏与菜单可响应。不要恢复旧的“按钮无响应/图标仍损坏”假设；Release 点按耗时对照仍未完成，不把 Debug 体验扩大为全部设备的保证。
 
@@ -195,7 +195,7 @@ Debug 增量时间头由 `build.bat` 调 `write_build_time.ps1 -IfDirty` 刷新�
 
 ### Media 既有短媒体与 MP4 边界已验收
 
-ABI 1.6 兼容既有 1.3–1.5 合同，调用与范围见 [Media README](../positron_media/README.md)、[能力矩阵](../docs/CAPABILITIES.md)；夹具见 [媒体夹具](../test_host/fixtures/media/README.md)。MP4 H.264/AAC 严格错误检测与既有双配置 25/25 验收保持。Stage M0–M5 及新增 `positron_accel_armv6_vfp.dll`（ARMv6 SIMD + VFP11 RunFast `d0–d15` + FFmpeg `float_dsp_vfp.S`，规避 S3C6410 WM6.1 非 RunFast NaN/次正规数回弹）已通过 **EC T820（S3C6410 ARMv6+VFP11 / 192 DPI）双配置真机门**：Release `20270102-123719-ec-t820-v6vfp-final-rel`（10/10，`armv6_vfp` 自动命中 `seh=0x0B`，`fdsp_ms=150→1 ms`）+ 先行 R1/R2/R3 全部 35 项与 Debug `20270102-123852-ec-t820-v6vfp-final-dbg`（8/8，`fdsp_ms=163→1 ms`）均 0 错 0 dump、`holders=0 unavailable=0`；全栈非媒体 30/31 PASS（仅 `TEST 1388` 20 ms 预算项超时）；`positron.exe` Release `--accel=off/armv5te/armv6/armv6_vfp/auto` 全部 `committed=1`；真机已修跨 DLL 插件引用计数悬空、不可 seek MP3 `AVSEEK_SIZE` 下溢、部分读粘滞 EOF 与 VFP11 RunFast NaN/次正规数四项缺陷，并过 Win32 双配置 62/62 与统一 CAB 25 文件 SHA-256 校验；ARMv7 NEON 待连 PA690，听感/视频/CAB 安装升级待人工。
+ABI 1.6 兼容既有 1.3–1.5 合同，调用与范围见 [Media README](../positron_media/README.md)、[能力矩阵](../docs/CAPABILITIES.md)；夹具见 [媒体夹具](../test_host/fixtures/media/README.md)。Stage M0–M5 与 `positron_accel_armv6_vfp.dll`（VFP11 RunFast `d0–d15` + `float_dsp_vfp.S`）已过 EC T820 双配置真机门：Release `20270102-123719-ec-t820-v6vfp-final-rel`（10/10，`fdsp_ms=150→1 ms`）+ R1–R3 35 项与 Debug `20270102-123852-ec-t820-v6vfp-final-dbg`（8/8，`fdsp_ms=163→1 ms`）均 0 错 0 dump；全栈非媒体 30/31 PASS（仅 `TEST 1388` 20 ms 项超时）；`--accel` 5 档无头全 `committed=1`；统一 25 文件 CAB 实机升级（保留 `positron.db`）与**独立轻量进程全屏叠加播放器**人工通过：`--play` 与浏览器互斥锁隔离、动态 `SHFullScreen`（`aygshell` 序号 65）+ 3 秒自动隐藏浮层/软键栏、三缓冲 RGB565 直接 2×/DDA 缩放（12 s `320×240` 实测 13.6 s 零闪烁）、WaveOut 16 KiB×8 槽合并缓冲与原始 ADTS/MP3 seek 修正及跟手拖动（纯 AAC 与 MP4 均确认无显著问题）。ARMv7 NEON 待连 PA690。
 
 ### Core Fragment DPI 已验收与应用人工门
 

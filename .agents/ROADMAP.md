@@ -241,11 +241,11 @@ Browser 的默认页面 JS 预算维持 `1.5 MiB`，应用级/上限已借 `0x42
 
 #### Media. 完整音视频接入路线（Stage M0–M5）
 
-**状态：Stage M0–M5 及新增 `positron_accel_armv6_vfp.dll`（ARMv6 SIMD + VFP11 RunFast `d0–d15`）已通过 EC T820（S3C6410 ARMv6+VFP11 / 192 DPI）Release + Debug 双配置真机门（0 错 0 dump，AAC Float DSP `150→1 ms`；`positron.exe` `--accel=off/armv5te/armv6/armv6_vfp/auto` 全过）、Win32 双配置 62/62、CeGCC 双反汇编、ARMV4I 15+4 PE 与统一 CAB 25 文件 SHA-256 校验；ARMv7 NEON 实机门待连 PA690。**
+**状态：Stage M0–M5、5 档 `positron_accel_armv6_vfp.dll`、EC T820 统一 25 文件 CAB 升级及独立轻量进程全屏叠加播放器（真全屏 `SHFullScreen`、3 秒自动隐藏浮层与 `aygshell` 软键栏、三缓冲直接 RGB565 缩放、93 ms×8 槽 WaveOut 合并缓冲与精确 seek/跟手拖动）均已通过 EC T820 双配置真机门与人工实测；Win32 双配置回归、CeGCC 双反汇编与 ARMV4I 15+4 PE 门全绿。**
 
-- **已验收非 ARMv7 全栈（M0–M5）**：Media ABI 1.6（流式 AVIO/512 KiB/非零 seek、4 槽 WaveOut S16LE 主时钟与音量静音、P4 `yuv420_to_rgb565` + `SYNC_AV` 分级丢帧、P4 `PositronAccelMediaDsp` FFmpeg ARMv6 + VFP11 RunFast + 跨 DLL 引用计数钉住）；`positron_http` Range/206（`TEST 1406`）与 `app_media_source`；`positron.exe` 懒加载播放器、Runtime API v4 `media.playback`（`TEST 1408`）与有界 HTML5 `<audio>`/`<video>`（`TEST 1407`）；FFmpeg 255 C + 4 ARM `.S` LGPLv2.1-or-later 审计与统一 CAB（含 `positron_media.dll`、`COPYING.LGPLv2.1` 与 4 枚 ARM 加速 DLL）。
+- **已验收非 ARMv7 全栈（M0–M5 + 独立全屏播放器）**：Media ABI 1.6（流式 AVIO/512 KiB/非零 seek、16 KiB 合并 8 槽 WaveOut S16LE 主时钟与音量静音、P4 `yuv420_to_rgb565` + `SYNC_AV` 分级丢帧、P4 `PositronAccelMediaDsp` FFmpeg ARMv6 + VFP11 RunFast + 跨 DLL 引用计数钉住）；`positron_http` Range/206（`TEST 1406`）与 `app_media_source`；`positron.exe` 独立轻量进程全屏叠加播放器、Runtime API v4 `media.playback`（`TEST 1408`）与有界 HTML5 `<audio>`/`<video>`（`TEST 1407`）；FFmpeg 255 C + 4 ARM `.S` LGPLv2.1-or-later 审计与统一 CAB（含 `positron_media.dll`、`COPYING.LGPLv2.1` 与 4 枚 ARM 加速 DLL）。
 - **Owner & 边界：** `positron_media`/`positron_http`/`core`/`browser`/`runtime` 各自拥有对应公共语义，宿主只拥有线程/窗口/防休眠；软解限 640×480、8-bit 4:2:0 渐进，不含 AV1/HEVC/VP9/编码/DRM/字幕。
-- **剩余待办：** PA690（ARMv7 NEON）实机跑 `TEST 1397` 与 `TEST 1403–1408`，以及真机人工听感/视频/防休眠/PXI v4 音频/HTML5 媒体页与统一 CAB 清洁安装/升级/卸载验收。
+- **剩余待办：** ① 协议头拓展（裸 IP/端口默认 `http://`、隐式 `https://` 失败回退 `http://`、`file://` 本地协议与远程隔离、本地媒体播放记入 `visits` 历史）；② 页内 `<audio>` 轻量化直播 + `<video>` 点击跳独立播放器 + 跳转前低内存后台标签页卸载（Tab Discard）；③ PA690（ARMv7 NEON）实机跑 `TEST 1397` 与 `TEST 1403–1408`，及 H-21 复核无 VFP 回退 `armv6`。
 
 #### DB. REST fixture 与宿主同步 worker 集成
 

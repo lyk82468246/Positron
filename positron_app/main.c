@@ -1412,16 +1412,6 @@ static void app_reposition_controls(HWND hwnd)
     }
 }
 
-static void app_media_on_close_cb(void *user_data)
-{
-    HWND target;
-
-    target = (HWND)user_data;
-    if (target != NULL) {
-        PostMessageW(target, APP_WM_MEDIA_CLOSE, 0, 0);
-    }
-}
-
 static int app_is_local_media_path(const char *url)
 {
     if (url == NULL || url[0] == '\0') {
@@ -1441,6 +1431,7 @@ static void app_media_close_active(void)
         AppMediaPlayer_Close(g_media_player);
         g_media_player = NULL;
         if (g_page_window != NULL) {
+            ShowWindow(g_page_window, SW_SHOW);
             InvalidateRect(g_page_window, NULL, FALSE);
             SetFocus(g_page_window);
         }
@@ -1449,40 +1440,50 @@ static void app_media_close_active(void)
 
 static int app_media_open_target(HWND hwnd, const char *target, int is_local)
 {
-    RECT page;
-    WCHAR temp_dir[MAX_PATH];
-    WCHAR *cache_dir;
+    WCHAR exe[MAX_PATH];
+    WCHAR wide_target[PHTTP_URL_MAX];
+    WCHAR command[PHTTP_URL_MAX + MAX_PATH + 32];
+    DWORD count;
+    PROCESS_INFORMATION process;
+    BOOL ok;
+#ifndef _WIN32_WCE
+    STARTUPINFOW startup;
+#endif
 
-    if (hwnd == NULL || target == NULL || target[0] == '\0') {
+    (void)hwnd;
+    (void)is_local;
+    if (target == NULL || target[0] == '\0') {
         return 0;
     }
-    app_media_close_active();
-    app_page_rect(hwnd, &page);
-    cache_dir = NULL;
-    if (!is_local) {
-        DWORD n;
-        n = GetTempPathW(MAX_PATH, temp_dir);
-        if (n > 0 && n < MAX_PATH) {
-            while (n > 1 && temp_dir[n - 1] == L'\\') {
-                temp_dir[--n] = L'\0';
-            }
-            cache_dir = temp_dir;
-        }
-    }
-    g_media_player = AppMediaPlayer_Open(g_instance, hwnd, &page, target,
-            is_local, cache_dir, app_media_on_close_cb, hwnd);
-    if (g_media_player == NULL) {
-        if (!g_headless_mode && app_can_show_modal()) {
-            MessageBoxW(hwnd,
-                    AppI18n_CurrentLanguage() == APP_LANGUAGE_ZH_CN ?
-                    L"\x672a\x627e\x5230\x517c\x5bb9\x7684 positron_media.dll\xff0c\x65e0\x6cd5\x6253\x5f00\x5185\x7f6e\x97f3\x89c6\x9891\x64ad\x653e\x5668\x3002" :
-                    L"Compatible positron_media.dll was not found; cannot open built-in media player.",
-                    L"Positron", MB_OK | MB_ICONINFORMATION);
-        }
+    count = GetModuleFileNameW(NULL, exe, MAX_PATH);
+    if (count == 0 || count >= MAX_PATH ||
+            MultiByteToWideChar(CP_UTF8, 0, target, -1, wide_target, PHTTP_URL_MAX) == 0) {
         return 0;
     }
-    SetFocus(AppMediaPlayer_Hwnd(g_media_player));
-    return 1;
+    /* Launch dedicated lightweight player process (independent WM6 32 MB slot
+     * and separate single-instance mutex so browser stays alive in background). */
+#ifdef _WIN32_WCE
+    _snwprintf(command, (sizeof(command) / sizeof(command[0])) - 1,
+            L"--play \"%s\"", wide_target);
+#else
+    _snwprintf(command, (sizeof(command) / sizeof(command[0])) - 1,
+            L"\"%s\" --play \"%s\"", exe, wide_target);
+#endif
+    command[(sizeof(command) / sizeof(command[0])) - 1] = L'\0';
+    memset(&process, 0, sizeof(process));
+#ifdef _WIN32_WCE
+    ok = CreateProcessW(exe, command, NULL, NULL, FALSE, 0, NULL, NULL, NULL, &process);
+#else
+    memset(&startup, 0, sizeof(startup));
+    startup.cb = sizeof(startup);
+    ok = CreateProcessW(exe, command, NULL, NULL, FALSE, 0, NULL, NULL, &startup, &process);
+#endif
+    if (ok) {
+        CloseHandle(process.hThread);
+        CloseHandle(process.hProcess);
+        return 1;
+    }
+    return 0;
 }
 
 static void app_reposition_page(HWND hwnd)
@@ -12434,7 +12435,7 @@ static int app_create_page_window(HWND hwnd)
 
     /* Match the WM6 SDK PViewCE pattern: the parent owns the command bar,
      * while the same top-level window's content child owns native scrolling. */
-    style = WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_CLIPCHILDREN;
+    style = WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_CLIPCHILDREN | WS_CLIPSIBLINGS;
     if (!g_headless_mode) {
         style |= WS_HSCROLL | WS_VSCROLL;
     }
@@ -14834,6 +14835,24 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous,
         if(mode==PRUNTIME_LAUNCH_STANDALONE && id[0]) {
             g_standalone_mode=1; strcpy(g_standalone_id,id); g_visits_enabled=0;
         }
+    }
+    if (!g_headless_mode && g_startup_play_target[0] != '\0'
+#ifdef _DEBUG
+            && !startup_ui_selftest && !startup_cookie_selftest && !g_runtime_debug_mode &&
+            !g_settings_live_mode && !g_downloads_ui_mode
+#endif
+            ) {
+        int http_ok;
+
+        PositronAccel_SelectMode(g_startup_accel_mode);
+        (void) AppI18n_Init(instance);
+        http_ok = PHttp_Init();
+        result = AppMediaPlayer_RunStandalone(instance, g_startup_play_target,
+                show_command);
+        if (http_ok) {
+            PHttp_Cleanup();
+        }
+        return result;
     }
     if (!g_headless_mode &&
             app_instance_try_acquire(&g_instance_guard,

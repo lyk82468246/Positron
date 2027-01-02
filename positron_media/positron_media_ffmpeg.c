@@ -2373,6 +2373,11 @@ static int pm_ff_receive(pmedia_ffmpeg *context,
         return PMEDIA_OK;
     }
     if (result == AVERROR(EAGAIN)) return PMEDIA_OK;
+    if (result == AVERROR_INVALIDDATA && !is_video && context->nonzero_seeked &&
+        !is_mp4_aac && context->audio_packets_read < 16) {
+        context->audio_packets_read++;
+        return PMEDIA_OK;
+    }
     if (is_mp4_h264) context->clock_error = "MP4 H.264 sample decoding failed";
     else if (is_mp4_aac) context->clock_error = "MP4 AAC sample decoding failed";
     return PMEDIA_ERROR_FORMAT;
@@ -2973,16 +2978,22 @@ static int pm_ff_pump_sync_av(pmedia_ffmpeg *context,
     if (context == NULL) return PMEDIA_ERROR_ARGUMENT;
     context->pump_clock_us = clock_us;
 
+    if (context->sync_audio_pending) {
+        result = pm_ff_sync_try_deliver_audio(context);
+        if (result < 0 || result == PMEDIA_CALLBACK_STOP) return result;
+        if (result == PMEDIA_OK) {
+            context->sync_stats.suggested_wait_ms = 0;
+            return PMEDIA_OK;
+        }
+    }
     if (context->sync_video_pending) {
         acted = 0;
         result = pm_ff_sync_try_deliver_video(context, &acted);
         if (result < 0 || result == PMEDIA_CALLBACK_STOP) return result;
-        if (result == PMEDIA_OK && acted) return PMEDIA_OK;
-    }
-    if (context->sync_audio_pending) {
-        result = pm_ff_sync_try_deliver_audio(context);
-        if (result < 0 || result == PMEDIA_CALLBACK_STOP) return result;
-        if (result == PMEDIA_OK) return PMEDIA_OK;
+        if (result == PMEDIA_OK && acted) {
+            context->sync_stats.suggested_wait_ms = 0;
+            return PMEDIA_OK;
+        }
     }
 
     work_limit = budget_us <= 0 ? 8 : budget_us / 1000;
@@ -3027,6 +3038,7 @@ static int pm_ff_pump_sync_av(pmedia_ffmpeg *context,
                     }
                     continue;
                 }
+                context->sync_stats.suggested_wait_ms = 0;
                 return PMEDIA_OK;
             }
             if (drained) context->audio_drained = 1;
@@ -3052,7 +3064,16 @@ static int pm_ff_pump_sync_av(pmedia_ffmpeg *context,
             }
             av_packet_unref(&context->sync_pending_pkt);
             context->sync_has_pending_pkt = 0;
-            if (result < 0) return PMEDIA_ERROR_FORMAT;
+            if (result < 0) {
+                if (result == AVERROR_INVALIDDATA && context->nonzero_seeked &&
+                    codec == context->audio_codec &&
+                    pm_ff_container(context->format->iformat->name) != PMEDIA_CONTAINER_MP4 &&
+                    context->audio_packets_read < 16) {
+                    context->audio_packets_read++;
+                    continue;
+                }
+                return PMEDIA_ERROR_FORMAT;
+            }
             if (codec == context->video_codec && context->sync_skip_nonref) {
                 context->sync_v_in_flight++;
             }
@@ -3230,6 +3251,14 @@ static int pm_ff_pump_sync_av(pmedia_ffmpeg *context,
                 continue;
             }
             if (result < 0) {
+                if (result == AVERROR_INVALIDDATA && context->nonzero_seeked &&
+                    codec == context->audio_codec &&
+                    pm_ff_container(context->format->iformat->name) != PMEDIA_CONTAINER_MP4 &&
+                    context->audio_packets_read < 16) {
+                    context->audio_packets_read++;
+                    av_packet_unref(&packet);
+                    continue;
+                }
                 if (pm_ff_container(context->format->iformat->name) == PMEDIA_CONTAINER_MP4) {
                     if (codec == context->video_codec && codec->codec_id == AV_CODEC_ID_H264) {
                         context->clock_error = "MP4 H.264 sample decoding failed";
@@ -3341,7 +3370,10 @@ int pmedia_ffmpeg_seek(pmedia_ffmpeg *context, pm_position position_us)
             if (replacement_audio != NULL) avcodec_free_context(&replacement_audio);
             return PMEDIA_ERROR_NOT_SEEKABLE;
         }
-        avformat_flush(context->format);
+        /* Do NOT call avformat_flush() after av_seek_frame(): av_seek_frame()
+         * already calls ff_read_frame_flush() before updating st->cur_dts, so
+         * flushing again wipes st->cur_dts to AV_NOPTS_VALUE and resets raw
+         * ADTS/MP3 timestamps back to 0! */
         av_frame_unref(context->frame);
         if (context->video_codec != NULL) avcodec_flush_buffers(context->video_codec);
         if (replacement_audio != NULL) {
@@ -3411,7 +3443,6 @@ int pmedia_ffmpeg_seek(pmedia_ffmpeg *context, pm_position position_us)
         if (replacement_audio != NULL) avcodec_free_context(&replacement_audio);
         return PMEDIA_ERROR_NOT_SEEKABLE;
     }
-    avformat_flush(context->format);
     av_frame_unref(context->frame);
     if (context->video_codec != NULL) avcodec_flush_buffers(context->video_codec);
     if (replacement_audio != NULL) {

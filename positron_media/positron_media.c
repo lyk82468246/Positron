@@ -1267,10 +1267,14 @@ static int pm_pump_wav_streaming(pm_session_impl *session)
 
     remaining = session->audio_total_frames_64 - session->audio_cursor_64;
     if (remaining <= 0) {
-        if (session->audio_waveout && session->waveout_sink != NULL &&
-            pmedia_waveout_sink_is_busy(session->waveout_sink)) {
-            session->decoder_eof = 1;
-            return PMEDIA_WOULD_BLOCK;
+        if (session->audio_waveout && session->waveout_sink != NULL) {
+            (void)pmedia_waveout_sink_flush(session->waveout_sink,
+                                            session->waveout_sink_error_text,
+                                            sizeof(session->waveout_sink_error_text));
+            if (pmedia_waveout_sink_is_busy(session->waveout_sink)) {
+                session->decoder_eof = 1;
+                return PMEDIA_WOULD_BLOCK;
+            }
         }
         if (!session->eof_sent) {
             session->eof_sent = 1;
@@ -1924,6 +1928,9 @@ PMEDIA_API int pm_pump(pm_session opaque_session, pm_position clock_us, int budg
             return result;
         }
         if (session->decoder_eof) {
+            (void)pmedia_waveout_sink_flush(session->waveout_sink,
+                                            session->waveout_sink_error_text,
+                                            sizeof(session->waveout_sink_error_text));
             if (pmedia_waveout_sink_is_busy(session->waveout_sink)) {
                 return PMEDIA_WOULD_BLOCK;
             }
@@ -1986,10 +1993,14 @@ PMEDIA_API int pm_pump(pm_session opaque_session, pm_position clock_us, int budg
             return PMEDIA_OK;
         }
         if (ff_result == PMEDIA_EOF) {
-            if (session->audio_waveout && session->waveout_sink != NULL &&
-                pmedia_waveout_sink_is_busy(session->waveout_sink)) {
-                session->decoder_eof = 1;
-                return PMEDIA_WOULD_BLOCK;
+            if (session->audio_waveout && session->waveout_sink != NULL) {
+                (void)pmedia_waveout_sink_flush(session->waveout_sink,
+                                                session->waveout_sink_error_text,
+                                                sizeof(session->waveout_sink_error_text));
+                if (pmedia_waveout_sink_is_busy(session->waveout_sink)) {
+                    session->decoder_eof = 1;
+                    return PMEDIA_WOULD_BLOCK;
+                }
             }
             if (!session->eof_sent) {
                 session->eof_sent = 1;
@@ -2040,10 +2051,14 @@ PMEDIA_API int pm_pump(pm_session opaque_session, pm_position clock_us, int budg
     }
     remaining = session->audio_total_frames - session->audio_cursor;
     if (remaining <= 0) {
-        if (session->audio_waveout && session->waveout_sink != NULL &&
-            pmedia_waveout_sink_is_busy(session->waveout_sink)) {
-            session->decoder_eof = 1;
-            return PMEDIA_WOULD_BLOCK;
+        if (session->audio_waveout && session->waveout_sink != NULL) {
+            (void)pmedia_waveout_sink_flush(session->waveout_sink,
+                                            session->waveout_sink_error_text,
+                                            sizeof(session->waveout_sink_error_text));
+            if (pmedia_waveout_sink_is_busy(session->waveout_sink)) {
+                session->decoder_eof = 1;
+                return PMEDIA_WOULD_BLOCK;
+            }
         }
         if (!session->eof_sent) {
             session->eof_sent = 1;

@@ -8,6 +8,9 @@
 #ifndef I_IMAGENONE
 #define I_IMAGENONE (-2)
 #endif
+#ifndef NOMENU
+#define NOMENU 0xFFFF
+#endif
 #ifndef SHIDIM_FLAGS
 #define SHIDIM_FLAGS 0x0001
 #endif

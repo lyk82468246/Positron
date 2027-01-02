@@ -414,7 +414,8 @@ int pmedia_waveout_get_clock_us(pmedia_waveout *context, pm_position *out_clock_
  * Generic multi-buffered S16LE WaveOut sink (ABI 1.5, Stage M1)
  * ========================================================================= */
 
-#define PMEDIA_SINK_BUFFERS 4
+#define PMEDIA_SINK_BUFFERS 8
+#define PMEDIA_SINK_COALESCE_BYTES 16384
 #define PMEDIA_SINK_MAX_BYTES (8192 * 2 * 2)
 
 struct pmedia_waveout_sink {
@@ -432,6 +433,11 @@ struct pmedia_waveout_sink {
     WAVEHDR headers[PMEDIA_SINK_BUFFERS];
     unsigned char *buffers[PMEDIA_SINK_BUFFERS];
     int buffer_caps[PMEDIA_SINK_BUFFERS];
+    unsigned char *stage_buf;
+    int stage_cap;
+    int stage_bytes;
+    int stage_samples;
+    pm_position stage_pts_us;
     int clock_anchored;
     pm_position base_pts_us;
     pm_position queued_samples;
@@ -501,6 +507,9 @@ static int pm_sink_reset_internal(pmedia_waveout_sink *sink)
         }
     }
     sink->next_slot = 0;
+    sink->stage_bytes = 0;
+    sink->stage_samples = 0;
+    sink->stage_pts_us = 0;
     sink->clock_anchored = 0;
     sink->base_pts_us = 0;
     sink->queued_samples = 0;
@@ -533,6 +542,10 @@ void pmedia_waveout_sink_close(pmedia_waveout_sink *sink)
             free(sink->buffers[slot]);
             sink->buffers[slot] = NULL;
         }
+    }
+    if (sink->stage_buf != NULL) {
+        free(sink->stage_buf);
+        sink->stage_buf = NULL;
     }
     free(sink);
 }
@@ -577,6 +590,7 @@ int pmedia_waveout_sink_is_busy(pmedia_waveout_sink *sink)
     int slot;
 
     if (sink == NULL || !sink->opened) return 0;
+    if (sink->stage_bytes > 0) return 1;
     for (slot = 0; slot < PMEDIA_SINK_BUFFERS; slot++) {
         if (sink->pending[slot]) return 1;
     }
@@ -628,6 +642,104 @@ static int pm_sink_ensure_open(pmedia_waveout_sink *sink,
     return PMEDIA_OK;
 }
 
+static int pm_sink_find_free_slot(pmedia_waveout_sink *sink)
+{
+    int i;
+    for (i = 0; i < PMEDIA_SINK_BUFFERS; i++) {
+        int cand;
+        cand = (sink->next_slot + i) % PMEDIA_SINK_BUFFERS;
+        if (!sink->pending[cand]) {
+            return cand;
+        }
+    }
+    return -1;
+}
+
+static int pm_sink_submit_raw(pmedia_waveout_sink *sink,
+                              const unsigned char *pcm_bytes,
+                              int byte_count,
+                              int sample_count,
+                              pm_position pts_us,
+                              char *error_text,
+                              int error_text_bytes)
+{
+    int slot;
+    MMRESULT mr;
+
+    slot = pm_sink_find_free_slot(sink);
+    if (slot < 0) return PMEDIA_WOULD_BLOCK;
+
+    if (sink->buffer_caps[slot] < byte_count) {
+        unsigned char *grown;
+        grown = (unsigned char *)realloc(sink->buffers[slot], (size_t)byte_count);
+        if (grown == NULL) {
+            pm_waveout_error(error_text, error_text_bytes,
+                             "WaveOut sink slot allocation failed");
+            return PMEDIA_ERROR_MEMORY;
+        }
+        sink->buffers[slot] = grown;
+        sink->buffer_caps[slot] = byte_count;
+    }
+    memcpy(sink->buffers[slot], pcm_bytes, (size_t)byte_count);
+
+    memset(&sink->headers[slot], 0, sizeof(sink->headers[slot]));
+    sink->headers[slot].lpData = (LPSTR)sink->buffers[slot];
+    sink->headers[slot].dwBufferLength = (DWORD)byte_count;
+    mr = waveOutPrepareHeader(sink->device,
+                              &sink->headers[slot],
+                              sizeof(sink->headers[slot]));
+    if (mr != MMSYSERR_NOERROR) {
+        pm_waveout_error(error_text, error_text_bytes,
+                         "waveOutPrepareHeader failed");
+        return PMEDIA_ERROR_NATIVE;
+    }
+    sink->prepared[slot] = 1;
+    mr = waveOutWrite(sink->device,
+                      &sink->headers[slot],
+                      sizeof(sink->headers[slot]));
+    if (mr != MMSYSERR_NOERROR) {
+        waveOutUnprepareHeader(sink->device,
+                               &sink->headers[slot],
+                               sizeof(sink->headers[slot]));
+        sink->prepared[slot] = 0;
+        memset(&sink->headers[slot], 0, sizeof(sink->headers[slot]));
+        pm_waveout_error(error_text, error_text_bytes,
+                         "waveOutWrite failed");
+        return PMEDIA_ERROR_NATIVE;
+    }
+    if (!sink->clock_anchored) {
+        sink->base_pts_us = pts_us >= 0 ? pts_us : 0;
+        sink->last_clock_us = sink->base_pts_us;
+        sink->clock_anchored = 1;
+    }
+    sink->pending[slot] = 1;
+    sink->slot_samples[slot] = sample_count;
+    sink->queued_samples += (pm_position)sample_count;
+    sink->next_slot = (slot + 1) % PMEDIA_SINK_BUFFERS;
+    return PMEDIA_OK;
+}
+
+int pmedia_waveout_sink_flush(pmedia_waveout_sink *sink,
+                              char *error_text,
+                              int error_text_bytes)
+{
+    int res;
+
+    if (sink == NULL) return PMEDIA_ERROR_ARGUMENT;
+    if (!sink->opened || sink->stage_bytes <= 0) return PMEDIA_OK;
+    res = pmedia_waveout_sink_collect(sink);
+    if (res != PMEDIA_OK) return res;
+    res = pm_sink_submit_raw(sink, sink->stage_buf, sink->stage_bytes,
+                             sink->stage_samples, sink->stage_pts_us,
+                             error_text, error_text_bytes);
+    if (res == PMEDIA_OK) {
+        sink->stage_bytes = 0;
+        sink->stage_samples = 0;
+        sink->stage_pts_us = 0;
+    }
+    return res;
+}
+
 int pmedia_waveout_sink_write(pmedia_waveout_sink *sink,
                               const pm_audio_block *block,
                               int volume,
@@ -635,11 +747,9 @@ int pmedia_waveout_sink_write(pmedia_waveout_sink *sink,
                               char *error_text,
                               int error_text_bytes)
 {
-    int slot;
-    int i;
     int res;
     int expected_bytes;
-    MMRESULT mr;
+    int need_cap;
 
     if (sink == NULL || block == NULL || block->data == NULL ||
         block->bytes <= 0 || block->samples <= 0) {
@@ -664,68 +774,55 @@ int pmedia_waveout_sink_write(pmedia_waveout_sink *sink,
     res = pmedia_waveout_sink_collect(sink);
     if (res != PMEDIA_OK) return res;
 
-    slot = -1;
-    for (i = 0; i < PMEDIA_SINK_BUFFERS; i++) {
-        int cand;
-        cand = (sink->next_slot + i) % PMEDIA_SINK_BUFFERS;
-        if (!sink->pending[cand]) {
-            slot = cand;
-            break;
-        }
+    /* Ensure a hardware slot is free before accepting new audio so callers
+     * receive clean backpressure once all 8 x 16 KiB (~743 ms) slots fill. */
+    if (pm_sink_find_free_slot(sink) < 0) {
+        return PMEDIA_WOULD_BLOCK;
     }
-    if (slot < 0) return PMEDIA_WOULD_BLOCK;
 
-    if (sink->buffer_caps[slot] < block->bytes) {
+    /* If appending would overflow 32 KiB max buffer, flush current stage first. */
+    if (sink->stage_bytes > 0 &&
+        sink->stage_bytes + block->bytes > PMEDIA_SINK_MAX_BYTES) {
+        res = pmedia_waveout_sink_flush(sink, error_text, error_text_bytes);
+        if (res != PMEDIA_OK) return res;
+        if (pm_sink_find_free_slot(sink) < 0) return PMEDIA_WOULD_BLOCK;
+    }
+
+    need_cap = sink->stage_bytes + block->bytes;
+    if (sink->stage_cap < need_cap) {
+        int alloc_cap;
         unsigned char *grown;
-        grown = (unsigned char *)realloc(sink->buffers[slot], (size_t)block->bytes);
+        alloc_cap = need_cap < PMEDIA_SINK_COALESCE_BYTES ?
+                    PMEDIA_SINK_COALESCE_BYTES : need_cap;
+        grown = (unsigned char *)realloc(sink->stage_buf, (size_t)alloc_cap);
         if (grown == NULL) {
             pm_waveout_error(error_text, error_text_bytes,
-                             "WaveOut sink slot allocation failed");
+                             "WaveOut sink staging buffer allocation failed");
             return PMEDIA_ERROR_MEMORY;
         }
-        sink->buffers[slot] = grown;
-        sink->buffer_caps[slot] = block->bytes;
+        sink->stage_buf = grown;
+        sink->stage_cap = alloc_cap;
     }
-
-    pmedia_waveout_scale_s16le((short *)sink->buffers[slot],
-                               (const short *)block->data,
-                               block->samples * sink->channels,
-                               volume, muted);
-
-    memset(&sink->headers[slot], 0, sizeof(sink->headers[slot]));
-    sink->headers[slot].lpData = (LPSTR)sink->buffers[slot];
-    sink->headers[slot].dwBufferLength = (DWORD)block->bytes;
-    mr = waveOutPrepareHeader(sink->device,
-                              &sink->headers[slot],
-                              sizeof(sink->headers[slot]));
-    if (mr != MMSYSERR_NOERROR) {
-        pm_waveout_error(error_text, error_text_bytes,
-                         "waveOutPrepareHeader failed");
-        return PMEDIA_ERROR_NATIVE;
-    }
-    sink->prepared[slot] = 1;
-    mr = waveOutWrite(sink->device,
-                      &sink->headers[slot],
-                      sizeof(sink->headers[slot]));
-    if (mr != MMSYSERR_NOERROR) {
-        waveOutUnprepareHeader(sink->device,
-                               &sink->headers[slot],
-                               sizeof(sink->headers[slot]));
-        sink->prepared[slot] = 0;
-        memset(&sink->headers[slot], 0, sizeof(sink->headers[slot]));
-        pm_waveout_error(error_text, error_text_bytes,
-                         "waveOutWrite failed");
-        return PMEDIA_ERROR_NATIVE;
+    if (sink->stage_bytes == 0) {
+        sink->stage_pts_us = block->pts_us >= 0 ? block->pts_us : 0;
     }
     if (!sink->clock_anchored) {
         sink->base_pts_us = block->pts_us >= 0 ? block->pts_us : 0;
         sink->last_clock_us = sink->base_pts_us;
         sink->clock_anchored = 1;
     }
-    sink->pending[slot] = 1;
-    sink->slot_samples[slot] = block->samples;
-    sink->queued_samples += (pm_position)block->samples;
-    sink->next_slot = (slot + 1) % PMEDIA_SINK_BUFFERS;
+    pmedia_waveout_scale_s16le((short *)(sink->stage_buf + sink->stage_bytes),
+                               (const short *)block->data,
+                               block->samples * sink->channels,
+                               volume, muted);
+    sink->stage_bytes += block->bytes;
+    sink->stage_samples += block->samples;
+
+    /* Coalesce micro-frames (e.g. 23 ms AAC packets) into >= 16 KiB (~93 ms)
+     * DMA chunks so WM6 WaveAPI drivers never click/stutter on 4 KiB churn. */
+    if (sink->stage_bytes >= PMEDIA_SINK_COALESCE_BYTES) {
+        return pmedia_waveout_sink_flush(sink, error_text, error_text_bytes);
+    }
     return PMEDIA_OK;
 }
 
@@ -783,7 +880,8 @@ int pmedia_waveout_sink_get_clock_us(pmedia_waveout_sink *sink,
     }
     (void)pmedia_waveout_sink_collect(sink);
     max_us = sink->base_pts_us +
-             (sink->queued_samples * 1000000) / (pm_position)sink->sample_rate;
+             ((sink->queued_samples + (pm_position)sink->stage_samples) * 1000000) /
+             (pm_position)sink->sample_rate;
     if (pm_waveout_query_hw_samples(sink->device, sink->sample_rate,
                                     sink->block_align, &hw_samples)) {
         played_us = sink->base_pts_us +
