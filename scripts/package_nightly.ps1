@@ -331,7 +331,7 @@ foreach ($targetPlatform in $targetPlatforms) {
     $includedAccelNames = @()
     $missingAccelNames = @()
     if ($targetPlatform -eq "Armv4i") {
-        foreach ($accelName in @("positron_accel_armv5te.dll", "positron_accel_armv6.dll", "positron_accel_armv7.dll")) {
+        foreach ($accelName in @("positron_accel_armv5te.dll", "positron_accel_armv6.dll", "positron_accel_armv6_vfp.dll", "positron_accel_armv7.dll")) {
             $relAccel = ("positron_accel\bin\{0}\{1}" -f $resolvedConfig, $accelName)
             if (Test-Path -LiteralPath (Join-Path $repoRoot $relAccel) -PathType Leaf) {
                 $optionalAccel += @{ Relative = $relAccel; Archive = $accelName }

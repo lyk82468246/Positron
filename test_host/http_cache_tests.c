@@ -635,11 +635,12 @@ BOOL test1392_http_cache_contract(void)
     /* 6. HTTPS TLS public max-age=60: cold handshake vs 5 warm zero-network hits */
     srv->tls_id = PTls_IdentityLoadOrCreate(cert_path, key_path);
     HCACHE_CHECK(srv->tls_id != NULL, "PTls_IdentityLoadOrCreate failed");
-    base_port = 19443 + (int)(GetTickCount() % 800);
+    base_port = (int)(GetTickCount() % 800);
     for (i = 0; i < 24; ++i) {
-        srv->tls_listener = PTls_ServerListen(srv->tls_id, base_port + i, 0, 12000);
+        int cand_port = 19443 + ((base_port + i * 29) % 800);
+        srv->tls_listener = PTls_ServerListen(srv->tls_id, cand_port, 0, 12000);
         if (srv->tls_listener != NULL) {
-            srv->tls_port = base_port + i;
+            srv->tls_port = cand_port;
             break;
         }
     }

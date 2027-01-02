@@ -40,6 +40,9 @@ if /I "%CFG%"=="Release" if /I not "%ACTION%"=="Clean" (
     if not exist "%ROOT%\positron_accel\bin\Release\positron_accel_armv6.dll" (
         call "%ROOT%\scripts\build_accel_cegcc.bat" Release
         if errorlevel 1 exit /b 1
+    ) else if not exist "%ROOT%\positron_accel\bin\Release\positron_accel_armv6_vfp.dll" (
+        call "%ROOT%\scripts\build_accel_cegcc.bat" Release
+        if errorlevel 1 exit /b 1
     ) else if not exist "%ROOT%\positron_accel\bin\Release\positron_accel_armv7.dll" (
         call "%ROOT%\scripts\build_accel_cegcc.bat" Release
         if errorlevel 1 exit /b 1

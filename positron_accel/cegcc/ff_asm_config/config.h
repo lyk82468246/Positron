@@ -15,7 +15,9 @@
 #define HAVE_ARMV6 1
 #define HAVE_ARMV6T2 0
 #define HAVE_ARMV6T2_EXTERNAL 0
+#ifndef HAVE_VFP
 #define HAVE_VFP 0
+#endif
 #define HAVE_VFPV3 0
 #define HAVE_NEON 0
 #define EXTERN_ASM

@@ -221,7 +221,7 @@ Browser 的默认页面 JS 预算维持 `1.5 MiB`，应用级/上限已借 `0x42
 **状态：方法论与 P0–P4 路线见 [WM/CE 工程方法论与分步落地指南](../docs/WM_CE_ENGINEERING_PLAYBOOK.md)；P1（`dumpbin` PE/反汇编门禁与 32 位 RAPI 自举）、P2（21 工程 VS2008 `Win32` Debug/Release 双目标构建与 25 项宿主机回归）、P3B `--headless` 与 P3C（CE 5.0 / WM 5.0 单二进制 `5.00` 及动态壳/网络/选择器）均已落地。**
 
 - **P3 余项**：3A 下载防休眠/写前空间守卫已由媒体源层落地 `AppMediaPower_KeepAwake` + `AppMediaStorage_HasFreeSpace`（8 MiB），下载层接线及 3B `wceload.exe` CAB 升级留存门待补。
-- **P4（阶段 1–3 已过 PA690/H-21 实机，已扩至 10 核 + `PositronAccelMediaDsp` FFmpeg 解码汇编）**：ABI v1、SEH 加载器、4 插件（ARMv6 编入 FFmpeg 官方 `simple_idct_armv6`/`idctdsp_armv6`/`mpegaudiodsp_fixed_armv6`；ARMv7 增补仅 `d0–d15/q0–q7` NEON `yuv420_to_rgb565`/`pcm_fltp_to_s16le`/H.264 IDCT/Chroma MC/AAC Float DSP，CeGCC `objdump` + `dumpbin` 双门禁锁零 `d16–d31`）与 `TEST 1397` 已过本地全量验证；待 PA690/H-21/S3C6410 真机实测。
+- **P4（5 档阶梯 `armv7 → armv6_vfp → armv6 → armv5te → armv4i`，10 核 + `PositronAccelMediaDsp` FFmpeg 解码汇编）**：ABI v1、SEH 加载器、4 枚 ARM 插件（ARMv6 编入 FFmpeg 官方 `simple_idct_armv6`/`idctdsp_armv6`/`mpegaudiodsp_fixed_armv6`；ARMv6+VFP11 新增 `positron_accel_armv6_vfp.dll` 叠加 RunFast VFPv2 `d0–d15` + FFmpeg `float_dsp_vfp.S` 并已过 EC T820 双配置真机门；ARMv7 增补仅 `d0–d15/q0–q7` NEON，CeGCC `objdump` + `dumpbin` 双门禁锁零 `d16–d31`）与 `TEST 1397` 均已过门；待 PA690 实测 ARMv7 NEON 及 H-21 复核无 VFP 回退 `armv6`。
 
 #### Runtime. 纯资源应用与隔离存储
 
@@ -241,9 +241,9 @@ Browser 的默认页面 JS 预算维持 `1.5 MiB`，应用级/上限已借 `0x42
 
 #### Media. 完整音视频接入路线（Stage M0–M5）
 
-**状态：Stage M0–M5 已通过 EC T820（ARMv6 192 DPI）Release + Debug 双配置真机门（全部 35 项媒体/加速/HTTP/Runtime/HTML5 回归 + 30 项全栈非媒体回归 0 错 0 dump；`positron.exe` `--accel=off/armv5te/armv6/auto` 4/4 通过）、Win32 双配置 62/62、CeGCC 双反汇编、ARMV4I 15+3 PE 与统一 CAB 24 文件 SHA-256 校验；ARMv7 NEON 实机门待连 PA690。**
+**状态：Stage M0–M5 及新增 `positron_accel_armv6_vfp.dll`（ARMv6 SIMD + VFP11 RunFast `d0–d15`）已通过 EC T820（S3C6410 ARMv6+VFP11 / 192 DPI）Release + Debug 双配置真机门（0 错 0 dump，AAC Float DSP `150→1 ms`；`positron.exe` `--accel=off/armv5te/armv6/armv6_vfp/auto` 全过）、Win32 双配置 62/62、CeGCC 双反汇编、ARMV4I 15+4 PE 与统一 CAB 25 文件 SHA-256 校验；ARMv7 NEON 实机门待连 PA690。**
 
-- **已验收非 ARMv7 全栈（M0–M5）**：Media ABI 1.6（流式 AVIO/512 KiB/非零 seek、4 槽 WaveOut S16LE 主时钟与音量静音、P4 `yuv420_to_rgb565` + `SYNC_AV` 分级丢帧、P4 `PositronAccelMediaDsp` FFmpeg ARMv6 + 跨 DLL 引用计数钉住）；`positron_http` Range/206（`TEST 1406`）与 `app_media_source`；`positron.exe` 懒加载播放器、Runtime API v4 `media.playback`（`TEST 1408`）与有界 HTML5 `<audio>`/`<video>`（`TEST 1407`）；FFmpeg 255 C + 3 ARMv6 `.S` LGPLv2.1-or-later 审计与统一 CAB（含 `positron_media.dll` + `COPYING.LGPLv2.1`）。
+- **已验收非 ARMv7 全栈（M0–M5）**：Media ABI 1.6（流式 AVIO/512 KiB/非零 seek、4 槽 WaveOut S16LE 主时钟与音量静音、P4 `yuv420_to_rgb565` + `SYNC_AV` 分级丢帧、P4 `PositronAccelMediaDsp` FFmpeg ARMv6 + VFP11 RunFast + 跨 DLL 引用计数钉住）；`positron_http` Range/206（`TEST 1406`）与 `app_media_source`；`positron.exe` 懒加载播放器、Runtime API v4 `media.playback`（`TEST 1408`）与有界 HTML5 `<audio>`/`<video>`（`TEST 1407`）；FFmpeg 255 C + 4 ARM `.S` LGPLv2.1-or-later 审计与统一 CAB（含 `positron_media.dll`、`COPYING.LGPLv2.1` 与 4 枚 ARM 加速 DLL）。
 - **Owner & 边界：** `positron_media`/`positron_http`/`core`/`browser`/`runtime` 各自拥有对应公共语义，宿主只拥有线程/窗口/防休眠；软解限 640×480、8-bit 4:2:0 渐进，不含 AV1/HEVC/VP9/编码/DRM/字幕。
 - **剩余待办：** PA690（ARMv7 NEON）实机跑 `TEST 1397` 与 `TEST 1403–1408`，以及真机人工听感/视频/防休眠/PXI v4 音频/HTML5 媒体页与统一 CAB 清洁安装/升级/卸载验收。
 

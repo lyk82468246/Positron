@@ -743,6 +743,7 @@ static int pacc_verify_vtable_golden(const PositronAccelVTable *vt)
             0xBA7816BFU, 0x8F01CFEAU, 0x414140DEU, 0x5DAE2223U,
             0xB00361A3U, 0x96177A9CU, 0xB410FF61U, 0xF20015ADU
         };
+        const volatile unsigned int *exp_ro = expected;
         unsigned char blk[64];
         int i;
 
@@ -751,7 +752,7 @@ static int pacc_verify_vtable_golden(const PositronAccelVTable *vt)
         blk[63] = 24;
         vt->sha256_process(st, blk);
         for (i = 0; i < 8; ++i) {
-            if (st[i] != expected[i]) {
+            if (st[i] != exp_ro[i]) {
                 return 102;
             }
         }

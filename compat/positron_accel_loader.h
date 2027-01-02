@@ -17,13 +17,14 @@ extern "C" {
 #endif
 
 typedef enum PositronAccelMode {
-    POSITRON_ACCEL_MODE_AUTO    = 0,
-    POSITRON_ACCEL_MODE_NONE    = 1,
-    POSITRON_ACCEL_MODE_ARMV7   = 2,
-    POSITRON_ACCEL_MODE_ARMV6   = 3,
-    POSITRON_ACCEL_MODE_ARMV5TE = 4,
-    POSITRON_ACCEL_MODE_VFPV2   = 5,
-    POSITRON_ACCEL_MODE_X86     = 6
+    POSITRON_ACCEL_MODE_AUTO      = 0,
+    POSITRON_ACCEL_MODE_NONE      = 1,
+    POSITRON_ACCEL_MODE_ARMV7     = 2,
+    POSITRON_ACCEL_MODE_ARMV6     = 3,
+    POSITRON_ACCEL_MODE_ARMV5TE   = 4,
+    POSITRON_ACCEL_MODE_ARMV6_VFP = 5,
+    POSITRON_ACCEL_MODE_VFPV2     = 5,
+    POSITRON_ACCEL_MODE_X86       = 6
 } PositronAccelMode;
 
 typedef struct PositronAccelStatus {
@@ -45,7 +46,7 @@ void PositronAccel_Init(void);
  * specific plugin failed to load or failed SEH/self-test. */
 int PositronAccel_SelectMode(PositronAccelMode mode);
 
-/* Parse mode name ("auto", "none", "armv7", "armv6", "armv5te", "vfpv2", "x86").
+/* Parse mode name ("auto", "none", "armv7", "armv6_vfp", "armv6", "armv5te", "vfpv2", "x86").
  * Returns 1 on match, 0 on unknown string. */
 int PositronAccel_ParseMode(const char *name, PositronAccelMode *out_mode);
 

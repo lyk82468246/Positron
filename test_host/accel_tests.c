@@ -1147,7 +1147,8 @@ static void run_ab_benchmark(const PositronAccelVTable *vt,
         unsigned long *out_mpi_ref, unsigned long *out_mpi_opt,
         unsigned long *out_crc_ref, unsigned long *out_crc_opt,
         unsigned long *out_aes_ref, unsigned long *out_aes_opt,
-        unsigned long *out_gcm_ref, unsigned long *out_gcm_opt)
+        unsigned long *out_gcm_ref, unsigned long *out_gcm_opt,
+        unsigned long *out_fdsp_ref, unsigned long *out_fdsp_opt)
 {
     unsigned int src[64];
     unsigned int dst[68];
@@ -1159,11 +1160,13 @@ static void run_ab_benchmark(const PositronAccelVTable *vt,
     DWORD t0;
     int iter;
     volatile unsigned int sink = 0U;
+    volatile float fsink = 0.0f;
 
     *out_mpi_ref = 0UL; *out_mpi_opt = 0UL;
     *out_crc_ref = 0UL; *out_crc_opt = 0UL;
     *out_aes_ref = 0UL; *out_aes_opt = 0UL;
     *out_gcm_ref = 0UL; *out_gcm_opt = 0UL;
+    *out_fdsp_ref = 0UL; *out_fdsp_opt = 0UL;
 
     for (iter = 0; iter < 64; ++iter) {
         src[iter] = 0x9E3779B9U ^ ((unsigned int) iter * 0x01010101U);
@@ -1255,7 +1258,48 @@ static void run_ab_benchmark(const PositronAccelVTable *vt,
         *out_gcm_opt = (unsigned long) (GetTickCount() - t0);
         sink ^= blk[0];
     }
+
+    /* AAC-LC Float DSP A/B benchmark: 512 iterations x 128-point window + butterflies */
+    {
+        float fa[128], fb[128], fw[256], fo[256];
+        int k;
+        for (k = 0; k < 128; ++k) {
+            fa[k] = ((float) (k - 64)) * 0.01f;
+            fb[k] = ((float) (63 - k)) * 0.01f;
+        }
+        for (k = 0; k < 256; ++k) {
+            fw[k] = ((float) (k + 1)) * 0.003f;
+        }
+        t0 = GetTickCount();
+        for (iter = 0; iter < 512; ++iter) {
+            for (k = 0; k < 128; ++k) {
+                int j = 127 - k;
+                fo[k]       = fa[k] * fw[128 + j] - fb[j] * fw[k];
+                fo[128 + j] = fa[k] * fw[k]       + fb[j] * fw[128 + j];
+            }
+            for (k = 0; k < 128; ++k) {
+                float t = fo[k] - fo[128 + k];
+                fo[k] = fo[k] + fo[128 + k];
+                fo[128 + k] = t;
+            }
+        }
+        *out_fdsp_ref = (unsigned long) (GetTickCount() - t0);
+        fsink += fo[0];
+
+        if (vt != NULL && vt->media_dsp != NULL &&
+                vt->media_dsp->vector_fmul_window != NULL &&
+                vt->media_dsp->butterflies_float != NULL) {
+            t0 = GetTickCount();
+            for (iter = 0; iter < 512; ++iter) {
+                vt->media_dsp->vector_fmul_window(fo, fa, fb, fw, 128);
+                vt->media_dsp->butterflies_float(fo, fo + 128, 128);
+            }
+            *out_fdsp_opt = (unsigned long) (GetTickCount() - t0);
+            fsink += fo[0];
+        }
+    }
     (void) sink;
+    (void) fsink;
 }
 
 /* Public Image consumer: exercise the CE software path on Win32, including
@@ -1455,19 +1499,38 @@ static int verify_gzip_crc_parity(void)
 
 /* ---------------- Public TEST 1397 entry point ---------------- */
 
-BOOL test1397_accel_plugins(void)
+static int g_test1397_phase = 0;
+
+static int test1397_seh_filter(EXCEPTION_POINTERS *ep, DWORD *out_code,
+        unsigned long *out_pc, unsigned long *out_va)
+{
+    if (ep != NULL && ep->ExceptionRecord != NULL) {
+        if (out_code != NULL) *out_code = ep->ExceptionRecord->ExceptionCode;
+        if (out_pc != NULL) *out_pc = (unsigned long) (size_t) ep->ExceptionRecord->ExceptionAddress;
+        if (out_va != NULL) {
+            *out_va = (ep->ExceptionRecord->NumberParameters >= 2U) ?
+                    (unsigned long) ep->ExceptionRecord->ExceptionInformation[1] : 0UL;
+        }
+    }
+    return EXCEPTION_EXECUTE_HANDLER;
+}
+
+static BOOL test1397_accel_plugins_inner(void)
 {
     PositronAccelStatus st;
     PositronAccelMode parsed;
     const PositronAccelVTable *vt;
     unsigned long mpi_ref = 0UL, mpi_opt = 0UL, crc_ref = 0UL, crc_opt = 0UL;
     unsigned long aes_ref = 0UL, aes_opt = 0UL, gcm_ref = 0UL, gcm_opt = 0UL;
+    unsigned long fdsp_ref = 0UL, fdsp_opt = 0UL;
     int probed_ok = 0;
     int probed_seh_reject = 0;
 
+    g_test1397_phase = 1;
     g_accel_err[0] = '\0';
     g_accel_summary[0] = '\0';
     if (!verify_gzip_crc_parity()) return FALSE;
+    g_test1397_phase = 2;
 #ifndef _WIN32_WCE
     if (!verify_software_scaled_image()) return FALSE;
     if (!verify_tls_record_calls()) return FALSE;
@@ -1480,6 +1543,10 @@ BOOL test1397_accel_plugins(void)
             parsed != POSITRON_ACCEL_MODE_NONE ||
             !PositronAccel_ParseMode("armv7", &parsed) ||
             parsed != POSITRON_ACCEL_MODE_ARMV7 ||
+            !PositronAccel_ParseMode("armv6_vfp", &parsed) ||
+            parsed != POSITRON_ACCEL_MODE_ARMV6_VFP ||
+            !PositronAccel_ParseMode("vfpv2", &parsed) ||
+            parsed != POSITRON_ACCEL_MODE_ARMV6_VFP ||
             !PositronAccel_ParseMode("armv6", &parsed) ||
             parsed != POSITRON_ACCEL_MODE_ARMV6 ||
             !PositronAccel_ParseMode("armv5te", &parsed) ||
@@ -1516,16 +1583,20 @@ BOOL test1397_accel_plugins(void)
             const char *tag;
         } probes[] = {
             { POSITRON_ACCEL_MODE_ARMV7, L"positron_accel_armv7.dll", "armv7" },
+            { POSITRON_ACCEL_MODE_ARMV6_VFP, L"positron_accel_armv6_vfp.dll", "armv6_vfp" },
             { POSITRON_ACCEL_MODE_ARMV6, L"positron_accel_armv6.dll", "armv6" },
             { POSITRON_ACCEL_MODE_ARMV5TE, L"positron_accel_armv5te.dll", "armv5te" }
         };
         size_t i;
 
         for (i = 0U; i < sizeof(probes) / sizeof(probes[0]); ++i) {
-            int loaded = PositronAccel_SelectMode(probes[i].mode);
+            int loaded;
+            g_test1397_phase = 10 + (int) i;
+            loaded = PositronAccel_SelectMode(probes[i].mode);
             PositronAccel_GetStatus(&st);
             if (loaded && st.plugin_loaded) {
                 vt = PositronAccel_GetVTable();
+                g_test1397_phase = 20 + (int) i;
                 if (!verify_vtable_bit_exact(vt, probes[i].tag)) {
                     PositronAccel_SelectMode(POSITRON_ACCEL_MODE_AUTO);
                     return FALSE;
@@ -1553,6 +1624,7 @@ BOOL test1397_accel_plugins(void)
 #endif
 
     /* 4. Restore AUTO mode and verify active backend bit-exact + A/B timing */
+    g_test1397_phase = 30;
     if (!PositronAccel_SelectMode(POSITRON_ACCEL_MODE_AUTO)) {
         accel_set_err("SelectMode(AUTO) failed");
         return FALSE;
@@ -1564,6 +1636,7 @@ BOOL test1397_accel_plugins(void)
     /* On Win32 host test runs, positron_accel_x86.dll is staged beside test_host.exe.
      * If present, it MUST load cleanly and pass all 7 bit-exact kernel checks. */
     if (st.plugin_loaded) {
+        g_test1397_phase = 31;
         if (!verify_vtable_bit_exact(vt, st.backend_name)) {
             return FALSE;
         }
@@ -1571,26 +1644,57 @@ BOOL test1397_accel_plugins(void)
     }
 #else
     if (st.plugin_loaded) {
+        g_test1397_phase = 31;
         if (!verify_vtable_bit_exact(vt, st.backend_name)) {
             return FALSE;
         }
     }
 #endif
 
+    g_test1397_phase = 40;
     run_ab_benchmark(st.plugin_loaded ? vt : NULL,
             &mpi_ref, &mpi_opt, &crc_ref, &crc_opt,
-            &aes_ref, &aes_opt, &gcm_ref, &gcm_opt);
+            &aes_ref, &aes_opt, &gcm_ref, &gcm_opt,
+            &fdsp_ref, &fdsp_opt);
+    g_test1397_phase = 50;
 
     _snprintf(g_accel_summary, sizeof(g_accel_summary) - 1U,
-            "Accel backend=%s dll=%s reason=%s probe=[%s] os=0x%02X seh=0x%02X probed_ok=%d seh_reject=%d mpi_ms=%lu/%lu crc_ms=%lu/%lu aes_ms=%lu/%lu gcm_ms=%lu/%lu",
+            "Accel backend=%s dll=%s reason=%s probe=[%s] os=0x%02X seh=0x%02X probed_ok=%d seh_reject=%d mpi_ms=%lu/%lu crc_ms=%lu/%lu aes_ms=%lu/%lu gcm_ms=%lu/%lu fdsp_ms=%lu/%lu",
             st.backend_name, st.loaded_dll, st.last_reason,
             st.probe_log[0] ? st.probe_log : "-",
             st.os_reported_mask, st.seh_verified_mask,
             probed_ok, probed_seh_reject,
             mpi_ref, mpi_opt, crc_ref, crc_opt,
-            aes_ref, aes_opt, gcm_ref, gcm_opt);
+            aes_ref, aes_opt, gcm_ref, gcm_opt,
+            fdsp_ref, fdsp_opt);
     g_accel_summary[sizeof(g_accel_summary) - 1U] = '\0';
     return TRUE;
+}
+
+BOOL test1397_accel_plugins(void)
+{
+    DWORD code = 0UL;
+    unsigned long pc = 0UL;
+    unsigned long va = 0UL;
+    BOOL ok = FALSE;
+
+#ifdef _MSC_VER
+    __try {
+        ok = test1397_accel_plugins_inner();
+    } __except (test1397_seh_filter(GetExceptionInformation(), &code, &pc, &va)) {
+        char msg[160];
+        _snprintf(msg, sizeof(msg) - 1U,
+                "TEST 1397 SEH exception phase=%d code=0x%08lX pc=0x%08lX va=0x%08lX",
+                g_test1397_phase, (unsigned long) code, pc, va);
+        msg[sizeof(msg) - 1U] = '\0';
+        accel_set_err(msg);
+        return FALSE;
+    }
+    return ok;
+#else
+    (void) code; (void) pc; (void) va; (void) ok;
+    return test1397_accel_plugins_inner();
+#endif
 }
 
 const char *test1397_accel_plugins_summary(void)

@@ -261,6 +261,7 @@ static void accel_append_probe(const WCHAR *dll_name, const char *reason)
 
     if (dll_name != NULL) {
         if (wcsstr(dll_name, L"armv7") != NULL) tag = "v7";
+        else if (wcsstr(dll_name, L"armv6_vfp") != NULL) tag = "v6vfp";
         else if (wcsstr(dll_name, L"armv6") != NULL) tag = "v6";
         else if (wcsstr(dll_name, L"armv5te") != NULL) tag = "v5";
         else if (wcsstr(dll_name, L"vfpv2") != NULL) tag = "vfp2";
@@ -535,9 +536,9 @@ static int accel_try_reuse_any_resident(void)
     static const WCHAR * const candidates[] = {
 #ifdef _WIN32_WCE
         L"positron_accel_armv7.dll",
+        L"positron_accel_armv6_vfp.dll",
         L"positron_accel_armv6.dll",
-        L"positron_accel_armv5te.dll",
-        L"positron_accel_vfpv2.dll"
+        L"positron_accel_armv5te.dll"
 #else
         L"positron_accel_x86.dll"
 #endif
@@ -572,9 +573,9 @@ static void accel_init_internal(void)
     }
 #ifdef _WIN32_WCE
     if (accel_try_load_named(L"positron_accel_armv7.dll")) return;
+    if (accel_try_load_named(L"positron_accel_armv6_vfp.dll")) return;
     if (accel_try_load_named(L"positron_accel_armv6.dll")) return;
     if (accel_try_load_named(L"positron_accel_armv5te.dll")) return;
-    if (accel_try_load_named(L"positron_accel_vfpv2.dll")) return;
 #else
     if (accel_try_load_named(L"positron_accel_x86.dll")) return;
 #endif
@@ -623,8 +624,10 @@ int PositronAccel_ParseMode(const char *name, PositronAccelMode *out_mode)
         *out_mode = POSITRON_ACCEL_MODE_ARMV5TE;
         return 1;
     }
-    if (_stricmp(name, "vfpv2") == 0 || _stricmp(name, "vfp") == 0) {
-        *out_mode = POSITRON_ACCEL_MODE_VFPV2;
+    if (_stricmp(name, "armv6_vfp") == 0 || _stricmp(name, "armv6+vfp") == 0 ||
+            _stricmp(name, "armv6vfp") == 0 ||
+            _stricmp(name, "vfpv2") == 0 || _stricmp(name, "vfp") == 0) {
+        *out_mode = POSITRON_ACCEL_MODE_ARMV6_VFP;
         return 1;
     }
     if (_stricmp(name, "x86") == 0) {
@@ -656,9 +659,9 @@ int PositronAccel_SelectMode(PositronAccelMode mode)
         accel_reset_to_baseline("NOT_LOADED");
 #ifdef _WIN32_WCE
         if (accel_try_load_named(L"positron_accel_armv7.dll")) return 1;
+        if (accel_try_load_named(L"positron_accel_armv6_vfp.dll")) return 1;
         if (accel_try_load_named(L"positron_accel_armv6.dll")) return 1;
         if (accel_try_load_named(L"positron_accel_armv5te.dll")) return 1;
-        if (accel_try_load_named(L"positron_accel_vfpv2.dll")) return 1;
 #else
         if (accel_try_load_named(L"positron_accel_x86.dll")) return 1;
 #endif
@@ -677,8 +680,8 @@ int PositronAccel_SelectMode(PositronAccelMode mode)
     case POSITRON_ACCEL_MODE_ARMV5TE:
         ok = accel_try_load_named(L"positron_accel_armv5te.dll");
         break;
-    case POSITRON_ACCEL_MODE_VFPV2:
-        ok = accel_try_load_named(L"positron_accel_vfpv2.dll");
+    case POSITRON_ACCEL_MODE_ARMV6_VFP:
+        ok = accel_try_load_named(L"positron_accel_armv6_vfp.dll");
         break;
     case POSITRON_ACCEL_MODE_X86:
         ok = accel_try_load_named(L"positron_accel_x86.dll");

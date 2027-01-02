@@ -242,6 +242,12 @@
         }
         "Entry"
         {
+        "MsmKey" = "8:_POSITRON_ACCEL_ARMV6_VFP_DLL"
+        "OwnerKey" = "8:_UNDEFINED"
+        "MsmSig" = "8:_UNDEFINED"
+        }
+        "Entry"
+        {
         "MsmKey" = "8:_POSITRON_ACCEL_ARMV7_DLL"
         "OwnerKey" = "8:_UNDEFINED"
         "MsmSig" = "8:_UNDEFINED"
@@ -444,6 +450,24 @@
             {
             "SourcePath" = "8:..\\positron_accel\\bin\\Release\\positron_accel_armv6.dll"
             "TargetName" = "8:positron_accel_armv6.dll"
+            "Tag" = "8:"
+            "Folder" = "8:_B699A17CEB3C49F4954EB8EB97D4BE77"
+            "Condition" = "8:"
+            "Vital" = "11:TRUE"
+            "ReadOnly" = "11:FALSE"
+            "Hidden" = "11:FALSE"
+            "System" = "11:FALSE"
+            "Permanent" = "11:FALSE"
+            "SharedLegacy" = "11:FALSE"
+            "Register" = "3:0"
+            "Exclude" = "11:FALSE"
+            "IsolateTo" = "8:"
+            "IsDependency" = "11:FALSE"
+            }
+            "{BA458234-9B71-4F46-8107-E91156377184}:_POSITRON_ACCEL_ARMV6_VFP_DLL"
+            {
+            "SourcePath" = "8:..\\positron_accel\\bin\\Release\\positron_accel_armv6_vfp.dll"
+            "TargetName" = "8:positron_accel_armv6_vfp.dll"
             "Tag" = "8:"
             "Folder" = "8:_B699A17CEB3C49F4954EB8EB97D4BE77"
             "Condition" = "8:"

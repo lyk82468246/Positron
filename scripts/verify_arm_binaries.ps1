@@ -121,9 +121,10 @@ foreach ($t in $targets) {
 
 # Verify optional multi-ISA acceleration plugins (PE + dumpbin /disasm hard gate).
 $accelSpecs = @(
-    @{ Path = "positron_accel\bin\$Configuration\positron_accel_armv5te.dll"; Kind = "armv5te"; Required = (-not $AccelOnly) },
-    @{ Path = "positron_accel\bin\$Configuration\positron_accel_armv6.dll";   Kind = "armv6";   Required = $AccelOnly },
-    @{ Path = "positron_accel\bin\$Configuration\positron_accel_armv7.dll";   Kind = "armv7";   Required = $AccelOnly }
+    @{ Path = "positron_accel\bin\$Configuration\positron_accel_armv5te.dll";   Kind = "armv5te";   Required = (-not $AccelOnly) },
+    @{ Path = "positron_accel\bin\$Configuration\positron_accel_armv6.dll";     Kind = "armv6";     Required = $AccelOnly },
+    @{ Path = "positron_accel\bin\$Configuration\positron_accel_armv6_vfp.dll"; Kind = "armv6_vfp"; Required = $AccelOnly },
+    @{ Path = "positron_accel\bin\$Configuration\positron_accel_armv7.dll";     Kind = "armv7";     Required = $AccelOnly }
 )
 $accelChecked = 0
 foreach ($a in $accelSpecs) {
@@ -170,7 +171,7 @@ foreach ($a in $accelSpecs) {
         if ($dis -match '(?i)\b(fmuls|fmuld|fadds|vmul\.f|vadd\.f)\b') {
             $failures += "${leaf}: armv5te plugin must not contain VFP instructions"
         }
-    } elseif ($a.Kind -eq "armv6" -or $a.Kind -eq "armv7") {
+    } elseif ($a.Kind -eq "armv6" -or $a.Kind -eq "armv6_vfp" -or $a.Kind -eq "armv7") {
         if ($dlls.Count -ne 0) {
             $failures += "${leaf}: CeGCC plugin must have 0 external DLL imports, got: $($dlls -join ', ')"
         }
@@ -187,6 +188,13 @@ foreach ($a in $accelSpecs) {
             }
             if ($dis -match '(?i)\b(fmuls|fmuld|fadds|flds|fsts|vmul\.f|vadd\.f|vcvt\.|vldr|vstr)\b') {
                 $failures += "${leaf}: armv6 plugin must be vfp=0 (no VFP instructions)"
+            }
+        } elseif ($a.Kind -eq "armv6_vfp") {
+            if ($dis -match '(?i)(\brbit\b|\bE6FF[0-9A-F]F3[0-9A-F]\b)') {
+                $failures += "${leaf}: armv6_vfp plugin must NOT contain ARMv7 rbit instruction"
+            }
+            if ($dis -notmatch '(?i)\b(fmuls|flds|vmul\.f|vldr)\b') {
+                $failures += "${leaf}: armv6_vfp plugin expected VFPv2 (d0-d15) instructions in disasm"
             }
         } else {
             if ($dis -notmatch '(?i)(\brbit\b|\bE6FF[0-9A-F]F3[0-9A-F]\b)') {

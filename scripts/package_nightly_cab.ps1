@@ -71,7 +71,7 @@ function Assert-InfFile([string]$infPath, [string]$version, [string]$buildDate) 
         "positron_core\.dll", "positron_image\.dll", "positron_media\.dll",
         "positron_script\.dll",
         "positron_browser\.dll", "positron_accel_armv5te\.dll",
-        "positron_accel_armv6\.dll", "positron_accel_armv7\.dll",
+        "positron_accel_armv6\.dll", "positron_accel_armv6_vfp\.dll", "positron_accel_armv7\.dll",
         "PositronSymbolsBasic\.ttf",
         "PositronSymbols\.ttf", "PositronEmoji\.ttf", "LICENSE",
         "THIRD_PARTY\.md", "COPYING\.LGPLv2\.1", "OFL-NotoSymbols\.txt", "OFL-NotoSymbols2\.txt",
@@ -123,11 +123,12 @@ function Assert-CabPayload([string]$cab, [string]$evidenceRoot) {
             $files[$name] = @($folder.GetAttribute('type'), (Join-Path $directory $source))
         }
     }
-    if ($files.Count -ne 24) { Fail "Expected exactly 24 CAB payload files (got $($files.Count))" }
+    if ($files.Count -ne 25) { Fail "Expected exactly 25 CAB payload files (got $($files.Count))" }
     $expected = @{
         'positron.exe' = @('%InstallDir%', 'positron_app\bin\Release\positron.exe')
         'positron_accel_armv5te.dll' = @('%InstallDir%', 'positron_accel\bin\Release\positron_accel_armv5te.dll')
         'positron_accel_armv6.dll' = @('%InstallDir%', 'positron_accel\bin\Release\positron_accel_armv6.dll')
+        'positron_accel_armv6_vfp.dll' = @('%InstallDir%', 'positron_accel\bin\Release\positron_accel_armv6_vfp.dll')
         'positron_accel_armv7.dll' = @('%InstallDir%', 'positron_accel\bin\Release\positron_accel_armv7.dll')
         'COPYING.LGPLv2.1' = @('%InstallDir%\licenses', 'third_party\ffmpeg-3.4.14\COPYING.LGPLv2.1')
     }
@@ -144,7 +145,7 @@ function Assert-CabPayload([string]$cab, [string]$evidenceRoot) {
             Fail "CAB payload does not match Release output: $name"
         }
     }
-    Write-Host "CAB payload verified: EXE, 11 public DLLs (incl. positron_media.dll), LGPLv2.1 license, and 3 ARM accel DLLs match Release outputs."
+    Write-Host "CAB payload verified: EXE, 11 public DLLs (incl. positron_media.dll), LGPLv2.1 license, and 4 ARM accel DLLs match Release outputs."
 }
 
 function Get-Sha256Hex([string]$path) {
@@ -198,6 +199,7 @@ function Assert-CabInputs {
         (Join-Path $root "positron_browser\bin\Release\positron_browser.dll"),
         (Join-Path $root "positron_accel\bin\Release\positron_accel_armv5te.dll"),
         (Join-Path $root "positron_accel\bin\Release\positron_accel_armv6.dll"),
+        (Join-Path $root "positron_accel\bin\Release\positron_accel_armv6_vfp.dll"),
         (Join-Path $root "positron_accel\bin\Release\positron_accel_armv7.dll")
     )
     foreach ($path in $required) {
@@ -433,11 +435,11 @@ $releaseNotes = @(
     '',
     '### 平台兼容性与交互摘要',
     '- 单一 ARMV4I 二进制（`/subsystem:windowsce,5.00`）：WM6 主线零性能/功能退化，动态加载 `aygshell.dll`/`wininet.dll`/`toolhelp.dll` 与高版本 `coredll` 序号，纯 CE 5.0 自动回退标准顶部 `CommandBar`，无 `commdlg.dll` 的 ROM 或 Smartphone 自动使用内置文件选择器。',
-    '- 多 ISA 可选加速插件（同包内置）：随包安装 `positron_accel_armv5te.dll`、`positron_accel_armv6.dll`、`positron_accel_armv7.dll` 至应用目录，启动时由 Win32 SEH 实测探针自动匹配当前设备最高可用指令集（ARMv7-A + VFPv3-D16 / ARMv6 严格对齐整数 SIMD / ARMv5TE；ARMv4I 零泄漏回退内置基线），加速 TLS、图片预乘/混合与 ZIP 校验；支持 `--accel=<auto|none|armv7|armv6|armv5te>` 覆盖，状态见 `positron://about#system`。',
+    '- 多 ISA 可选加速插件（同包内置）：随包安装 `positron_accel_armv5te.dll`、`positron_accel_armv6.dll`、`positron_accel_armv6_vfp.dll`、`positron_accel_armv7.dll` 至应用目录，启动时由 Win32 SEH 实测探针自动匹配当前设备最高可用指令集（ARMv7-A + NEON d0–d15 / ARMv6 SIMD + VFP11 / ARMv6 严格对齐整数 SIMD / ARMv5TE；ARMv4I 零泄漏回退内置基线），加速 TLS、图片预乘/混合、ZIP 校验与 FFmpeg 音视频解码；支持 `--accel=<auto|none|armv7|armv6_vfp|armv6|armv5te>` 覆盖，状态见 `positron://about#system`。',
     '- 硬件 Back 键（非编辑文字时）：用于在方向键「焦点模式 / 四向滚动模式」间切换（不触发历史后退），快速连按 3 次退出程序；编辑文字时保留删字/取消行为。',
     '',
     '### 安装布局',
-    '- 应用与加速插件：`\Program Files\Positron\positron.exe`、`positron_accel_{armv5te,armv6,armv7}.dll`（许可证含 `COPYING.LGPLv2.1` 位于 `\Program Files\Positron\licenses`）',
+    '- 应用与加速插件：`\Program Files\Positron\positron.exe`、`positron_accel_{armv5te,armv6,armv6_vfp,armv7}.dll`（许可证含 `COPYING.LGPLv2.1` 位于 `\Program Files\Positron\licenses`）',
     '- 公共 DLL（11 个，含按需懒加载、常态 0 B Slot-0 开销的 `positron_media.dll`）：`\Windows\positron_*.dll`',
     '- 回退字体（3 个）：`\Windows\fonts\Positron*.ttf`',
     '- 快捷方式与关联：`\Windows\Start Menu\Programs\Positron.lnk` 及 `.pxi` 文件关联',
