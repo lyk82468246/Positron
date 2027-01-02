@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Positron Block Blast</title>
+<link rel="stylesheet" href="blockblast.css">
+</head>
+<body>
+<div id="app" class="app">
+  <div class="play-area">
+    <div class="board-col">
+      <div class="header-row">
+        <div class="brand">BLOCK</div>
+        <div id="btn-menu" class="menu-toggle" title="菜单" aria-label="菜单">
+          <div class="h-bar"></div>
+          <div class="h-bar"></div>
+          <div class="h-bar"></div>
+        </div>
+        <div class="score-box"><div class="score-label">得分</div><div id="score" class="score-val">0</div></div>
+        <div class="score-box"><div class="score-label">最高</div><div id="best" class="score-val">0</div></div>
+      </div>
+      <div id="menu-drawer" class="menu-drawer hidden">
+        <button id="drawer-new" type="button" class="drawer-btn">新局</button>
+        <button id="drawer-undo" type="button" class="drawer-btn" disabled>撤回</button>
+        <button id="drawer-dpad" type="button" class="drawer-btn">方向键:关</button>
+      </div>
+      <div id="board" class="board">
+        <div id="b0" class="cell c0"></div><div id="b1" class="cell c0"></div><div id="b2" class="cell c0"></div><div id="b3" class="cell c0"></div><div id="b4" class="cell c0"></div><div id="b5" class="cell c0"></div><div id="b6" class="cell c0"></div><div id="b7" class="cell c0"></div>
+        <div id="b8" class="cell c0"></div><div id="b9" class="cell c0"></div><div id="b10" class="cell c0"></div><div id="b11" class="cell c0"></div><div id="b12" class="cell c0"></div><div id="b13" class="cell c0"></div><div id="b14" class="cell c0"></div><div id="b15" class="cell c0"></div>
+        <div id="b16" class="cell c0"></div><div id="b17" class="cell c0"></div><div id="b18" class="cell c0"></div><div id="b19" class="cell c0"></div><div id="b20" class="cell c0"></div><div id="b21" class="cell c0"></div><div id="b22" class="cell c0"></div><div id="b23" class="cell c0"></div>
+        <div id="b24" class="cell c0"></div><div id="b25" class="cell c0"></div><div id="b26" class="cell c0"></div><div id="b27" class="cell c0"></div><div id="b28" class="cell c0"></div><div id="b29" class="cell c0"></div><div id="b30" class="cell c0"></div><div id="b31" class="cell c0"></div>
+        <div id="b32" class="cell c0"></div><div id="b33" class="cell c0"></div><div id="b34" class="cell c0"></div><div id="b35" class="cell c0"></div><div id="b36" class="cell c0"></div><div id="b37" class="cell c0"></div><div id="b38" class="cell c0"></div><div id="b39" class="cell c0"></div>
+        <div id="b40" class="cell c0"></div><div id="b41" class="cell c0"></div><div id="b42" class="cell c0"></div><div id="b43" class="cell c0"></div><div id="b44" class="cell c0"></div><div id="b45" class="cell c0"></div><div id="b46" class="cell c0"></div><div id="b47" class="cell c0"></div>
+        <div id="b48" class="cell c0"></div><div id="b49" class="cell c0"></div><div id="b50" class="cell c0"></div><div id="b51" class="cell c0"></div><div id="b52" class="cell c0"></div><div id="b53" class="cell c0"></div><div id="b54" class="cell c0"></div><div id="b55" class="cell c0"></div>
+        <div id="b56" class="cell c0"></div><div id="b57" class="cell c0"></div><div id="b58" class="cell c0"></div><div id="b59" class="cell c0"></div><div id="b60" class="cell c0"></div><div id="b61" class="cell c0"></div><div id="b62" class="cell c0"></div><div id="b63" class="cell c0"></div>
+      </div>
+    </div>
+    <div id="controls" class="ctrl-pane">
+      <div id="tray" class="tray">
+        <div id="slot0" class="slot">
+          <div id="mini0" class="mini">
+            <div id="m0_0" class="mc"></div><div id="m0_1" class="mc"></div><div id="m0_2" class="mc"></div><div id="m0_3" class="mc"></div><div id="m0_4" class="mc"></div>
+            <div id="m0_5" class="mc"></div><div id="m0_6" class="mc"></div><div id="m0_7" class="mc"></div><div id="m0_8" class="mc"></div><div id="m0_9" class="mc"></div>
+            <div id="m0_10" class="mc"></div><div id="m0_11" class="mc"></div><div id="m0_12" class="mc"></div><div id="m0_13" class="mc"></div><div id="m0_14" class="mc"></div>
+            <div id="m0_15" class="mc"></div><div id="m0_16" class="mc"></div><div id="m0_17" class="mc"></div><div id="m0_18" class="mc"></div><div id="m0_19" class="mc"></div>
+            <div id="m0_20" class="mc"></div><div id="m0_21" class="mc"></div><div id="m0_22" class="mc"></div><div id="m0_23" class="mc"></div><div id="m0_24" class="mc"></div>
+          </div>
+        </div>
+        <div id="slot1" class="slot">
+          <div id="mini1" class="mini">
+            <div id="m1_0" class="mc"></div><div id="m1_1" class="mc"></div><div id="m1_2" class="mc"></div><div id="m1_3" class="mc"></div><div id="m1_4" class="mc"></div>
+            <div id="m1_5" class="mc"></div><div id="m1_6" class="mc"></div><div id="m1_7" class="mc"></div><div id="m1_8" class="mc"></div><div id="m1_9" class="mc"></div>
+            <div id="m1_10" class="mc"></div><div id="m1_11" class="mc"></div><div id="m1_12" class="mc"></div><div id="m1_13" class="mc"></div><div id="m1_14" class="mc"></div>
+            <div id="m1_15" class="mc"></div><div id="m1_16" class="mc"></div><div id="m1_17" class="mc"></div><div id="m1_18" class="mc"></div><div id="m1_19" class="mc"></div>
+            <div id="m1_20" class="mc"></div><div id="m1_21" class="mc"></div><div id="m1_22" class="mc"></div><div id="m1_23" class="mc"></div><div id="m1_24" class="mc"></div>
+          </div>
+        </div>
+        <div id="slot2" class="slot">
+          <div id="mini2" class="mini">
+            <div id="m2_0" class="mc"></div><div id="m2_1" class="mc"></div><div id="m2_2" class="mc"></div><div id="m2_3" class="mc"></div><div id="m2_4" class="mc"></div>
+            <div id="m2_5" class="mc"></div><div id="m2_6" class="mc"></div><div id="m2_7" class="mc"></div><div id="m2_8" class="mc"></div><div id="m2_9" class="mc"></div>
+            <div id="m2_10" class="mc"></div><div id="m2_11" class="mc"></div><div id="m2_12" class="mc"></div><div id="m2_13" class="mc"></div><div id="m2_14" class="mc"></div>
+            <div id="m2_15" class="mc"></div><div id="m2_16" class="mc"></div><div id="m2_17" class="mc"></div><div id="m2_18" class="mc"></div><div id="m2_19" class="mc"></div>
+            <div id="m2_20" class="mc"></div><div id="m2_21" class="mc"></div><div id="m2_22" class="mc"></div><div id="m2_23" class="mc"></div><div id="m2_24" class="mc"></div>
+          </div>
+        </div>
+      </div>
+      <div id="status" class="status">拖动或点选方块放入棋盘</div>
+      <div id="dpad-wrap" class="dpad hidden">
+        <div class="dpad-row">
+          <button id="btn-cycle" type="button" class="dir-btn aux-btn">换块</button>
+          <button id="btn-up" type="button" class="dir-btn">↑</button>
+          <button id="btn-drop" type="button" class="dir-btn ok-btn">放置</button>
+        </div>
+        <div class="dpad-row">
+          <button id="btn-left" type="button" class="dir-btn">←</button>
+          <button id="btn-down" type="button" class="dir-btn">↓</button>
+          <button id="btn-right" type="button" class="dir-btn">→</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+<script src="blockblast.js"></script>
+</body>
+</html>

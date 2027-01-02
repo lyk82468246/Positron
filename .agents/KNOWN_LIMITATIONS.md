@@ -46,7 +46,7 @@ ZIP 仅有界 STORE/DEFLATE；PXI 首装与 HTTP 完整正文 gzip 已接线。
 ## 纯资源应用 Runtime
 
 - 首装限 revision1；更新限同 schema/权限。安全回收仅删无引用且 `.ownership` 完整的 `apps\pxi-*`，旧无清单目录保留。
-- Runtime API v2/v3（`network.http` 流式 SSE、`clipboard.write`、64 KiB SQL、v3 `launchMode` `browser`/`standalone` 独立进程、自定义图标、三壳声明式 `ui.softkeys` 与本地化开始菜单快捷方式）及 `positron_app/examples/chatbox`、`positron_app/examples/game2048` 示例已过正式构建与 Win32 实测，PA690（WM 6.5.3）上 `TEST 1396–1402`、ChatBox 安装及 2048 独立安装/软键/汉堡卷帘菜单/手势/布局已实机验证；ChatBox API 密钥明文存于应用隔离 SQLite，不提供系统安全密钥库，ChatBox 远端 HTTPS、WM6 32 进程约束下的多独立窗口并发、CE 5.0 专项门与 SIP/旋转仍待完整人工验收。
+- Runtime API v2/v3（`network.http` 流式 SSE、`clipboard.write`、64 KiB SQL、v3 `launchMode` `browser`/`standalone` 独立进程、自定义图标、三壳声明式 `ui.softkeys`、本地化开始菜单快捷方式、拖拽重排保留脚本指针捕获及 PPC/CE5/Win32 可滚动 `#32770` 安装确认框——SP 按 `AppShell_IsSmartphone()` 保留原生 `MessageBoxW`）及 `positron_app/examples/chatbox`、`positron_app/examples/game2048`、`positron_app/examples/blockblast`（仓库内保留示例，不入 `pxi` 发布通道）均已过正式构建与 Win32 实测，PA690（WM 6.5.3）上 `TEST 1396–1402`、ChatBox 安装及 2048 独立安装/软键/汉堡卷帘菜单/手势/布局已实机验证，横屏设备已验证可滚动安装确认框与 Block Blast 安装运行；ChatBox API 密钥明文存于应用隔离 SQLite，不提供系统安全密钥库，ChatBox 远端 HTTPS、WM6 32 进程约束下的多独立窗口并发、WM Standard (SP) 安装确认差分复核、CE 5.0 专项门与 SIP/旋转仍待完整人工验收。
 
 ## HTML、CSS 与布局
 

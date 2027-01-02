@@ -790,6 +790,7 @@ static void app_history_save_scroll(void);
 static int app_history_traverse(HWND hwnd, int target_index);
 static int app_navigate_fragment(HWND hwnd, const char *url, int replace);
 static void app_page_pointer_cancel(HWND hwnd);
+static void app_page_pointer_cancel_layout(HWND hwnd);
 static int app_create_controls(HWND hwnd);
 static void app_dispatch_ui_message(MSG *message);
 static LRESULT CALLBACK app_window_proc(HWND hwnd, UINT message,
@@ -4409,7 +4410,7 @@ static int app_relayout(void)
     if (g_document == NULL) {
         return 0;
     }
-    app_page_pointer_cancel(g_page_window);
+    app_page_pointer_cancel_layout(g_page_window);
 #ifdef _DEBUG
     g_page_layout_count++;
 #endif
@@ -10623,6 +10624,30 @@ static const char *app_primary_pointer_type(void)
 #endif
 }
 
+static void app_page_pointer_cancel_layout(HWND hwnd)
+{
+    int had_host_pointer;
+
+    had_host_pointer = g_page_pointer.active || g_overflow_pointer;
+    AppInput_PointerCancel(&g_page_pointer);
+    g_page_pointer_document = NULL;
+    if (g_overflow_pointer) {
+        g_overflow_pointer = 0;
+        if (g_document != NULL) {
+            (void) PCore_OverflowPointer(g_document, PCORE_POINTER_UP,
+                    g_overflow_pointer_point.x, g_overflow_pointer_point.y);
+        }
+    }
+    if (had_host_pointer && hwnd != NULL && g_document != NULL &&
+            PCore_InteractionClear(g_document, PCORE_INTERACTION_ACTIVE) > 0) {
+        InvalidateRect(hwnd, NULL, FALSE);
+    }
+    if (had_host_pointer && !g_script_pointer_captured && hwnd != NULL &&
+            GetCapture() == hwnd) {
+        ReleaseCapture();
+    }
+}
+
 static void app_page_pointer_cancel(HWND hwnd)
 {
     int had_pointer;
@@ -14434,6 +14459,296 @@ static int app_runtime_append_capability(WCHAR *message, unsigned int capacity,
     return 0;
 }
 
+typedef struct {
+    const WCHAR *title;
+    const WCHAR *message;
+    int is_zh;
+} AppConfirmDlgParams;
+
+typedef struct {
+    DLGTEMPLATE header;
+    WORD menu;
+    WORD wnd_class;
+    WORD title;
+} AppConfirmDlgTemplate;
+
+#define APP_CONFIRM_EDIT_ID 1001
+
+static void app_confirm_dialog_layout(HWND hdlg)
+{
+    RECT client;
+    HWND edit;
+    HWND yes_btn;
+    HWND no_btn;
+    int cw;
+    int ch;
+    int pad;
+    int btn_h;
+    int btn_w;
+    int btn_gap;
+    int edit_h;
+    int btn_y;
+    int btn_x;
+
+    if (hdlg == NULL || !GetClientRect(hdlg, &client)) {
+        return;
+    }
+    cw = client.right - client.left;
+    ch = client.bottom - client.top;
+    if (cw <= 0 || ch <= 0) {
+        return;
+    }
+    pad = app_scale_dpi(6);
+    if (ch < app_scale_dpi(140)) {
+        pad = app_scale_dpi(4);
+    }
+    if (pad < 3) {
+        pad = 3;
+    }
+    btn_h = app_scale_dpi(26);
+    if (btn_h > ch / 4) {
+        btn_h = ch / 4;
+    }
+    if (btn_h < 20) {
+        btn_h = 20;
+    }
+    btn_gap = pad * 2;
+    btn_w = app_scale_dpi(78);
+    if (btn_w * 2 + btn_gap + pad * 2 > cw) {
+        btn_w = (cw - btn_gap - pad * 2) / 2;
+    }
+    if (btn_w < 44) {
+        btn_w = 44;
+    }
+    edit_h = ch - pad * 3 - btn_h;
+    if (edit_h < 24) {
+        edit_h = 24;
+    }
+    btn_y = pad * 2 + edit_h;
+    btn_x = (cw - (btn_w * 2 + btn_gap)) / 2;
+    if (btn_x < pad) {
+        btn_x = pad;
+    }
+    edit = GetDlgItem(hdlg, APP_CONFIRM_EDIT_ID);
+    yes_btn = GetDlgItem(hdlg, IDYES);
+    no_btn = GetDlgItem(hdlg, IDNO);
+    if (edit != NULL) {
+        MoveWindow(edit, pad, pad, cw - pad * 2, edit_h, TRUE);
+    }
+    if (yes_btn != NULL) {
+        MoveWindow(yes_btn, btn_x, btn_y, btn_w, btn_h, TRUE);
+    }
+    if (no_btn != NULL) {
+        MoveWindow(no_btn, btn_x + btn_w + btn_gap, btn_y, btn_w, btn_h, TRUE);
+    }
+}
+
+static WCHAR *app_confirm_to_crlf(const WCHAR *source)
+{
+    size_t len;
+    size_t cap;
+    size_t i;
+    size_t out;
+    WCHAR *buf;
+
+    if (source == NULL) {
+        return NULL;
+    }
+    len = wcslen(source);
+    cap = len * 2U + 1U;
+    if (cap > 4096U) {
+        cap = 4096U;
+    }
+    buf = (WCHAR *) malloc(cap * sizeof(WCHAR));
+    if (buf == NULL) {
+        return NULL;
+    }
+    out = 0;
+    for (i = 0; i < len && out + 2U < cap; ++i) {
+        if (source[i] == L'\n' && (i == 0 || source[i - 1] != L'\r')) {
+            buf[out++] = L'\r';
+            buf[out++] = L'\n';
+        } else {
+            buf[out++] = source[i];
+        }
+    }
+    buf[out] = L'\0';
+    return buf;
+}
+
+#ifdef _WIN32_WCE
+static BOOL CALLBACK app_confirm_dialog_proc(HWND hdlg, UINT message,
+        WPARAM wparam, LPARAM lparam)
+#else
+static INT_PTR CALLBACK app_confirm_dialog_proc(HWND hdlg, UINT message,
+        WPARAM wparam, LPARAM lparam)
+#endif
+{
+    switch (message) {
+    case WM_INITDIALOG:
+        {
+            const AppConfirmDlgParams *params;
+            RECT work;
+            int work_w;
+            int work_h;
+            int margin;
+            int max_w;
+            int max_h;
+            int pref_w;
+            int pref_h;
+            int dlg_w;
+            int dlg_h;
+            int x;
+            int y;
+            WCHAR *crlf;
+            const WCHAR *body;
+            HWND edit;
+            HWND yes_btn;
+            HWND no_btn;
+            HFONT font;
+
+            params = (const AppConfirmDlgParams *) lparam;
+            if (params != NULL && params->title != NULL &&
+                    params->title[0] != L'\0') {
+                SetWindowTextW(hdlg, params->title);
+            } else {
+                SetWindowTextW(hdlg, L"Positron");
+            }
+            if (!SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0)) {
+                work.left = 0;
+                work.top = 0;
+                work.right = GetSystemMetrics(SM_CXSCREEN);
+                work.bottom = GetSystemMetrics(SM_CYSCREEN);
+            }
+            work_w = work.right - work.left;
+            work_h = work.bottom - work.top;
+            if (work_w < 160) work_w = 320;
+            if (work_h < 120) work_h = 240;
+            margin = (work_w < app_scale_dpi(260) ||
+                    work_h < app_scale_dpi(220)) ?
+                    app_scale_dpi(3) : app_scale_dpi(6);
+            max_w = work_w - margin * 2;
+            max_h = work_h - margin * 2;
+            pref_w = app_scale_dpi(340);
+            pref_h = app_scale_dpi(236);
+            dlg_w = max_w < pref_w ? max_w : pref_w;
+            dlg_h = max_h < pref_h ? max_h : pref_h;
+            if (dlg_w < 160) dlg_w = work_w;
+            if (dlg_h < 120) dlg_h = work_h;
+            x = work.left + (work_w - dlg_w) / 2;
+            y = work.top + (work_h - dlg_h) / 2;
+            SetWindowPos(hdlg, NULL, x, y, dlg_w, dlg_h,
+                    SWP_NOZORDER | SWP_NOACTIVATE);
+
+            crlf = app_confirm_to_crlf(params != NULL ? params->message : L"");
+            body = crlf != NULL ? crlf :
+                    (params != NULL && params->message != NULL ?
+                    params->message : L"");
+            edit = CreateWindowExW(0, L"EDIT", body,
+                    WS_CHILD | WS_VISIBLE | WS_BORDER | WS_VSCROLL |
+                    WS_TABSTOP | ES_LEFT | ES_MULTILINE | ES_AUTOVSCROLL |
+                    ES_READONLY,
+                    0, 0, 100, 60, hdlg, (HMENU) (INT_PTR) APP_CONFIRM_EDIT_ID,
+                    g_instance, NULL);
+            if (crlf != NULL) {
+                free(crlf);
+            }
+            yes_btn = CreateWindowExW(0, L"BUTTON",
+                    (params != NULL && params->is_zh) ? L"\x662f(&Y)" : L"&Yes",
+                    WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
+                    0, 0, 60, 24, hdlg, (HMENU) (INT_PTR) IDYES,
+                    g_instance, NULL);
+            no_btn = CreateWindowExW(0, L"BUTTON",
+                    (params != NULL && params->is_zh) ? L"\x5426(&N)" : L"&No",
+                    WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON,
+                    0, 0, 60, 24, hdlg, (HMENU) (INT_PTR) IDNO,
+                    g_instance, NULL);
+#ifdef _WIN32_WCE
+            font = (HFONT) GetStockObject(SYSTEM_FONT);
+#else
+            font = (HFONT) GetStockObject(DEFAULT_GUI_FONT);
+            if (font == NULL) font = (HFONT) GetStockObject(SYSTEM_FONT);
+#endif
+            if (font != NULL) {
+                if (edit != NULL) SendMessageW(edit, WM_SETFONT, (WPARAM) font, FALSE);
+                if (yes_btn != NULL) SendMessageW(yes_btn, WM_SETFONT, (WPARAM) font, FALSE);
+                if (no_btn != NULL) SendMessageW(no_btn, WM_SETFONT, (WPARAM) font, FALSE);
+            }
+            app_confirm_dialog_layout(hdlg);
+            if (no_btn != NULL) {
+                SetFocus(no_btn);
+                return FALSE;
+            }
+            return TRUE;
+        }
+    case WM_SIZE:
+        app_confirm_dialog_layout(hdlg);
+        return TRUE;
+    case WM_CTLCOLORSTATIC:
+        if ((HWND) lparam == GetDlgItem(hdlg, APP_CONFIRM_EDIT_ID)) {
+            HDC hdc = (HDC) wparam;
+            SetBkColor(hdc, GetSysColor(COLOR_WINDOW));
+            SetTextColor(hdc, GetSysColor(COLOR_WINDOWTEXT));
+#ifdef _WIN32_WCE
+            return (BOOL) GetSysColorBrush(COLOR_WINDOW);
+#else
+            return (INT_PTR) GetSysColorBrush(COLOR_WINDOW);
+#endif
+        }
+        return FALSE;
+    case WM_COMMAND:
+        if (LOWORD(wparam) == IDYES) {
+            EndDialog(hdlg, IDYES);
+            return TRUE;
+        }
+        if (LOWORD(wparam) == IDNO || LOWORD(wparam) == IDCANCEL) {
+            EndDialog(hdlg, IDNO);
+            return TRUE;
+        }
+        break;
+    case WM_CLOSE:
+        EndDialog(hdlg, IDNO);
+        return TRUE;
+    default:
+        break;
+    }
+    return FALSE;
+}
+
+static int app_show_scrollable_confirm_dialog(HWND owner, const WCHAR *title,
+        const WCHAR *message)
+{
+    AppConfirmDlgTemplate tmpl;
+    AppConfirmDlgParams params;
+    INT_PTR result;
+
+    if (AppShell_IsSmartphone()) {
+        return MessageBoxW(owner, message,
+                title != NULL ? title : L"Positron",
+                MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2);
+    }
+    memset(&tmpl, 0, sizeof(tmpl));
+    tmpl.header.style = DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION |
+            WS_SYSMENU;
+    tmpl.header.dwExtendedStyle = 0;
+    tmpl.header.cdit = 0;
+    tmpl.header.x = 0;
+    tmpl.header.y = 0;
+    tmpl.header.cx = 160;
+    tmpl.header.cy = 100;
+    params.title = title;
+    params.message = message;
+    params.is_zh = AppI18n_CurrentLanguage() == APP_LANGUAGE_ZH_CN ? 1 : 0;
+    result = DialogBoxIndirectParamW(g_instance, &tmpl.header, owner,
+            app_confirm_dialog_proc, (LPARAM) &params);
+    if (result == -1) {
+        return MessageBoxW(owner, message,
+                title != NULL ? title : L"Positron",
+                MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2);
+    }
+    return (result == IDYES) ? IDYES : IDNO;
+}
+
 static int app_start_runtime(HWND hwnd, char *url, int capacity)
 {
     PRuntimeManifestInfo info;
@@ -14568,7 +14883,7 @@ static int app_start_runtime(HWND hwnd, char *url, int capacity)
         g_runtime_debug_started = GetTickCount();
     } else
 #endif
-    decision = MessageBoxW(hwnd, message, L"Positron", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2);
+    decision = app_show_scrollable_confirm_dialog(hwnd, L"Positron", message);
     if (decision != IDYES) {
         AppRuntimeApp_RequestClose(g_runtime_app);
         return 0;
