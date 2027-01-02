@@ -64,7 +64,6 @@
 
 static PositronAccelMode g_startup_accel_mode = POSITRON_ACCEL_MODE_AUTO;
 static AppMediaPlayer *g_media_player = NULL;
-static AppPageMedia *g_page_media = NULL;
 static char g_startup_play_target[APP_HOST_URL_MAX];
 
 #ifndef WS_EX_CONTROLPARENT
@@ -112,6 +111,9 @@ static char g_startup_play_target[APP_HOST_URL_MAX];
 #define APP_RUNTIME_TIMER_ID    10
 #define APP_HEADLESS_TIMER_ID   11
 #define APP_BACK_HINT_TIMER_ID  12
+#define APP_PAGE_MEDIA_TIMER_ID 13
+#define APP_LOW_MEM_DISCARD_BG_BYTES  (14UL * 1024UL * 1024UL)
+#define APP_LOW_MEM_DISCARD_ALL_BYTES (8UL * 1024UL * 1024UL)
 #define APP_BACK_EXIT_WINDOW_MS 1500UL
 #define APP_BACK_HINT_MS        2000U
 #define APP_HEADLESS_DEFAULT_WIDTH      480
@@ -192,6 +194,7 @@ static void app_runtime_sql_debug_tick(HWND hwnd);
 static UINT g_script_timer_sequence = APP_NAV_SCRIPT_TIMER_BASE;
 #define g_app (g_tab->host)
 #define g_controls (g_tab->controls)
+#define g_page_media (g_tab->page_media)
 static AppAddressBar *g_address_bar;
 #define g_window                 (g_app.window)
 #define g_address                (g_app.address)
@@ -305,11 +308,13 @@ static LONG g_bootstrap_cache_loaded;
 static LONG g_bootstrap_cache_saved;
 static int g_window_active = 1;
 static UINT g_script_timer_ms;
+static void app_page_media_timer_sync(HWND hwnd);
 
 static void app_script_timer_sync(HWND hwnd)
 {
     UINT want_ms;
 
+    app_page_media_timer_sync(hwnd);
     if (hwnd == NULL || g_tabs_closing || g_script == NULL) {
         if (g_script_timer_ms != 0 && hwnd != NULL) {
             KillTimer(hwnd, APP_SCRIPT_TIMER_ID);
@@ -608,6 +613,9 @@ static int app_spawn_installed_app(const char *id);
 static int app_handle_instance_app(HWND hwnd,const COPYDATASTRUCT *cds);
 static int app_tabs_select(int slot);
 static int app_tabs_new(void);
+static int app_tabs_discard_for_memory_pressure(int for_video_launch,
+        int allow_active_if_critical);
+static void app_tab_restore_discarded(HWND hwnd, AppTab *tab);
 #ifdef _WIN32_WCE
 static void app_set_class_icon(HWND hwnd, HICON big_icon, HICON small_icon)
 {
@@ -1449,6 +1457,9 @@ static int app_media_open_target(HWND hwnd, const char *target, int is_local)
             MultiByteToWideChar(CP_UTF8, 0, target, -1, wide_target, PHTTP_URL_MAX) == 0) {
         return 0;
     }
+    /* Proactively trim caches and discard inactive background tabs (plus
+     * critical-OOM foreground discard) before launching the standalone player. */
+    (void)app_tabs_discard_for_memory_pressure(1, 1);
     /* Launch dedicated lightweight player process (independent WM6 32 MB slot
      * and separate single-instance mutex so browser stays alive in background). */
 #ifdef _WIN32_WCE
@@ -4799,6 +4810,9 @@ static int app_load_local_page(HWND hwnd, const char *url, int history_mode,
         app_set_address(g_current_url);
         return 0;
     }
+    g_tab->discarded = 0;
+    g_tab->discarded_url[0] = '\0';
+    g_tab->discarded_title[0] = '\0';
     app_set_address(g_current_url);
     app_history_bind_page();
     /* Permission comes from this successful embedded-resource construction,
@@ -8345,6 +8359,12 @@ static int app_navigation_start(HWND hwnd, const char *url,
         return 0;
     }
     app_file_picker_cancel_pending();
+    g_tab->discarded = 0;
+    g_tab->discarded_url[0] = '\0';
+    g_tab->discarded_title[0] = '\0';
+    if (AppUrlRouter_ClassifyScheme(url) != APP_URL_SCHEME_APP) {
+        (void)app_tabs_discard_for_memory_pressure(0, 0);
+    }
     if (g_navigation_request != NULL && g_navigation_request->worker_thread != NULL &&
             app_navigation_retired_count() >= APP_NAV_MAX_RETIRED) {
 #ifdef _DEBUG
@@ -10185,6 +10205,9 @@ static void app_paint_page_contents(HDC dc, const RECT *client,
 
         draw_focus = 0;
         PCore_PaintDocument(g_document, dc, g_scroll_x, g_scroll_y);
+        if (g_page_media != NULL) {
+            AppPageMedia_Paint(g_page_media, dc, g_scroll_x, g_scroll_y, g_dpi);
+        }
         if (g_nav_focus_index >= 0 &&
                 PCore_FocusTargetInfoEx(g_document,
                 (unsigned int) g_nav_focus_index, APP_CORE_FOCUS_FLAGS,
@@ -10689,6 +10712,11 @@ static void app_page_click(HWND hwnd, int x, int y)
                 document_x, document_y, PCORE_INTERACTION_FOCUS) > 0) {
             InvalidateRect(hwnd, NULL, FALSE);
         }
+    }
+    if (g_page_media != NULL &&
+            AppPageMedia_HandleTap(g_page_media, document_x, document_y, g_dpi)) {
+        app_page_media_timer_sync(g_window);
+        return;
     }
     if (AppControls_HandleButtonPointer(g_controls, document_x,
             document_y)) return;
@@ -12038,6 +12066,11 @@ static LRESULT CALLBACK app_window_proc(HWND hwnd, UINT message,
             (void) AppScript_SetFocus(g_script,
                     LOWORD(wparam) != WA_INACTIVE ? 1 : 0);
         }
+        if (g_window_active && !g_tabs_closing && g_tab != NULL &&
+                g_tab->used && g_tab->discarded &&
+                g_navigation_request == NULL) {
+            app_tab_restore_discarded(hwnd, g_tab);
+        }
         app_script_timer_sync(hwnd);
         return 0;
     case WM_SHOWWINDOW:
@@ -12067,17 +12100,13 @@ static LRESULT CALLBACK app_window_proc(HWND hwnd, UINT message,
         {
             int slot;
             AppMediaPlayer_HandleHibernate(g_media_player);
-            AppPageMedia_HandleHibernate(g_page_media);
-            PHttp_TrimCaches();
-            PCore_TrimCaches();
-            if (!g_tabs_closing) {
-                for (slot = 0; slot < APP_TAB_MAX; slot++) {
-                    if (g_tabs[slot].used && !g_tabs[slot].closing &&
-                            g_tabs[slot].host.script != NULL) {
-                        AppScript_CollectGarbage(g_tabs[slot].host.script);
-                    }
+            for (slot = 0; slot < APP_TAB_MAX; slot++) {
+                if (g_tabs[slot].used && g_tabs[slot].page_media != NULL) {
+                    AppPageMedia_HandleHibernate(g_tabs[slot].page_media);
                 }
             }
+            (void)app_tabs_discard_for_memory_pressure(1, !g_window_active);
+            app_page_media_timer_sync(hwnd);
         }
         return 0;
     case WM_COPYDATA:
@@ -12344,6 +12373,24 @@ static LRESULT CALLBACK app_window_proc(HWND hwnd, UINT message,
         app_media_close_active();
         return 0;
     case WM_TIMER:
+        if (wparam == APP_PAGE_MEDIA_TIMER_ID) {
+            int slot;
+            int any_active;
+
+            any_active = 0;
+            for (slot = 0; slot < APP_TAB_MAX; slot++) {
+                if (g_tabs[slot].used && !g_tabs[slot].closing &&
+                        g_tabs[slot].page_media != NULL) {
+                    if (AppPageMedia_Tick(g_tabs[slot].page_media)) {
+                        any_active = 1;
+                    }
+                }
+            }
+            if (!any_active) {
+                KillTimer(hwnd, APP_PAGE_MEDIA_TIMER_ID);
+            }
+            return 0;
+        }
         if (wparam == APP_BACK_HINT_TIMER_ID) {
             KillTimer(hwnd, APP_BACK_HINT_TIMER_ID);
             g_back_press_count = 0;
@@ -12482,9 +12529,15 @@ static LRESULT CALLBACK app_window_proc(HWND hwnd, UINT message,
         return 0;
     case WM_DESTROY:
         app_media_close_active();
-        if (g_page_media != NULL) {
-            AppPageMedia_Destroy(g_page_media);
-            g_page_media = NULL;
+        KillTimer(hwnd, APP_PAGE_MEDIA_TIMER_ID);
+        {
+            int slot;
+            for (slot = 0; slot < APP_TAB_MAX; slot++) {
+                if (g_tabs[slot].page_media != NULL) {
+                    AppPageMedia_Destroy(g_tabs[slot].page_media);
+                    g_tabs[slot].page_media = NULL;
+                }
+            }
         }
         AppMediaLoader_Shutdown();
         /* Navigation has already drained before WM_DESTROY.  The private
@@ -12711,6 +12764,9 @@ static void app_tabs_update_menu(void)
         if (tab->host.navigation_request != NULL) {
             app_copy_text(utf8_title, sizeof(utf8_title),
                     tab->host.navigation_request->url);
+        } else if (tab->discarded && tab->discarded_title[0] != '\0') {
+            app_copy_text(utf8_title, sizeof(utf8_title),
+                    tab->discarded_title);
         } else if (tab->host.document != NULL) {
             (void) PCore_DocumentTitle(tab->host.document, utf8_title,
                     sizeof(utf8_title), &bytes);
@@ -12766,13 +12822,172 @@ static void app_tabs_update_menu(void)
     AppendMenuW(menu, MF_STRING, APP_CMD_CLOSE_TAB, text);
 }
 
+static int app_page_media_launch_video(void *pw, const char *url)
+{
+    return app_media_open_target((HWND)pw, url, 0);
+}
+
+static void app_page_media_timer_sync(HWND hwnd)
+{
+    int slot;
+    int any_active;
+
+    if (hwnd == NULL || !IsWindow(hwnd)) return;
+    any_active = 0;
+    for (slot = 0; slot < APP_TAB_MAX; slot++) {
+        if (g_tabs[slot].used && !g_tabs[slot].closing &&
+                AppPageMedia_HasActiveAudio(g_tabs[slot].page_media)) {
+            any_active = 1;
+            break;
+        }
+    }
+    if (any_active) {
+        SetTimer(hwnd, APP_PAGE_MEDIA_TIMER_ID, 250, NULL);
+    } else {
+        KillTimer(hwnd, APP_PAGE_MEDIA_TIMER_ID);
+    }
+}
+
+static int app_tab_can_discard(const AppTab *tab, int allow_active)
+{
+    if (tab == NULL || !tab->used || tab->closing || tab->discarded) return 0;
+    if (!allow_active && tab == g_tab) return 0;
+    if (tab->host.document == NULL || tab->host.navigation_request != NULL) return 0;
+    if (tab->host.tab_id == g_runtime_tab_id) return 0;
+    if (tab->host.current_url[0] == '\0' ||
+            strcmp(tab->host.current_url, APP_URL_NEWTAB) == 0) return 0;
+    if (AppPageMedia_HasActiveAudio(tab->page_media)) return 0;
+    return 1;
+}
+
+static int app_tab_discard(AppTab *tab)
+{
+    AppTab *saved;
+    char title[APP_HOST_TITLE_MAX];
+    int bytes;
+
+    if (!app_tab_can_discard(tab, 1)) return 0;
+    title[0] = '\0';
+    bytes = 0;
+    (void) PCore_DocumentTitle(tab->host.document, title, sizeof(title), &bytes);
+    if (title[0] == '\0') {
+        app_copy_text(title, sizeof(title), tab->host.current_url);
+    }
+    app_copy_text(tab->discarded_url, sizeof(tab->discarded_url),
+            tab->host.current_url);
+    app_copy_text(tab->discarded_title, sizeof(tab->discarded_title), title);
+    tab->discarded_scroll_x = tab->host.scroll_x;
+    tab->discarded_scroll_y = tab->host.scroll_y;
+
+    saved = g_tab;
+    g_tab = tab;
+    app_history_save_scroll();
+    if (g_page_media != NULL) {
+        AppPageMedia_ClearPage(g_page_media);
+    }
+    if (g_script != NULL) {
+        (void) AppScript_PageTeardown(g_script);
+    }
+    if (g_controls != NULL) {
+        AppControls_ClearPage(g_controls);
+    }
+    AppHostContext_ReleasePage(&g_app);
+    free(tab->visits);
+    tab->visits = NULL;
+    free(tab->downloads);
+    tab->downloads = NULL;
+    tab->discarded = 1;
+    g_tab = saved;
+    return 1;
+}
+
+static int app_tabs_discard_for_memory_pressure(int for_video_launch,
+        int allow_active_if_critical)
+{
+    MEMORYSTATUS ms;
+    int slot;
+    int discarded;
+
+    discarded = 0;
+    PHttp_TrimCaches();
+    PCore_TrimCaches();
+    if (!g_tabs_closing) {
+        for (slot = 0; slot < APP_TAB_MAX; slot++) {
+            if (g_tabs[slot].used && !g_tabs[slot].closing &&
+                    g_tabs[slot].host.script != NULL) {
+                AppScript_CollectGarbage(g_tabs[slot].host.script);
+            }
+        }
+    }
+    if (g_tabs_closing) {
+        AppMediaLoader_UnloadIfIdle();
+        return 0;
+    }
+
+    memset(&ms, 0, sizeof(ms));
+    ms.dwLength = sizeof(ms);
+    GlobalMemoryStatus(&ms);
+
+    if (for_video_launch || ms.dwAvailPhys < APP_LOW_MEM_DISCARD_BG_BYTES) {
+        for (slot = 0; slot < APP_TAB_MAX; slot++) {
+            if (app_tab_can_discard(&g_tabs[slot], 0)) {
+                if (app_tab_discard(&g_tabs[slot])) {
+                    discarded++;
+                }
+            }
+        }
+    }
+
+    memset(&ms, 0, sizeof(ms));
+    ms.dwLength = sizeof(ms);
+    GlobalMemoryStatus(&ms);
+
+    if (allow_active_if_critical && ms.dwAvailPhys < APP_LOW_MEM_DISCARD_ALL_BYTES) {
+        if (g_tab != NULL && app_tab_can_discard(g_tab, 1)) {
+            if (app_tab_discard(g_tab)) {
+                discarded++;
+                if (g_page_window != NULL && IsWindow(g_page_window)) {
+                    InvalidateRect(g_page_window, NULL, TRUE);
+                }
+            }
+        }
+    }
+
+    AppMediaLoader_UnloadIfIdle();
+    if (discarded > 0) {
+        app_tabs_update_menu();
+    }
+    return discarded;
+}
+
+static void app_tab_restore_discarded(HWND hwnd, AppTab *tab)
+{
+    char url[APP_HOST_URL_MAX];
+
+    if (tab == NULL || !tab->used || tab->closing || !tab->discarded ||
+            tab->discarded_url[0] == '\0') {
+        return;
+    }
+    app_copy_text(url, sizeof(url), tab->discarded_url);
+    tab->discarded = 0;
+    tab->discarded_url[0] = '\0';
+    tab->discarded_title[0] = '\0';
+    (void) app_load_page_from(hwnd, url, APP_HISTORY_REFRESH, -1,
+            APP_NAV_SOURCE_MENU);
+}
+
 static void app_tab_release(AppTab *tab)
 {
     AppTab *saved;
 
     saved = g_tab;
     g_tab = tab;
+    tab->discarded = 0;
     (void) AppDownloadPrepare_TryDestroy(&tab->download_prepare);
+    if (g_page_media != NULL) {
+        AppPageMedia_Destroy(g_page_media);
+        g_page_media = NULL;
+    }
     if (g_script != NULL) (void) AppScript_PageTeardown(g_script);
     if (g_controls != NULL) AppControls_Destroy(g_controls);
     g_controls = NULL;
@@ -12960,7 +13175,11 @@ static int app_tabs_select(int slot)
             if (result != 0) app_navigation_finish(request, 0);
         }
     }
+    if (g_tab->discarded && request == NULL) {
+        app_tab_restore_discarded(g_window, g_tab);
+    }
     app_script_timer_sync(g_window);
+    app_page_media_timer_sync(g_window);
     return 1;
 }
 
@@ -13000,6 +13219,8 @@ static int app_tabs_new(void)
     g_controls = AppControls_Create(g_page_window, g_instance, &g_app,
             app_controls_changed, app_handle_form_submit, app_handle_form_enter);
     if (g_controls == NULL) goto failed;
+    g_page_media = AppPageMedia_Create(g_page_window, g_instance,
+            app_page_media_launch_video, g_window);
     app_bind_controls(g_controls);
     g_tab = old;
     tab->used = 1;
@@ -15214,7 +15435,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous,
         app_abort_startup(hwnd);
         return 1;
     }
-    g_page_media = AppPageMedia_Create(g_page_window, g_instance);
+    g_page_media = AppPageMedia_Create(g_page_window, g_instance,
+            app_page_media_launch_video, hwnd);
     app_bind_controls(g_controls);
     app_apply_sip_preferences();
     app_reposition_controls(hwnd);

@@ -11,6 +11,7 @@
 #define APP_TAB_MAX 4
 
 typedef struct AppControlsContext AppControlsContext;
+typedef struct AppPageMedia AppPageMedia;
 
 typedef struct AppTab {
     AppInstalledList installed;
@@ -18,6 +19,12 @@ typedef struct AppTab {
     int installed_loaded;
     AppHostContext host;
     AppControlsContext *controls;
+    AppPageMedia *page_media;
+    int discarded;
+    int discarded_scroll_x;
+    int discarded_scroll_y;
+    char discarded_url[APP_HOST_URL_MAX];
+    char discarded_title[APP_HOST_TITLE_MAX];
     int used;
     int closing;
     HWND saved_focus;

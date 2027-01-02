@@ -2741,7 +2741,24 @@ static LRESULT CALLBACK app_media_player_wndproc(HWND hwnd, UINT msg,
         break;
     case WM_CLOSE:
         if (p->is_standalone) {
+            HWND browser;
+            KillTimer(hwnd, APP_MEDIA_TIMER_UI);
+            KillTimer(hwnd, APP_MEDIA_TIMER_AUTOHIDE);
+            AppShell_FullScreen(hwnd, SHFS_SHOWTASKBAR | SHFS_SHOWSTARTICON);
+            if (p->menu_bar != NULL && IsWindow(p->menu_bar)) {
+                DestroyWindow(p->menu_bar);
+                p->menu_bar = NULL;
+            }
             DestroyWindow(hwnd);
+            browser = FindWindowW(L"PositronBrowserWindow", NULL);
+            if (browser != NULL && IsWindow(browser)) {
+                ShowWindow(browser, SW_SHOW);
+#ifdef _WIN32_WCE
+                SetForegroundWindow((HWND)((ULONG_PTR)browser | 0x01UL));
+#else
+                SetForegroundWindow(browser);
+#endif
+            }
             return 0;
         }
         break;
