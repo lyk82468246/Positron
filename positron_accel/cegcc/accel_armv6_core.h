@@ -549,4 +549,6 @@ static void pacc_v6_yuv420_to_rgb565(unsigned short *dst_rgb565,
     }
 }
 
+#include "accel_armv6_h264.h"
+
 #endif /* POSITRON_ACCEL_ARMV6_CORE_H */

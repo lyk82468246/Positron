@@ -58,6 +58,15 @@ int positron_accel_query(PositronAccelPluginInfo *out_info)
     g_v6_media_dsp.simple_idct_add           = ff_simple_idct_add_armv6;
     g_v6_media_dsp.add_pixels_clamped        = pacc_v6_add_pixels_clamped_safe;
     g_v6_media_dsp.mpadsp_apply_window_fixed = ff_mpadsp_apply_window_fixed_armv6;
+    g_v6_media_dsp.h264_idct_add             = pacc_v6_h264_idct_add;
+    g_v6_media_dsp.h264_idct_dc_add          = pacc_v6_h264_idct_dc_add;
+    g_v6_media_dsp.h264_idct_add16           = pacc_v6_h264_idct_add16;
+    g_v6_media_dsp.h264_idct_add16intra      = pacc_v6_h264_idct_add16intra;
+    g_v6_media_dsp.h264_idct_add8            = pacc_v6_h264_idct_add8;
+    g_v6_media_dsp.put_h264_chroma_mc8       = pacc_v6_put_h264_chroma_mc8;
+    g_v6_media_dsp.avg_h264_chroma_mc8       = pacc_v6_avg_h264_chroma_mc8;
+    g_v6_media_dsp.put_h264_chroma_mc4       = pacc_v6_put_h264_chroma_mc4;
+    g_v6_media_dsp.avg_h264_chroma_mc4       = pacc_v6_avg_h264_chroma_mc4;
 
     g_v6_vtable.abi_version              = POSITRON_ACCEL_ABI_VERSION;
     g_v6_vtable.struct_size              = (unsigned int) sizeof(PositronAccelVTable);

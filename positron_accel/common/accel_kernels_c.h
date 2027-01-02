@@ -718,6 +718,104 @@ static void pacc_c_yuv420_to_rgb565(unsigned short *dst_rgb565,
 #define PACC_TEST_NOINLINE
 #endif
 
+/* H.264 probes use <300 bytes of local arrays, no heap/CRT, and stay out of
+ * the main verifier's frame. Fixed AC pixels follow the FFmpeg 8-bit template.
+ * dst and stride are 4-byte aligned and h is even (matching FFmpeg H.264 4:2:0
+ * alignment/height contracts for both ARMv6 and ARMv7 NEON), while src tests
+ * all 4 arbitrary byte alignments. */
+static PACC_TEST_NOINLINE int pacc_verify_h264_golden(const PositronAccelMediaDsp *md)
+{
+    static const short ac[16] = {
+        640, 96, -32, 24, -64, 17, 7, -11, 32, -9, 5, 3, -16, 13, -7, 1
+    };
+    static const unsigned char ac_pixels[16] = {
+        139, 139, 139, 140, 138, 138, 139, 140,
+        137, 137, 138, 140, 135, 135, 135, 138
+    };
+    short block[16];
+    unsigned char src[96];
+    unsigned int dst_words[24];
+    unsigned char *dst = (unsigned char *) dst_words;
+    int mode, i, r, c, width, avg, x, y, align;
+
+    if (md->h264_idct_add != NULL && md->h264_idct_dc_add != NULL) {
+        for (mode = 0; mode < 5; ++mode) {
+            for (i = 0; i < 16; ++i) block[i] = mode == 4 ? ac[i] : 0;
+            for (i = 0; i < 96; ++i) dst[i] = 128;
+            if (mode == 0) block[0] = 640;
+            else if (mode == 1) block[0] = -32768;
+            else if (mode == 2) block[0] = 32767;
+            else if (mode == 3) block[0] = 1280;
+            if (mode < 3) {
+                block[15] = 123; /* DC clears only coefficient zero. */
+                md->h264_idct_dc_add(dst + 4, block, 8);
+            } else md->h264_idct_add(dst + 4, block, 8);
+            for (i = 0; i < 16; ++i) {
+                int expected = mode < 3 && i == 15 ? 123 : 0;
+                if (block[i] != expected) return 115;
+            }
+            for (i = 0; i < 96; ++i) {
+                int at = i - 4;
+                int expected = 128;
+                if (at >= 0 && at / 8 < 4 && at % 8 < 4) {
+                    if (mode == 0) expected = 138;
+                    else if (mode == 1) expected = 0;
+                    else if (mode == 2) expected = 255;
+                    else if (mode == 3) expected = 148;
+                    else expected = ac_pixels[(at / 8) * 4 + at % 8];
+                }
+                if (dst[i] != expected) return 115;
+            }
+        }
+    }
+    if (md->put_h264_chroma_mc8 == NULL || md->avg_h264_chroma_mc8 == NULL ||
+            md->put_h264_chroma_mc4 == NULL || md->avg_h264_chroma_mc4 == NULL) return 1;
+    /* Every (x, y) fraction covers copy/horizontal/vertical/bilinear with all
+     * 4 src byte alignments, 4-byte-aligned dst/stride=16, even h=2, and guards. */
+    for (i = 0; i < 96; ++i) src[i] = (unsigned char) (i * i * 29 + i * 71);
+    for (width = 4; width <= 8; width += 4) {
+        for (avg = 0; avg < 2; ++avg) {
+            for (align = 0; align < 4; ++align) {
+                for (y = 0; y < 8; ++y) {
+                    for (x = 0; x < 8; ++x) {
+                        unsigned char *s = src + align;
+                        unsigned char *p = dst + 4;
+                        int a = (8 - x) * (8 - y);
+                        int b = x * (8 - y);
+                        int cc = (8 - x) * y;
+                        int d = x * y;
+                        for (i = 0; i < 96; ++i) dst[i] = (unsigned char) (i * 37 + 11);
+                        if (width == 8) {
+                            if (avg) md->avg_h264_chroma_mc8(p, s, 16, 2, x, y);
+                            else md->put_h264_chroma_mc8(p, s, 16, 2, x, y);
+                        } else {
+                            if (avg) md->avg_h264_chroma_mc4(p, s, 16, 2, x, y);
+                            else md->put_h264_chroma_mc4(p, s, 16, 2, x, y);
+                        }
+                        for (i = 0; i < 96; ++i) {
+                            int at = i - 4;
+                            int expected = (unsigned char) (i * 37 + 11);
+                            r = at / 16;
+                            c = at % 16;
+                            if (at >= 0 && r < 2 && c < width) {
+                                int cur = (a * s[at] + b * s[at + 1] +
+                                        cc * s[at + 16] + d * s[at + 17] + 32) >> 6;
+                                expected = avg ? (expected + cur + 1) >> 1 : cur;
+                            }
+                            if (dst[i] != expected) return width == 8 ? 116 : 117;
+                        }
+                        for (i = 0; i < 96; ++i) {
+                            if (src[i] != (unsigned char) (i * i * 29 + i * 71))
+                                return width == 8 ? 116 : 117;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    return 1;
+}
+
 /* Small, non-inlined media probes keep the main verifier's stack bounded.
  * All seven horizontal/vertical AC frequencies plus mixed AC are present.
  * Expected pixels use FFmpeg's integer W1..W7 transform, not floating IDCT. */
@@ -1143,71 +1241,10 @@ static int pacc_verify_vtable_golden(const PositronAccelVTable *vt)
                 }
             }
         }
-        /* #115: H.264 4x4 IDCT & DC Add + Chroma MC8/MC4 */
-        if (md->h264_idct_add != NULL && md->h264_idct_dc_add != NULL) {
-            short blk[16];
-            unsigned char dst[16];
-            int i;
-            for (i = 0; i < 16; ++i) { blk[i] = 0; dst[i] = 100; }
-            blk[0] = 640; /* (640 + 32) >> 6 == 10 */
-            md->h264_idct_dc_add(dst, blk, 4);
-            if (blk[0] != 0) return 115;
-            for (i = 0; i < 16; ++i) {
-                if (dst[i] != 110) return 115;
-            }
-            for (i = 0; i < 16; ++i) { blk[i] = 0; dst[i] = 50; }
-            blk[0] = 1280; /* +20 on all 16 pixels */
-            md->h264_idct_add(dst, blk, 4);
-            if (blk[0] != 0) return 115;
-            for (i = 0; i < 16; ++i) {
-                if (dst[i] != 70) return 115;
-            }
-        }
-        if (md->put_h264_chroma_mc8 != NULL && md->avg_h264_chroma_mc8 != NULL &&
-            md->put_h264_chroma_mc4 != NULL && md->avg_h264_chroma_mc4 != NULL) {
-            unsigned char src[16 * 6];
-            unsigned char dst[16 * 4];
-            int r, c;
-            for (r = 0; r < 6; ++r) {
-                for (c = 0; c < 16; ++c) {
-                    src[r * 16 + c] = (unsigned char) (20 + r * 8 + c * 4);
-                }
-            }
-            /* Test bilinear x=4, y=4 (0.5, 0.5 average of 2x2 neighborhood) */
-            md->put_h264_chroma_mc8(dst, src, 16, 4, 4, 4);
-            for (r = 0; r < 4; ++r) {
-                for (c = 0; c < 8; ++c) {
-                    unsigned int s00 = src[r * 16 + c];
-                    unsigned int s01 = src[r * 16 + c + 1];
-                    unsigned int s10 = src[(r + 1) * 16 + c];
-                    unsigned int s11 = src[(r + 1) * 16 + c + 1];
-                    unsigned char exp = (unsigned char) ((16U * s00 + 16U * s01 + 16U * s10 + 16U * s11 + 32U) >> 6);
-                    if (dst[r * 16 + c] != exp) return 116;
-                }
-            }
-            /* Test mc4 vertical-only x=0, y=4 and bilinear x=4, y=4 */
-            md->put_h264_chroma_mc4(dst, src, 16, 4, 0, 4);
-            for (r = 0; r < 4; ++r) {
-                for (c = 0; c < 4; ++c) {
-                    unsigned int s0 = src[r * 16 + c];
-                    unsigned int s1 = src[(r + 1) * 16 + c];
-                    unsigned char exp = (unsigned char) ((32U * s0 + 32U * s1 + 32U) >> 6);
-                    if (dst[r * 16 + c] != exp) return 117;
-                }
-            }
-            md->avg_h264_chroma_mc4(dst, src, 16, 4, 4, 4);
-            for (r = 0; r < 4; ++r) {
-                for (c = 0; c < 4; ++c) {
-                    unsigned int s00 = src[r * 16 + c];
-                    unsigned int s01 = src[r * 16 + c + 1];
-                    unsigned int s10 = src[(r + 1) * 16 + c];
-                    unsigned int s11 = src[(r + 1) * 16 + c + 1];
-                    unsigned int prev = (32U * s00 + 32U * s10 + 32U) >> 6;
-                    unsigned int cur = (16U * s00 + 16U * s01 + 16U * s10 + 16U * s11 + 32U) >> 6;
-                    unsigned char exp = (unsigned char) ((prev + cur + 1U) >> 1);
-                    if (dst[r * 16 + c] != exp) return 118;
-                }
-            }
+        /* #115-#117: DC/AC 4x4 IDCT and all MC8/MC4 fractions. */
+        {
+            int h264_result = pacc_verify_h264_golden(md);
+            if (h264_result != 1) return h264_result;
         }
         /* #119: AAC-LC Float DSP sanity (exact powers-of-2 arithmetic) */
         if (md->vector_fmul != NULL && md->vector_fmul_scalar != NULL &&
