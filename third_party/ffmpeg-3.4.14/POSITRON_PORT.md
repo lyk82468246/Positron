@@ -21,13 +21,13 @@ static archive itself; optional runtime DSP hooks (`positron_ff_*_init`)
 allow `positron_media.dll` to mount verified P4 acceleration plugin kernels
 when available while retaining 100% pure ARMV4I C89 fallback.
 The enabled decoder/demuxer contract is H.264, MPEG-4 Part 2, MPEG-1/2 Video,
-MJPEG, H.263, AAC-LC, MP2/MP3, AMR-NB/WB, PCM and IMA ADPCM in AVI, MP4/MOV,
+MJPEG, H.263, fixed-point integer AAC-LC (`aac_fixed`), MP2/MP3, AMR-NB/WB, PCM and IMA ADPCM in AVI, MP4/MOV,
 MPEG-PS, MPEG-TS, FLV, WAV and selected raw streams. AV1, HEVC and VP9 are
 not compiled into the contract.
 
 The normal VS2008 project links the fixed ARMV4I archive
 `positron_ffmpeg_armv4i.lib`; its SHA-256 is
-`7d480a48f6da8bb2c52f2faac0ece31ea846d342bf2fc8a9b85cd9f63795a310`.
+`b35312c6d05ff41563d7858b0a3ef2a323334117dd13a1491711a18688d9d013`.
 The archive is intentionally checked in even though the repository-wide
 `*.lib` ignore rule covers ordinary build outputs. It was produced offline
 with the VideoLAN `c99-to-c89` 1.0.3 tools (package SHA-256

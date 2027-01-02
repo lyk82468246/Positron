@@ -142,7 +142,11 @@ if errorlevel 1 (
     set "FAILED=1"
     exit /b 0
 )
-"%ARMCC%" -nologo -O1 -GS- -W1 -w14013 -we4013 -c -Fo"%OBJ%" -I"%ROOT%\compat" "%CONV%" >>"%LOG%" 2>&1
+set "OPTFLAG=-O1"
+for %%H in (aacdec_fixed fft_fixed_32 mdct_fixed_32 fixed_dsp mpegaudiodec_fixed mpegaudiodsp_fixed dct32_fixed simple_idct) do (
+    if /i "%NAME%"=="%%H" set "OPTFLAG=-O2"
+)
+"%ARMCC%" -nologo %OPTFLAG% -GS- -W1 -w14013 -we4013 -c -Fo"%OBJ%" -I"%ROOT%\compat" "%CONV%" >>"%LOG%" 2>&1
 if errorlevel 1 set "FAILED=1"
 exit /b 0
 

@@ -30,11 +30,12 @@ OBJ_FF_IDCTDSP="/tmp/pacc_ff_idctdsp_v6_$$.o"
 OBJ_FF_MPA="/tmp/pacc_ff_mpadsp_v6_$$.o"
 OBJ_FF_VFP="/tmp/pacc_ff_float_dsp_vfp_$$.o"
 OBJ_V6_C="/tmp/pacc_armv6_c_$$.o"
+OBJ_V6_YUV="/tmp/pacc_armv6_yuv_$$.o"
 OBJ_V6VFP_C="/tmp/pacc_armv6_vfp_c_$$.o"
 OBJ_V7_C="/tmp/pacc_armv7_c_$$.o"
 OBJ_V7_ASM="/tmp/pacc_armv7_neon_$$.o"
 OBJ_V7_FF_NEON="/tmp/pacc_armv7_ff_neon_$$.o"
-trap 'rm -f "$OBJ_FF_IDCT" "$OBJ_FF_IDCTDSP" "$OBJ_FF_MPA" "$OBJ_FF_VFP" "$OBJ_V6_C" "$OBJ_V6VFP_C" "$OBJ_V7_C" "$OBJ_V7_ASM" "$OBJ_V7_FF_NEON"' EXIT
+trap 'rm -f "$OBJ_FF_IDCT" "$OBJ_FF_IDCTDSP" "$OBJ_FF_MPA" "$OBJ_FF_VFP" "$OBJ_V6_C" "$OBJ_V6_YUV" "$OBJ_V6VFP_C" "$OBJ_V7_C" "$OBJ_V7_ASM" "$OBJ_V7_FF_NEON"' EXIT
 
 echo "Assembling official FFmpeg 3.4.14 ARMv6 integer & VFPv2 DSP sources ..."
 FF_ASM_INC="-I$REPO_ROOT/positron_accel/cegcc/ff_asm_config -I$REPO_ROOT/third_party/ffmpeg-3.4.14"
@@ -42,6 +43,7 @@ FF_ASM_INC="-I$REPO_ROOT/positron_accel/cegcc/ff_asm_config -I$REPO_ROOT/third_p
 "$CC" -march=armv6 -mfloat-abi=soft $FF_ASM_INC -c "$REPO_ROOT/third_party/ffmpeg-3.4.14/libavcodec/arm/idctdsp_armv6.S" -o "$OBJ_FF_IDCTDSP"
 "$CC" -march=armv6 -mfloat-abi=soft $FF_ASM_INC -c "$REPO_ROOT/third_party/ffmpeg-3.4.14/libavcodec/arm/mpegaudiodsp_fixed_armv6.S" -o "$OBJ_FF_MPA"
 "$CC" -march=armv6 -mfpu=vfp -mfloat-abi=softfp -DHAVE_VFP=1 $FF_ASM_INC -c "$REPO_ROOT/third_party/ffmpeg-3.4.14/libavutil/arm/float_dsp_vfp.S" -o "$OBJ_FF_VFP"
+"$CC" -march=armv6 -mfloat-abi=soft -c "$REPO_ROOT/positron_accel/cegcc/accel_armv6_yuv.S" -o "$OBJ_V6_YUV"
 
 echo "Building positron_accel_armv6.dll using $CC ..."
 "$CC" \
@@ -56,7 +58,7 @@ echo "Building positron_accel_armv6.dll using $CC ..."
     -march=armv6 -mfloat-abi=soft \
     -shared -nostdlib -Wl,--entry=DllMain \
     -Wl,-T,"$REPO_ROOT/positron_accel/cegcc/wince_dll.ld" \
-    "$OBJ_V6_C" "$OBJ_FF_IDCT" "$OBJ_FF_IDCTDSP" "$OBJ_FF_MPA" \
+    "$OBJ_V6_C" "$OBJ_V6_YUV" "$OBJ_FF_IDCT" "$OBJ_FF_IDCTDSP" "$OBJ_FF_MPA" \
     "$REPO_ROOT/positron_accel/cegcc/accel_armv6.def" \
     -o "$OUT_REL/positron_accel_armv6.dll" \
     -lgcc -Wl,--subsystem,wince:5.00 -Wl,--strip-all
@@ -77,7 +79,7 @@ echo "Building positron_accel_armv6_vfp.dll using $CC (ARMv6 SIMD + VFPv2/VFP11 
     -march=armv6 -mfpu=vfp -mfloat-abi=softfp \
     -shared -nostdlib -Wl,--entry=DllMain \
     -Wl,-T,"$REPO_ROOT/positron_accel/cegcc/wince_dll.ld" \
-    "$OBJ_V6VFP_C" "$OBJ_FF_IDCT" "$OBJ_FF_IDCTDSP" "$OBJ_FF_MPA" "$OBJ_FF_VFP" \
+    "$OBJ_V6VFP_C" "$OBJ_V6_YUV" "$OBJ_FF_IDCT" "$OBJ_FF_IDCTDSP" "$OBJ_FF_MPA" "$OBJ_FF_VFP" \
     "$REPO_ROOT/positron_accel/cegcc/accel_armv6_vfp.def" \
     -o "$OUT_REL/positron_accel_armv6_vfp.dll" \
     -lgcc -Wl,--subsystem,wince:5.00 -Wl,--strip-all
@@ -108,7 +110,7 @@ echo "Building positron_accel_armv7.dll using $CC (C: vfpv3-d16, ASM: FFmpeg ARM
     -march=armv7-a -mfpu=vfpv3-d16 -mfloat-abi=softfp \
     -shared -nostdlib -Wl,--entry=DllMain \
     -Wl,-T,"$REPO_ROOT/positron_accel/cegcc/wince_dll.ld" \
-    "$OBJ_V7_C" "$OBJ_V7_ASM" "$OBJ_V7_FF_NEON" "$OBJ_FF_IDCT" "$OBJ_FF_IDCTDSP" "$OBJ_FF_MPA" \
+    "$OBJ_V7_C" "$OBJ_V7_ASM" "$OBJ_V7_FF_NEON" "$OBJ_V6_YUV" "$OBJ_FF_IDCT" "$OBJ_FF_IDCTDSP" "$OBJ_FF_MPA" \
     "$REPO_ROOT/positron_accel/cegcc/accel_armv7.def" \
     -o "$OUT_REL/positron_accel_armv7.dll" \
     -lgcc -Wl,--subsystem,wince:5.00 -Wl,--strip-all
@@ -119,7 +121,7 @@ if ! command -v "$OBJDUMP" >/dev/null 2>&1; then
     exit 3
 fi
 echo "Auditing unstripped ARMv6, ARMv6+VFP & ARMv7 object disassemblies via $OBJDUMP ..."
-DIS_V6="$("$OBJDUMP" -d "$OBJ_V6_C" "$OBJ_FF_IDCT" "$OBJ_FF_IDCTDSP" "$OBJ_FF_MPA" | awk -F'\t' 'NF>=3 { print $3 "\t" $4 }' | grep -v '<UNPREDICTABLE>')"
+DIS_V6="$("$OBJDUMP" -d "$OBJ_V6_C" "$OBJ_V6_YUV" "$OBJ_FF_IDCT" "$OBJ_FF_IDCTDSP" "$OBJ_FF_MPA" | awk -F'\t' 'NF>=3 { print $3 "\t" $4 }' | grep -v '<UNPREDICTABLE>')"
 if printf '%s\n' "$DIS_V6" | grep -Eqi '^\s*(setend|vldr|vstr|vld1|vst1|vmul\.|vadd\.|vsub\.|vcvt\.|fmuls|fadds|flds|fsts)\b'; then
     echo "ERROR: FORBIDDEN setend/VFP/NEON instruction detected in ARMv6 objects!" >&2
     exit 3
@@ -128,7 +130,7 @@ if ! printf '%s\n' "$DIS_V6" | grep -Eqi '\bsmlsd\b'; then
     echo "ERROR: expected FFmpeg simple_idct_armv6 smlsd instruction in ARMv6 objects!" >&2
     exit 3
 fi
-DIS_V6VFP="$("$OBJDUMP" -d "$OBJ_V6VFP_C" "$OBJ_FF_IDCT" "$OBJ_FF_IDCTDSP" "$OBJ_FF_MPA" "$OBJ_FF_VFP" | awk -F'\t' 'NF>=3 { print $3 "\t" $4 }' | grep -v '<UNPREDICTABLE>')"
+DIS_V6VFP="$("$OBJDUMP" -d "$OBJ_V6VFP_C" "$OBJ_V6_YUV" "$OBJ_FF_IDCT" "$OBJ_FF_IDCTDSP" "$OBJ_FF_MPA" "$OBJ_FF_VFP" | awk -F'\t' 'NF>=3 { print $3 "\t" $4 }' | grep -v '<UNPREDICTABLE>')"
 if printf '%s\n' "$DIS_V6VFP" | grep -Evi '^\s*b(l|lx|eq|ne|cs|hs|cc|lo|mi|pl|vs|vc|hi|ls|ge|lt|gt|le)?\s' | grep -Eqi '\b(d1[6-9]|d2[0-9]|d3[01]|q[89]|q1[0-5]|setend|rbit|vqshrun|vrshrn|vst2|vld1|vst1)\b'; then
     echo "ERROR: FORBIDDEN d16-d31 / q8-q15 / setend / rbit / NEON usage detected in ARMv6+VFP objects!" >&2
     exit 3
@@ -141,7 +143,7 @@ if ! printf '%s\n' "$DIS_V6VFP" | grep -Eqi '\b(fmrx|vmrs)\b'; then
     echo "ERROR: expected FFmpeg float_dsp_vfp.S fmrx/vmrs FPSCR in ARMv6+VFP objects!" >&2
     exit 3
 fi
-DIS_V7="$("$OBJDUMP" -d "$OBJ_V7_C" "$OBJ_V7_ASM" "$OBJ_V7_FF_NEON" "$OBJ_FF_IDCT" "$OBJ_FF_IDCTDSP" "$OBJ_FF_MPA" | awk -F'\t' 'NF>=3 { print $3 "\t" $4 }' | grep -v '<UNPREDICTABLE>')"
+DIS_V7="$("$OBJDUMP" -d "$OBJ_V7_C" "$OBJ_V7_ASM" "$OBJ_V7_FF_NEON" "$OBJ_V6_YUV" "$OBJ_FF_IDCT" "$OBJ_FF_IDCTDSP" "$OBJ_FF_MPA" | awk -F'\t' 'NF>=3 { print $3 "\t" $4 }' | grep -v '<UNPREDICTABLE>')"
 if printf '%s\n' "$DIS_V7" | grep -Evi '^\s*b(l|lx|eq|ne|cs|hs|cc|lo|mi|pl|vs|vc|hi|ls|ge|lt|gt|le)?\s' | grep -Eqi '\b(d1[6-9]|d2[0-9]|d3[01]|q[89]|q1[0-5]|setend)\b'; then
     echo "ERROR: FORBIDDEN d16-d31 / q8-q15 / setend usage detected in ARMv7 objects!" >&2
     exit 3

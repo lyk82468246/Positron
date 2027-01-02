@@ -456,6 +456,12 @@ static __inline__ unsigned int pacc_v6_pack_rgb565(int yv, int r_off, int g_off,
     return ((r & 0xF8U) << 8) | ((g & 0xFCU) << 3) | (b >> 3);
 }
 
+extern void pacc_v6_yuv420_to_rgb565_rowpair_asm(
+        unsigned short *d0, unsigned short *d1,
+        const unsigned char *y0, const unsigned char *y1,
+        const unsigned char *u, const unsigned char *v,
+        int pairs, int full_range);
+
 static void pacc_v6_yuv420_to_rgb565(unsigned short *dst_rgb565,
         int dst_stride_pixels,
         const unsigned char *y_plane, int y_stride,
@@ -464,7 +470,6 @@ static void pacc_v6_yuv420_to_rgb565(unsigned short *dst_rgb565,
         int width, int height, int full_range)
 {
     int y;
-    int x;
     int even_w;
 
     if (dst_rgb565 == NULL || y_plane == NULL || u_plane == NULL || v_plane == NULL ||
@@ -480,55 +485,10 @@ static void pacc_v6_yuv420_to_rgb565(unsigned short *dst_rgb565,
         const unsigned char *vp = v_plane + (y >> 1) * v_stride;
         unsigned short *d0 = dst_rgb565 + y * dst_stride_pixels;
         unsigned short *d1 = (y1 != NULL) ? (d0 + dst_stride_pixels) : NULL;
-        int d0_aligned = ((((size_t) d0) & 3U) == 0U);
-        int d1_aligned = (d1 != NULL && ((((size_t) d1) & 3U) == 0U));
 
-        for (x = 0; x < even_w; x += 2) {
-            int d = (int) up[x >> 1] - 128;
-            int e = (int) vp[x >> 1] - 128;
-            int r_off, g_off, b_off;
-            int yv0, yv1;
-            unsigned int p0, p1;
-
-            if (full_range) {
-                r_off = 359 * e;
-                g_off = -88 * d - 183 * e;
-                b_off = 454 * d;
-                yv0 = ((int) y0[x] << 8) + 128;
-                yv1 = ((int) y0[x + 1] << 8) + 128;
-            } else {
-                r_off = 409 * e;
-                g_off = -100 * d - 208 * e;
-                b_off = 516 * d;
-                yv0 = 298 * ((int) y0[x] - 16) + 128;
-                yv1 = 298 * ((int) y0[x + 1] - 16) + 128;
-            }
-            p0 = pacc_v6_pack_rgb565(yv0, r_off, g_off, b_off);
-            p1 = pacc_v6_pack_rgb565(yv1, r_off, g_off, b_off);
-            if (d0_aligned) {
-                ((unsigned int *) (void *) (d0 + x))[0] = p0 | (p1 << 16);
-            } else {
-                d0[x] = (unsigned short) p0;
-                d0[x + 1] = (unsigned short) p1;
-            }
-
-            if (y1 != NULL) {
-                if (full_range) {
-                    yv0 = ((int) y1[x] << 8) + 128;
-                    yv1 = ((int) y1[x + 1] << 8) + 128;
-                } else {
-                    yv0 = 298 * ((int) y1[x] - 16) + 128;
-                    yv1 = 298 * ((int) y1[x + 1] - 16) + 128;
-                }
-                p0 = pacc_v6_pack_rgb565(yv0, r_off, g_off, b_off);
-                p1 = pacc_v6_pack_rgb565(yv1, r_off, g_off, b_off);
-                if (d1_aligned) {
-                    ((unsigned int *) (void *) (d1 + x))[0] = p0 | (p1 << 16);
-                } else {
-                    d1[x] = (unsigned short) p0;
-                    d1[x + 1] = (unsigned short) p1;
-                }
-            }
+        if (even_w > 0) {
+            pacc_v6_yuv420_to_rgb565_rowpair_asm(d0, d1, y0, y1, up, vp,
+                    even_w >> 1, full_range);
         }
 
         if (even_w < width) {
