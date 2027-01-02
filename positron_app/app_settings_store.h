@@ -201,6 +201,11 @@ int AppSettingsStore_TryDestroy(AppSettingsStore **store);
  * Caller waits off UI. No provider transaction/background write survives it.
  * Runtime must finish before this store is closed/destroyed. */
 int AppSettingsStore_InstallCall(AppSettingsStore *store, AppInstallCall *call);
+/* Standalone one-shot visit insert into existing <exe_dir>\positron.db.
+ * Opens briefly, inserts into app_visits, prunes to 500, and closes.
+ * Safe no-op (returns non-zero) if positron.db does not exist or is busy. */
+int AppSettingsStore_RecordVisitDirect(const char *url, const char *title,
+        __int64 visited_utc);
 
 #ifdef _DEBUG
 int AppSettingsStore_DebugCheck(void);

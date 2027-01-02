@@ -82,6 +82,7 @@ struct AppNavigationRequest {
     int worker_succeeded;
     int worker_failure_class;
     int worker_status_code;
+    int implicit_https_fallback;
     int method;
     char *body;
     int body_bytes;

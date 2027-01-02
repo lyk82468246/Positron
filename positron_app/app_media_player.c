@@ -30,6 +30,8 @@
 #include "app_media_source.h"
 #include "app_shell_compat.h"
 #include "app_i18n.h"
+#include "app_url_router.h"
+#include "app_settings_store.h"
 #include "resource.h"
 #include "../positron_http/positron_http.h"
 
@@ -40,6 +42,7 @@
 #define APP_MEDIA_WM_FRAME         (WM_APP + 60)
 #define APP_MEDIA_WM_STATE         (WM_APP + 61)
 #define APP_MEDIA_COPYDATA_OPEN    0x504D5031UL /* 'PMP1' */
+#define APP_BROWSER_COPYDATA_VISIT 0x504F5333UL /* 'POS3' */
 
 #define APP_MEDIA_TIMER_UI         41
 #define APP_MEDIA_TIMER_AUTOHIDE   42
@@ -441,6 +444,74 @@ static void app_scale_rgb565_dib(const AppRgb565Dib *src, AppRgb565Dib *dst)
     }
 }
 
+static void app_player_record_local_visit(const char *url_or_path)
+{
+    char file_url[PHTTP_URL_MAX];
+    char title_utf8[256];
+    char payload[PHTTP_URL_MAX + 260];
+    const char *slash;
+    const char *end;
+    size_t tlen;
+    HWND browser;
+    FILETIME utc;
+    SYSTEMTIME st;
+    ULARGE_INTEGER stamp;
+    int forwarded;
+
+    if (url_or_path == NULL || !app_source_is_local(url_or_path)) {
+        return;
+    }
+    if (AppUrlRouter_NormalizeFileUrl(url_or_path, file_url,
+            (int)sizeof(file_url)) != 0) {
+        return;
+    }
+    end = file_url;
+    while (*end != '\0' && *end != '?' && *end != '#') {
+        end++;
+    }
+    slash = end;
+    while (slash > file_url && slash[-1] != '/' && slash[-1] != '\\') {
+        slash--;
+    }
+    tlen = (size_t)(end - slash);
+    if (tlen >= sizeof(title_utf8)) {
+        tlen = sizeof(title_utf8) - 1;
+    }
+    memcpy(title_utf8, slash, tlen);
+    title_utf8[tlen] = '\0';
+
+    forwarded = 0;
+    browser = FindWindowW(L"PositronBrowserWindow", NULL);
+    if (browser != NULL) {
+        COPYDATASTRUCT cds;
+        DWORD_PTR sent;
+        int n;
+
+        n = _snprintf(payload, sizeof(payload) - 1, "%s\n%s",
+                file_url, title_utf8);
+        if (n > 0 && n < (int)sizeof(payload)) {
+            payload[n] = '\0';
+            cds.dwData = APP_BROWSER_COPYDATA_VISIT;
+            cds.cbData = (DWORD)(n + 1);
+            cds.lpData = payload;
+            sent = 0;
+            if (SendMessageTimeout(browser, WM_COPYDATA, 0, (LPARAM)&cds,
+                    SMTO_NORMAL, 1000, &sent) != 0 && sent != 0) {
+                forwarded = 1;
+            }
+        }
+    }
+    if (!forwarded) {
+        GetSystemTime(&st);
+        if (SystemTimeToFileTime(&st, &utc)) {
+            stamp.LowPart = utc.dwLowDateTime;
+            stamp.HighPart = utc.dwHighDateTime;
+            (void)AppSettingsStore_RecordVisitDirect(file_url, title_utf8,
+                    ((__int64)stamp.QuadPart / 10000000 - (__int64)11644473600));
+        }
+    }
+}
+
 static void app_extract_title_w(const char *utf8, WCHAR *out, int cap)
 {
     const char *slash;
@@ -581,12 +652,18 @@ static DWORD WINAPI app_media_worker_proc(LPVOID param)
     work_burst = 0;
 
     if (p->is_local) {
+        char local_utf8[PHTTP_URL_MAX];
         const char *path_utf8;
-        path_utf8 = p->source_utf8;
-        if (_strnicmp(path_utf8, "file:///", 8) == 0) {
-            path_utf8 += 8;
-        } else if (_strnicmp(path_utf8, "file://", 7) == 0) {
-            path_utf8 += 7;
+        if (AppUrlRouter_FileUrlToLocalPath(p->source_utf8, local_utf8,
+                (int)sizeof(local_utf8)) == 0) {
+            path_utf8 = local_utf8;
+        } else {
+            path_utf8 = p->source_utf8;
+            if (_strnicmp(path_utf8, "file:///", 8) == 0) {
+                path_utf8 += 8;
+            } else if (_strnicmp(path_utf8, "file://", 7) == 0) {
+                path_utf8 += 7;
+            }
         }
         if (MultiByteToWideChar(CP_UTF8, 0, path_utf8, -1, wide_path, MAX_PATH) == 0) {
             EnterCriticalSection(&p->lock);
@@ -2323,6 +2400,9 @@ static int app_player_switch_source(AppMediaPlayer *p, const char *url_or_path)
         app_player_apply_shell_visibility(p, 0);
     }
     p->worker = CreateThread(NULL, 0, app_media_worker_proc, p, 0, NULL);
+    if (p->is_standalone && p->is_local) {
+        app_player_record_local_visit(url_or_path);
+    }
     InvalidateRect(p->hwnd, NULL, FALSE);
     return p->worker != NULL ? 1 : 0;
 }
@@ -2887,6 +2967,9 @@ int AppMediaPlayer_RunStandalone(HINSTANCE instance,
     SetTimer(p->hwnd, APP_MEDIA_TIMER_UI, 250, NULL);
 
     p->worker = CreateThread(NULL, 0, app_media_worker_proc, p, 0, NULL);
+    if (p->is_local) {
+        app_player_record_local_visit(url_or_path);
+    }
     if (p->worker != NULL) {
         while (GetMessageW(&msg, NULL, 0, 0) > 0) {
             TranslateMessage(&msg);

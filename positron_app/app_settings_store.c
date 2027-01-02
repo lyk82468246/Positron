@@ -1341,6 +1341,78 @@ done:
     return result;
 }
 
+int AppSettingsStore_RecordVisitDirect(const char *url, const char *title,
+        __int64 visited_utc)
+{
+    WCHAR path[APP_SETTINGS_PATH_MAX];
+    WCHAR dll[APP_SETTINGS_PATH_MAX];
+    WCHAR *slash;
+    char database[APP_SETTINGS_PATH_MAX];
+    HMODULE module;
+    AppSettingsDbApi api;
+    PDbHandle db;
+    PDbStmtHandle statement;
+    PDbErrorInfo error;
+    DWORD count;
+    int rc;
+    int result;
+
+    result = 1;
+    db = NULL;
+    statement = NULL;
+    module = NULL;
+    if (visited_utc < 0 || !app_visits_input(url, APP_VISITS_URL_MAX, 1) ||
+            !app_visits_input(title, APP_VISITS_TITLE_MAX, 0)) {
+        return 1;
+    }
+    count = GetModuleFileNameW(NULL, path, APP_SETTINGS_PATH_MAX);
+    if (!count || count >= APP_SETTINGS_PATH_MAX) return 1;
+    slash = wcsrchr(path, L'\\');
+    if (!slash || (unsigned int) (slash - path) + 18 >= APP_SETTINGS_PATH_MAX) return 1;
+    slash[1] = 0;
+    wcscpy(dll, path);
+    wcscat(dll, L"positron_db.dll");
+    wcscat(path, L"positron.db");
+    if (GetFileAttributesW(path) == INVALID_FILE_ATTRIBUTES ||
+            !WideCharToMultiByte(CP_UTF8, 0, path, -1, database, sizeof(database), NULL, NULL)) {
+        return 1;
+    }
+    if (GetFileAttributesW(dll) == INVALID_FILE_ATTRIBUTES) {
+        wcscpy(dll, L"\\Windows\\positron_db.dll");
+    }
+    module = LoadLibraryW(dll);
+    if (!module || !app_settings_db_load(module, &api)) goto done;
+    memset(&error, 0, sizeof(error));
+    error.size = sizeof(error);
+    error.version = PDB_ERROR_INFO_VERSION;
+    rc = app_settings_open_retry(&api, database, &db, &error);
+    if (rc != PDB_OK) goto done;
+    rc = api.begin(db);
+    if (rc != PDB_OK) goto done;
+    rc = api.prepare(db, g_visits_add_sql, &statement);
+    if (rc == PDB_OK) rc = api.bind_text(statement, 1, url, (int) strlen(url));
+    if (rc == PDB_OK) rc = api.bind_text(statement, 2, title, (int) strlen(title));
+    if (rc == PDB_OK) rc = api.bind_int(statement, 3, visited_utc);
+    if (rc == PDB_OK) rc = api.step(statement);
+    if (statement) { api.finalize(statement); statement = NULL; }
+    if (rc == PDB_STEP_DONE) {
+        rc = api.prepare(db, g_visits_prune_sql, &statement);
+        if (rc == PDB_OK) rc = api.step(statement);
+        if (statement) { api.finalize(statement); statement = NULL; }
+    }
+    if (rc == PDB_STEP_DONE) {
+        rc = api.commit(db);
+        if (rc == PDB_OK) result = 0;
+    } else {
+        (void) api.rollback(db);
+    }
+done:
+    if (statement) api.finalize(statement);
+    if (db) api.close(db);
+    if (module) FreeLibrary(module);
+    return result;
+}
+
 static int app_settings_create(const WCHAR *dll_path, const char *database_path,
         AppSettingsStore **out_store,int shared_access)
 {

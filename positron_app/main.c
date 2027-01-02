@@ -279,6 +279,8 @@ static int g_viewport_scale_override = -1;
 #define APP_INSTANCE_SHARED_MAGIC 0x504F5349UL
 #define APP_INSTANCE_COPYDATA_URL 0x504F5331UL
 #define APP_INSTANCE_COPYDATA_APP 0x504F5332UL
+#define APP_INSTANCE_COPYDATA_VISIT 0x504F5333UL
+static int g_pending_implicit_https_fallback = 0;
 
 typedef struct AppInstanceSharedState {
     DWORD magic;
@@ -1410,19 +1412,6 @@ static void app_reposition_controls(HWND hwnd)
             MoveWindow(g_address, 0, top_offset, width, address_height, TRUE);
         }
     }
-}
-
-static int app_is_local_media_path(const char *url)
-{
-    if (url == NULL || url[0] == '\0') {
-        return 0;
-    }
-    if (strncmp(url, "file://", 7) == 0 || url[0] == '\\' ||
-            (((url[0] >= 'A' && url[0] <= 'Z') || (url[0] >= 'a' && url[0] <= 'z')) &&
-            url[1] == ':' && (url[2] == '\\' || url[2] == '/'))) {
-        return AppMediaLoader_IsMediaUrl(url);
-    }
-    return 0;
 }
 
 static void app_media_close_active(void)
@@ -5079,14 +5068,38 @@ static int app_visits_delete_command(HWND hwnd, const char *url)
     return 1;
 }
 
-static void app_visits_record(void)
+static void app_visits_record_url(const char *url, const char *title)
 {
-    char title[APP_VISITS_TITLE_MAX];
     FILETIME utc;
     SYSTEMTIME system_time;
     ULARGE_INTEGER stamp;
     unsigned long request_id;
     int rc;
+    AppUrlSchemeKind scheme;
+
+    if (!g_visits_enabled || g_settings_store == NULL || g_tabs_closing ||
+            url == NULL || url[0] == '\0') return;
+    scheme = AppUrlRouter_ClassifyScheme(url);
+    if (scheme != APP_URL_SCHEME_HTTP && scheme != APP_URL_SCHEME_HTTPS &&
+            scheme != APP_URL_SCHEME_FILE) return;
+    GetSystemTime(&system_time);
+    if (!SystemTimeToFileTime(&system_time, &utc)) {
+        app_set_status(APP_TEXT_STATUS_STORAGE_UNAVAILABLE);
+        return;
+    }
+    stamp.LowPart = utc.dwLowDateTime;
+    stamp.HighPart = utc.dwHighDateTime;
+    request_id = 0;
+    rc = AppSettingsStore_AddVisit(g_settings_store, url,
+            title != NULL ? title : "",
+            ((__int64) stamp.QuadPart / 10000000 - (__int64) 11644473600),
+            &request_id);
+    if (rc != APP_SETTINGS_OK) app_set_status(APP_TEXT_STATUS_STORAGE_UNAVAILABLE);
+}
+
+static void app_visits_record(void)
+{
+    char title[APP_VISITS_TITLE_MAX];
     AppUrlSchemeKind scheme;
 
     scheme = AppUrlRouter_ClassifyScheme(g_current_url);
@@ -5096,18 +5109,7 @@ static void app_visits_record(void)
     title[0] = '\0';
     if (PCore_DocumentTitle(g_document, title, sizeof(title), NULL) != 0)
         title[0] = '\0';
-    GetSystemTime(&system_time);
-    if (!SystemTimeToFileTime(&system_time, &utc)) {
-        app_set_status(APP_TEXT_STATUS_STORAGE_UNAVAILABLE);
-        return;
-    }
-    stamp.LowPart = utc.dwLowDateTime;
-    stamp.HighPart = utc.dwHighDateTime;
-    request_id = 0;
-    rc = AppSettingsStore_AddVisit(g_settings_store, g_current_url, title,
-            ((__int64) stamp.QuadPart / 10000000 - (__int64) 11644473600),
-            &request_id);
-    if (rc != APP_SETTINGS_OK) app_set_status(APP_TEXT_STATUS_STORAGE_UNAVAILABLE);
+    app_visits_record_url(g_current_url, title);
 }
 
 /* File policy belongs to this EXE. Resolve from the executable, never CWD,
@@ -7553,12 +7555,16 @@ static void app_navigation_finish(AppNavigationRequest *request,
     int current;
     int show_error;
     int error_status;
+    int do_http_fallback;
     char failed_url[APP_URL_MAX];
+    char fallback_http_url[APP_URL_MAX];
 
     current = request == g_navigation_request;
     show_error = 0;
     error_status = 0;
+    do_http_fallback = 0;
     failed_url[0] = '\0';
+    fallback_http_url[0] = '\0';
 #ifdef _DEBUG
     app_navigation_debug_log_request(request,
             committed ? "finish-commit" : "finish-rollback",
@@ -7576,7 +7582,14 @@ static void app_navigation_finish(AppNavigationRequest *request,
 
             cancelled = app_navigation_is_cancelled(request);
             app_navigation_restore_ui(request);
-            if (!cancelled && request->url[0] != '\0' &&
+            if (!cancelled && request->implicit_https_fallback &&
+                    request->worker_status_code == 0 &&
+                    _strnicmp(request->url, "https://", 8) == 0 &&
+                    strlen(request->url + 8) + 8 < sizeof(fallback_http_url)) {
+                memcpy(fallback_http_url, "http://", 7);
+                strcpy(fallback_http_url + 7, request->url + 8);
+                do_http_fallback = 1;
+            } else if (!cancelled && request->url[0] != '\0' &&
                     app_can_show_modal()) {
                 show_error = 1;
                 error_status = request->worker_status_code;
@@ -7591,12 +7604,20 @@ static void app_navigation_finish(AppNavigationRequest *request,
     {
         int pending_script_nav;
 
-        if (g_headless_mode && current) {
+        if (g_headless_mode && current && !do_http_fallback) {
             app_headless_capture_profile(request);
         }
         pending_script_nav = (committed && g_script != NULL &&
                 AppScript_HasPendingNavigation(g_script));
         app_navigation_request_destroy(request);
+        if (do_http_fallback && g_window != NULL && IsWindow(g_window) &&
+                !g_tabs_closing && !g_navigation_closing &&
+                g_navigation_request == NULL) {
+            g_pending_implicit_https_fallback = 0;
+            (void) app_load_page_from(g_window, fallback_http_url,
+                    APP_HISTORY_NEW, -1, APP_NAV_SOURCE_ADDRESS);
+            return;
+        }
         if (g_headless_mode && !g_headless_done && current) {
             if (!committed || !pending_script_nav) {
                 app_headless_complete(g_window, committed, 0);
@@ -8362,6 +8383,8 @@ static int app_navigation_start(HWND hwnd, const char *url,
     request->method = method;
     request->history_mode = history_mode;
     request->history_target = history_target;
+    request->implicit_https_fallback = g_pending_implicit_https_fallback;
+    g_pending_implicit_https_fallback = 0;
     if (body_bytes > 0) {
         request->body = (char *) malloc((size_t) body_bytes);
         if (request->body == NULL) {
@@ -8663,10 +8686,35 @@ static int app_load_page_from(HWND hwnd, const char *url, int history_mode,
         return 1;
     }
     if (url == NULL || url[0] == '\0') return 0;
-    if (!g_headless_mode &&
-            (source == APP_NAV_SOURCE_ADDRESS || source == APP_NAV_SOURCE_DOCUMENT ||
-            source == APP_NAV_SOURCE_STARTUP) && app_is_local_media_path(url)) {
-        return app_media_open_target(hwnd, url, 1);
+    if (AppUrlRouter_ClassifyScheme(url) == APP_URL_SCHEME_FILE ||
+            AppUrlRouter_LooksLikeLocalPathOrFileUrl(url)) {
+        char norm_file[APP_URL_MAX];
+        char local_path[APP_URL_MAX];
+        int trusted_local_nav;
+
+        /* Strict security boundary: remote web documents/scripts/forms/redirects
+         * may NEVER navigate to local file:// paths. Only direct user address
+         * entry, CLI startup, or trusted positron://history records are allowed. */
+        trusted_local_nav = (source == APP_NAV_SOURCE_ADDRESS ||
+                source == APP_NAV_SOURCE_STARTUP ||
+                (source == APP_NAV_SOURCE_DOCUMENT &&
+                g_page_kind == APP_I18N_PAGE_HISTORY));
+        if (!trusted_local_nav ||
+                AppUrlRouter_NormalizeFileUrl(url, norm_file, sizeof(norm_file)) != 0 ||
+                AppUrlRouter_FileUrlToLocalPath(norm_file, local_path,
+                sizeof(local_path)) != 0) {
+            app_set_address(g_current_url);
+            return 0;
+        }
+        if (!g_headless_mode && AppMediaLoader_IsMediaUrl(norm_file)) {
+            if (app_media_open_target(hwnd, local_path, 1)) {
+                app_set_address(g_current_url);
+                return 1;
+            }
+        }
+        app_set_status(APP_TEXT_STATUS_ADDRESS_INVALID);
+        app_set_address(g_current_url);
+        return 0;
     }
     if (g_media_player != NULL) {
         app_media_close_active();
@@ -9708,6 +9756,30 @@ static int app_looks_like_bare_host(const char *reference)
     if (reference == NULL || reference[0] == '\0') return 0;
     if (reference[0] == '/' || reference[0] == '?' || reference[0] == '#' ||
             reference[0] == '.' || reference[0] == ':') return 0;
+    /* Bracketed IPv6 literal e.g. [::1] or [::1]:8080/path */
+    if (reference[0] == '[') {
+        const char *close = strchr(reference + 1, ']');
+        if (close == NULL || close <= reference + 1) return 0;
+        p = close + 1;
+        if (*p == ':') {
+            unsigned int port = 0;
+            int digits = 0;
+            p++;
+            while (*p >= '0' && *p <= '9') {
+                port = port * 10U + (unsigned int) (*p - '0');
+                digits++;
+                if (digits > 5 || port > 65535U) return 0;
+                p++;
+            }
+            if (digits == 0 || port == 0U) return 0;
+        }
+        if (*p != '\0' && *p != '/' && *p != '?' && *p != '#') return 0;
+        for (; *p != '\0'; p++) {
+            unsigned char c = (unsigned char) *p;
+            if (c <= 32 || c >= 127 || c == '\\') return 0;
+        }
+        return 1;
+    }
     host_end = NULL;
     has_dot = 0;
     prev_dot = 0;
@@ -9719,12 +9791,29 @@ static int app_looks_like_bare_host(const char *reference)
         if (host_end == NULL) {
             if (c == '/' || c == '?' || c == '#' || c == ':') {
                 host_end = p;
+                if (c == ':') {
+                    unsigned int port = 0;
+                    int digits = 0;
+                    const char *q = p + 1;
+                    while (*q >= '0' && *q <= '9') {
+                        port = port * 10U + (unsigned int) (*q - '0');
+                        digits++;
+                        if (digits > 5 || port > 65535U) return 0;
+                        q++;
+                    }
+                    if (digits == 0 || port == 0U) return 0;
+                    if (*q != '\0' && *q != '/' && *q != '?' && *q != '#') return 0;
+                    p = q - 1;
+                }
             } else if (c == '.') {
                 if (prev_dot) return 0;
                 has_dot = 1;
                 prev_dot = 1;
-            } else {
+            } else if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                    (c >= '0' && c <= '9') || c == '-') {
                 prev_dot = 0;
+            } else {
+                return 0;
             }
         }
     }
@@ -9736,13 +9825,16 @@ static int app_looks_like_bare_host(const char *reference)
     return 0;
 }
 
-static int app_normalize_address(const char *input, char *output,
-        int output_capacity, int allow_bare_host)
+static int app_normalize_address_ex(const char *input, char *output,
+        int output_capacity, int allow_bare_host, int *out_implicit_https)
 {
     const char *start;
     const char *end;
     int length;
 
+    if (out_implicit_https != NULL) {
+        *out_implicit_https = 0;
+    }
     if (input == NULL || output == NULL || output_capacity <= 1) {
         return 1;
     }
@@ -9778,6 +9870,10 @@ static int app_normalize_address(const char *input, char *output,
 
         memcpy(reference, start, (size_t) length);
         reference[length] = '\0';
+        if (AppUrlRouter_LooksLikeLocalPathOrFileUrl(reference)) {
+            return AppUrlRouter_NormalizeFileUrl(reference, output,
+                    output_capacity);
+        }
         scheme = AppUrlRouter_ClassifyScheme(reference);
         if (scheme == APP_URL_SCHEME_POSITRON) {
             AppInternalRoute route;
@@ -9787,13 +9883,28 @@ static int app_normalize_address(const char *input, char *output,
             app_copy_text(output, output_capacity, route.url);
             return 0;
         }
-        if (allow_bare_host && scheme == APP_URL_SCHEME_RELATIVE &&
+        if (allow_bare_host &&
+                (scheme == APP_URL_SCHEME_RELATIVE ||
+                 scheme == APP_URL_SCHEME_OTHER) &&
                 app_looks_like_bare_host(reference) &&
                 length + 8 < (int) sizeof(reference)) {
             char prefixed[APP_URL_MAX];
 
-            memcpy(prefixed, "https://", 8);
-            memcpy(prefixed + 8, reference, (size_t) length + 1U);
+            if (AppUrlRouter_ShouldDefaultHttp(reference)) {
+                memcpy(prefixed, "http://", 7);
+                memcpy(prefixed + 7, reference, (size_t) length + 1U);
+            } else {
+                const char *colon = strchr(reference, ':');
+                const char *slash = strchr(reference, '/');
+                int has_explicit_port = (colon != NULL &&
+                        (slash == NULL || colon < slash));
+
+                memcpy(prefixed, "https://", 8);
+                memcpy(prefixed + 8, reference, (size_t) length + 1U);
+                if (out_implicit_https != NULL && !has_explicit_port) {
+                    *out_implicit_https = 1;
+                }
+            }
             return app_canonicalize_url(NULL, prefixed, output,
                     output_capacity);
         }
@@ -9802,13 +9913,23 @@ static int app_normalize_address(const char *input, char *output,
     }
 }
 
+static int app_normalize_address(const char *input, char *output,
+        int output_capacity, int allow_bare_host)
+{
+    return app_normalize_address_ex(input, output, output_capacity,
+            allow_bare_host, NULL);
+}
+
 static void app_go_from_address(HWND hwnd)
 {
     char input[APP_URL_MAX];
     char url[APP_URL_MAX];
+    int implicit_https;
 
+    implicit_https = 0;
     if (app_wide_to_utf8(g_address, input, sizeof(input)) != 0 ||
-            app_normalize_address(input, url, sizeof(url), 1) != 0) {
+            app_normalize_address_ex(input, url, sizeof(url), 1,
+            &implicit_https) != 0) {
         app_set_status(APP_TEXT_STATUS_ADDRESS_INVALID);
         if (app_can_show_modal()) {
             (void) app_show_dialog_text(hwnd, APP_TEXT_STATUS_ADDRESS_INVALID,
@@ -9820,8 +9941,10 @@ static void app_go_from_address(HWND hwnd)
         }
         return;
     }
+    g_pending_implicit_https_fallback = implicit_https;
     app_load_page_from(hwnd, url, APP_HISTORY_NEW, -1,
             APP_NAV_SOURCE_ADDRESS);
+    g_pending_implicit_https_fallback = 0;
     SetFocus(g_page_window != NULL ? g_page_window : hwnd);
 }
 
@@ -11958,8 +12081,34 @@ static LRESULT CALLBACK app_window_proc(HWND hwnd, UINT message,
         }
         return 0;
     case WM_COPYDATA:
-        if(lparam && ((const COPYDATASTRUCT *)lparam)->dwData==APP_INSTANCE_COPYDATA_APP)
-            return app_handle_instance_app(hwnd,(const COPYDATASTRUCT *)lparam);
+        if (lparam && ((const COPYDATASTRUCT *)lparam)->dwData == APP_INSTANCE_COPYDATA_APP)
+            return app_handle_instance_app(hwnd, (const COPYDATASTRUCT *)lparam);
+        if (lparam && ((const COPYDATASTRUCT *)lparam)->dwData == APP_INSTANCE_COPYDATA_VISIT) {
+            const COPYDATASTRUCT *cds = (const COPYDATASTRUCT *)lparam;
+            if (!g_standalone_mode && !g_tabs_closing &&
+                    cds->lpData != NULL && cds->cbData > 1 &&
+                    cds->cbData < APP_URL_MAX + APP_VISITS_TITLE_MAX) {
+                char buf[APP_URL_MAX + APP_VISITS_TITLE_MAX];
+                char *nl;
+                const char *title_part;
+                size_t n = cds->cbData;
+                if (n >= sizeof(buf)) n = sizeof(buf) - 1;
+                memcpy(buf, cds->lpData, n);
+                buf[n] = '\0';
+                nl = strchr(buf, '\n');
+                if (nl != NULL) {
+                    *nl = '\0';
+                    title_part = nl + 1;
+                } else {
+                    title_part = "";
+                }
+                if (AppUrlRouter_ClassifyScheme(buf) == APP_URL_SCHEME_FILE) {
+                    app_visits_record_url(buf, title_part);
+                    return 1;
+                }
+            }
+            return 0;
+        }
         return app_handle_instance_url(hwnd, (const COPYDATASTRUCT *) lparam);
     case WM_PAINT:
         {

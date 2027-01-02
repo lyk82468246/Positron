@@ -748,7 +748,8 @@ static void app_internal_history(AppHtmlWriter *writer, HANDLE history,
             if (route.page_kind == APP_I18N_PAGE_HISTORY) continue;
             clickable = route.kind != APP_INTERNAL_COMMAND;
         } else if (strncmp(url, "https://", 8) == 0 ||
-                strncmp(url, "http://", 7) == 0) {
+                strncmp(url, "http://", 7) == 0 ||
+                strncmp(url, "file:///", 8) == 0) {
             clickable = 1;
         }
         app_html_append(writer, "<div class=\"history-entry session-item\">");
@@ -1134,10 +1135,13 @@ static void app_internal_visits(AppHtmlWriter *writer,
         for (i = 0; i < visits->count; i++) {
             record = &visits->entries[i];
             scheme = AppUrlRouter_ClassifyScheme(record->url);
-            clickable = (scheme == APP_URL_SCHEME_HTTP ||
+            clickable = ((scheme == APP_URL_SCHEME_HTTP ||
                     scheme == APP_URL_SCHEME_HTTPS) &&
                     AppUrlRouter_ResolveNetworkReference(NULL, record->url,
-                    resolved, sizeof(resolved)) == 0;
+                    resolved, sizeof(resolved)) == 0) ||
+                    (scheme == APP_URL_SCHEME_FILE &&
+                    AppUrlRouter_NormalizeFileUrl(record->url,
+                    resolved, sizeof(resolved)) == 0);
             _snprintf(link_id, sizeof(link_id) - 1, "visit-%d", i);
             link_id[sizeof(link_id) - 1] = '\0';
             app_internal_record_header(writer, link_id, clickable ? record->url : NULL,

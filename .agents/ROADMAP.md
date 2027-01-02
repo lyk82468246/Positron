@@ -245,7 +245,7 @@ Browser 的默认页面 JS 预算维持 `1.5 MiB`，应用级/上限已借 `0x42
 
 - **已验收非 ARMv7 全栈（M0–M5 + 独立全屏播放器）**：Media ABI 1.6（流式 AVIO/512 KiB/非零 seek、16 KiB 合并 8 槽 WaveOut S16LE 主时钟与音量静音、P4 `yuv420_to_rgb565` + `SYNC_AV` 分级丢帧、P4 `PositronAccelMediaDsp` FFmpeg ARMv6 + VFP11 RunFast + 跨 DLL 引用计数钉住）；`positron_http` Range/206（`TEST 1406`）与 `app_media_source`；`positron.exe` 独立轻量进程全屏叠加播放器、Runtime API v4 `media.playback`（`TEST 1408`）与有界 HTML5 `<audio>`/`<video>`（`TEST 1407`）；FFmpeg 255 C + 4 ARM `.S` LGPLv2.1-or-later 审计与统一 CAB（含 `positron_media.dll`、`COPYING.LGPLv2.1` 与 4 枚 ARM 加速 DLL）。
 - **Owner & 边界：** `positron_media`/`positron_http`/`core`/`browser`/`runtime` 各自拥有对应公共语义，宿主只拥有线程/窗口/防休眠；软解限 640×480、8-bit 4:2:0 渐进，不含 AV1/HEVC/VP9/编码/DRM/字幕。
-- **剩余待办：** ① 协议头拓展（裸 IP/端口默认 `http://`、隐式 `https://` 失败回退 `http://`、`file://` 本地协议与远程隔离、本地媒体播放记入 `visits` 历史）；② 页内 `<audio>` 轻量化直播 + `<video>` 点击跳独立播放器 + 跳转前低内存后台标签页卸载（Tab Discard）；③ PA690（ARMv7 NEON）实机跑 `TEST 1397` 与 `TEST 1403–1408`，及 H-21 复核无 VFP 回退 `armv6`。
+- **剩余待办：** ① 页内 `<audio>` 轻量化直播 + `<video>` 点击跳独立播放器 + 跳转前低内存后台标签页卸载（Tab Discard）；② PA690（ARMv7 NEON）实机跑 `TEST 1397` 与 `TEST 1403–1408`，及 H-21 复核无 VFP 回退 `armv6`。（智能协议路由、隐式 HTTP 回退、`file://` 远程隔离与本地播放记入 `app_visits` 已过 EC T820 实测退出待办。）
 
 #### DB. REST fixture 与宿主同步 worker 集成
 
