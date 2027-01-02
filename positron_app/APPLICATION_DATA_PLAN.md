@@ -49,7 +49,7 @@ ID、随机非零128位安装身份、state/generation、目标schema、规范�
 schema v6 新增 `app_update_attempts` 和 `app_update_revisions`。每个安装身份保留一条尝试记录
 及两份结构化快照，分别记录更新前登记与候选登记。更新 CAS 在同一事务中读取并逐字段比较
 current、尝试 ID/状态/generation 和两份快照，然后写入完整结果。已提交登记继续由
-`app_installs` 提供。Runtime 负责更新转换、提交结果读回与恢复，应用表仅保存结果。
+`app_installs` 提供。Runtime 负责更新转换、提交结果读回与恢复，应用表仅保存结果。后续 schema v7–v9 分别新增 `app_preferences_ui`（SIP 自动升降与输入避让开关）、`app_preferences_viewport`（网页视口倍率）与 `app_preferences_instance`（默认单实例、可选多实例）。
 
 EXE私有 `AppInstallStore` 只执行字段相等比较、唯一性和generation递增检查，以及原子CAS；
 可接受状态转换、结果分类与读回由Runtime决定。CAS在同一公开PDb事务内读旧值、逐字段比较、
@@ -66,8 +66,7 @@ Runtime owner通过单个有界槽同步请求现有主库worker，只有该work
 
 `--install-dir`消费已核验冻结目录，`--install`先完整校验PXI输出，两者均显式确认后进入同一登记链；
 `--app`只消费已提交登记。调用与恢复流程见[Runtime宿主](RUNTIME_HOST.md#首次安装与普通installed启动)，
-同 ID 较新 PXI 的资源更新与恢复见[宿主接线](RUNTIME_HOST.md#pxi-资源更新)。
-系统关联和卸载另行接入。
+同 ID 较新或同版本 PXI 的资源更新与恢复见[宿主接线](RUNTIME_HOST.md#pxi-资源更新)；CAB `.pxi` 关联、`positron://apps` 卸载 UI 与 `.ownership` 安全回收均已接入。
 
 ## 第一纵切：持久访问历史
 
@@ -131,7 +130,7 @@ v1/v2 文件升级、跨进程完整恢复、旧写入保留策略、拒绝不�
 转义后容量在入队前检查；请求/结果遵守 Browser 4096 字节预算，普通网页不获授权。
 完整 JSON 经公共 JSON DLL 解析/序列化，字符串正确转义，结果仍由 COMMIT 后快照与
 tab/generation/token 交付。URL 语法服从公共 HTTP 解析器；设置服务另要求完整 URL 少于
-1024 UTF-8 字节，匹配现有 EXE 导航容量，不以存储容量绕过限制。
+2048 UTF-8 字节（`APP_HOST_URL_MAX`），匹配现有 EXE 导航容量。
 设置页使用原生文本输入、语言下拉与 JS 复选框，读取成功前禁止保存，原子写入成功后才
 更新策略缓存。DOM 值及 disabled 变更通过 EXE 私有通知同步原生控件，不复制 Core 状态语义。
 启动只激活一次空窗体，正常消息泵等待异步配置至多两秒；随后选定语言，再创建菜单、

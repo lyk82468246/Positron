@@ -124,8 +124,7 @@ URL、scheme 或重定向授予的权限，也不是浏览器安全沙箱：宿�
 必须先到 COMPLETE，再注册服务；不能先安装服务再 Begin，也不能在 PENDING 中注册。
 方法名目录复制进 DLL，
 回调和 `pw` 借用到撤销/销毁结束。最多 8 个 ASCII 方法名，每名 63 字节；参数/结果各
-4096 JSON bytes，最多 16 层嵌套及 16 个 pending（包含排队结果）。占用两个既有 native
-function 槽，不提高 29 槽上限；注册失败必须丢弃新候选 session，不能继续使用半安装能力。
+4096 JSON bytes，最多 16 层嵌套及 16 个 pending（包含排队结果）。占用两个既有 native function 槽，不提高 `PSCRIPT_MAX_NATIVE_FUNCTIONS`（当前 40）上限；注册失败必须丢弃新候选 session，不能继续使用半安装能力。
 JS callback 引用与临时 dispatch buffer 计入原引擎 heap，C 结果副本额外最多
 `16*(4096+1)` bytes。错误输入不提交请求，不消费有效 pending；排队满只拒绝新请求。
 
@@ -193,7 +192,7 @@ HANDLE session = PBrowser_ScriptSessionCreateEx(
         8000UL, PBROWSER_SCRIPT_APPLICATION_MEMORY_LIMIT_BYTES);
 ```
 
-`PBrowser_ScriptSessionCreateEx()` 只接受默认 1.5 MiB 到应用上限 3 MiB 的范围；传入零选择旧默认，低于默认或超过上限返回 `NULL`，不存在无限制模式。`positron.exe` 使用 3 MiB profile，但 source 仍受 `positron_script.dll` 的 128 KiB 上限约束。长生命周期宿主可在两个不重入的脚本之间调用 `PBrowser_ScriptSessionCollectGarbage()`；该操作不改变全局值、DOM bridge 或事件注册。`PBrowser_ScriptSessionMemoryUsed()`、`PBrowser_ScriptSessionPeakMemoryUsed()` 和 `PBrowser_ScriptSessionMemoryLimit()` 只返回当前 session 的诊断快照。
+`PBrowser_ScriptSessionCreateEx()` 只接受默认 1.5 MiB 到上限 8 MiB（`PBROWSER_SCRIPT_MAX_MEMORY_LIMIT_BYTES`）的范围；传入零选择旧默认，低于默认或超过上限返回 `NULL`，不存在无限制模式。`positron.exe` 使用 6 MiB（`PBROWSER_SCRIPT_APPLICATION_MEMORY_LIMIT_BYTES`，WinCE 上走 `0x42000000+` 大内存区）profile，但单脚本 source 仍受有界上限约束。长生命周期宿主可在两个不重入的脚本之间调用 `PBrowser_ScriptSessionCollectGarbage()`；该操作不改变全局值、DOM bridge 或事件注册。`PBrowser_ScriptSessionMemoryUsed()`、`PBrowser_ScriptSessionPeakMemoryUsed()` 和 `PBrowser_ScriptSessionMemoryLimit()` 只返回当前 session 的诊断快照。
 
 应用外壳的 `--eval` 只是在页面提交后的已有 session 上执行一次 bounded source；它不能扩大
 Browser 的 selector/DOM facade。当前 document-level `querySelector(All)` 对稳定 `id` 和少量结构

@@ -53,7 +53,7 @@ embedded/decoded NUL, invalid UTF-8 and nonfinite numbers are rejected.
 ```
 
 `manifestVersion` must be numeric integer 1; `runtimeApiVersion` must be numeric
-integer 1, 2 or 3 (`PRuntime_ManifestGetApiVersion` / `PRuntime_DirectoryGetApiVersion`);
+integer 1, 2, 3 or 4 (`PRuntime_ManifestGetApiVersion` / `PRuntime_DirectoryGetApiVersion`);
 other valid versions return UNSUPPORTED. Application `version` is a positive integer up to
 2147483647, not semver text or a file timestamp. `name` is 1–127 UTF-8 bytes,
 without C0/C1/DEL controls. Empty permissions/migrations arrays are valid;
@@ -65,7 +65,9 @@ an optional `icon` resource path (`.ico`/`.png`/`.bmp`, verified <= 65536 bytes
 during revision checks, queried via `PRuntime_ManifestGetIconPath` /
 `PRuntime_DirectoryGetIconPath`), and the `ui.softkeys` permission
 (`PRUNTIME_PERMISSION_SOFTKEYS`, admitted only when `launchMode` is `"standalone"`).
-V1/V2 manifests strictly reject `launchMode`, `icon` and `ui.softkeys`.
+API v4 additionally accepts `media.playback` (`PRUNTIME_PERMISSION_MEDIA`, usable in both
+`"browser"` and `"standalone"` modes).
+V1/V2 manifests strictly reject `launchMode`, `icon` and `ui.softkeys`; v1–v3 reject `media.playback`.
 Unknown permissions fail closed, duplicates are invalid. A requested permission is **not a grant**.
 
 At most sixteen migrations are accepted. Each has exactly `version` and `file`;
@@ -506,8 +508,7 @@ candidate and existing storage to qualify unchanged permissions/schema/migration
 history without writes. See [qualification ownership](INSTALLED.md#qualifying-a-resource-only-update).
 `PRuntime_UpdatePublish*` and `PRuntime_UpdateObserve` provide the
 [native publication and recovery contract](INSTALLED.md#publishing-a-resource-only-update)
-for unchanged permissions and schema. EXE still needs its persistent update adapter
-and entry point. First-install registry/UI behavior is in the Runtime host guide. Native SHA-256 availability is probed, not assumed for every ROM.
+for unchanged permissions and schema (allowing same-version overwrite and upgrades, rejecting downgrades). The EXE persistent update adapter and PXI entry point are wired; see the Runtime host guide. Native SHA-256 availability is probed, not assumed for every ROM.
 
 ## PXI availability
 
@@ -519,8 +520,8 @@ the availability or absence of ZIP on every WM6 device.
 PXI isolated output, containment, cleanup and first-install registration are
 composed by the [EXE adapter](../positron_app/RUNTIME_HOST.md), separately from
 Archive CRC/length admission. Verification data alone does not publish an
-installation. System association and installed updates/uninstall remain outside
-this Runtime contract. Neither CAB decompression nor a shell ZIP association
+installation. System association and installed updates/uninstall/reclamation are outside this DLL's
+direct responsibility (they are provided by the CAB and EXE host integration). Neither CAB decompression nor a shell ZIP association
 substitutes for the native confirmation and registration protocol.
 
 ## C lifecycle and failure contract

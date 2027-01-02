@@ -24,7 +24,7 @@
 - insecure 连接入口仍为兼容/诊断而保留，调用方若误用会失去证书与 hostname 认证。
 - peer TLS pin 的空值只适合受控 discovery/TOFU，不代表已认证对端。
 - identity 文件由消费者负责持久化、访问控制、备份和轮换，DLL 不提供系统密钥库。
-- HTTP 完整正文已有 gzip/Keep-Alive 与显式 Cookie jar；HTTP/2/3、缓存、Cookie 持久化、完整公共后缀数据及 EXE 会话接线待完成。流式入口不消费 jar；旧 Browser Cookie 仅内存。
+- HTTP 完整正文已有 gzip/Keep-Alive 与显式 Cookie jar（`positron.exe` 已接共享内存 jar）；HTTP/2/3、Cookie 持久化及完整公共后缀数据仍待完成。流式入口不消费 jar；旧 Browser Cookie 仅内存。
 - URL reference resolver 是保守的 HTTP(S) 子集，不是完整 WHATWG URL 实现；userinfo、IPv6、非 HTTP(S) scheme 和异常 authority 会 fail closed。
 - 真实网络测试仍受设备时钟、DNS、TLS、代理和外部站点变化影响，离线契约不能替代网络哨兵。
 - 流式请求（`StreamGet`、`PHttp_StreamCreateRangeGet` 单区间 `206` 及 `PHttp_StreamCreateRequest` 六方法/256 KiB 正文/300 s 超时）仅直连 IPv4 TCP/TLS、identity Content-Encoding 和有界 ASCII/UTF-8 headers；无 WinInet 代理/cache、多区间 Range、压缩或完整文件名编码解释。完整正文上限 4 MiB（≥64 KiB 走 `0x42000000+` 池），stream 1 GiB；EXE 预算见应用数据设计。
@@ -67,7 +67,7 @@ ZIP 仅有界 STORE/DEFLATE；PXI 首装与 HTTP 完整正文 gzip 已接线。
   submit-capable button/input/image 只匹配所属 form 中按文档顺序的第一个 submit control。
   live `.checked`/`selectedIndex` mutation 不会改写默认状态；relation 缺失、非支持元素、
   带参数、伪元素或尾随逗号仍 fail closed。TEST1181 通过多个短脚本 session 适配 legacy
-  1.5 MiB Browser heap；应用的 3 MiB Ex profile 仍不代表完整 `:default` 选择器、native
+  1.5 MiB Browser heap；应用的 6 MiB Ex profile（上限 8 MiB）仍不代表完整 `:default` 选择器、native
   默认按钮行为或视觉保证。
 - `<option>` 的脚本 `selected`/`defaultSelected` 属性只在宿主注册
   `PBrowserScriptOptionCallbacks` 后可用。`selected` 通过 Core 按 id API 修改 live
@@ -320,7 +320,7 @@ ZIP 仅有界 STORE/DEFLATE；PXI 首装与 HTTP 完整正文 gzip 已接线。
 
 ## JavaScript
 
-- 浏览器 JavaScript 默认关闭，启用后仍是实验性的有界 classic-script 组合。
+- `test_host` 默认关闭浏览器 JavaScript（`javascript=0`）；`positron.exe` 设置默认开启（可在设置页关闭），启用后仍是实验性的有界 classic-script 组合。
 - 独立 script 和浏览器 script 共用 Duktape 2.7.0，不存在第二套引擎；两者提供的 host objects 与生命周期不同。
 - 不支持 ES module、dynamic import、WebAssembly、worker、service worker 或完整现代 ECMAScript host environment；WinWorld `/home` 的 module 位图暂缺。
 - jQuery/Popper/Bootstrap 已在 `positron.exe` Debug 日志中 `outcome=executed`，

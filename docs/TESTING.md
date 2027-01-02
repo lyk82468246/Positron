@@ -111,7 +111,7 @@ tests=1-5 7b 13 20,999
   TEST45 保留 `@import` 树的逐次解析与原始 bytes 缓存回归；fixture callback 的 `pw` 必须匹配
   其上下文类型，不能把测试计数器传给要求导航 request 的生产适配器。
 - DOM/CharacterData 夹具覆盖 Text、Comment、CDATA、属性、`textContent`、`innerHTML`/`outerHTML`、`document.write`、title、detached Element 与 bounded DocumentFragment。Fragment 只允许文档规定的有限根数和节点形状。
-- TEST1322 覆盖 Browser 脚本 session 的有界内存 profile：旧 `Create` 仍为 1.5 MiB，应用使用 additive 的 `CreateEx` 3 MiB profile；低于默认或超过上限的请求 fail closed，约 120 KiB 的保留 classic script 可在 bootstrap 后执行，GC 后状态仍可用。该门证明预算和 ABI 合同，不证明任意第三方脚本兼容；固定版本 jQuery/Popper/Bootstrap 的真实执行状态另由应用 Debug 日志和 TEST1325–1327 记录，bootstrap-multiselect 仍保留为独立语法限制。
+- TEST1322 覆盖 Browser 脚本 session 的有界内存 profile：旧 `Create` 仍为 1.5 MiB，应用现使用 additive 的 `CreateEx` 6 MiB profile（上限 8 MiB，借 `0x42000000+` 大区）；低于默认或超过上限的请求 fail closed，约 120 KiB 的保留 classic script 可在 bootstrap 后执行，GC 后状态仍可用。该门证明预算和 ABI 合同，不证明任意第三方脚本兼容；固定版本 jQuery/Popper/Bootstrap 的真实执行状态另由应用 Debug 日志和 TEST1325–1327 记录，bootstrap-multiselect 仍保留为独立语法限制。
 - TEST1284–1296 覆盖 CDATA 创建/物化、Text 合同、Fragment CharacterData staging、Core/live Element/detached Fragment 的 `Node.normalize()`、detached Element 的直接 CharacterData staging，以及 detached Element 物化后的有界 primitive `before()`/`after()`/`replaceWith()`、attached HTML mutation coherence、element-child projection、四位置 `insertAdjacentText()`/`insertAdjacentHTML()`、四位置 `insertAdjacentElement()`、直接 Element-child 的 `appendChild()`/`insertBefore()`/`removeChild()` 与 primitive-only `replaceChildren()`：空 Text/CDATA 被删除，相邻 Text/CDATA 合并到首个非空节点，Comment 保持边界；Text、Comment、CDATA wrapper 和物化 Element wrapper 可在 clone、replace、直接物化、移除、再次插入、同级文本/Element 突变、parser-backed `innerHTML`/`outerHTML` 替换、`children`/first-last element accessor 读取和相邻 mutation 之间保持有界 identity，Element 脱离后 direct 普通 Text/CDATA 快照仍保留数据。未物化 Element 的 relative/adjacent/child mutation 保持 inert，任意对象参数和完整 detached HTML parser 仍在 mutation 前拒绝或不承诺。
 - TEST1297 在同一离线夹具中覆盖唯一的 bounded live `Element.getElementsByTagName()` collection：每次调用返回新对象，已连接 owner 的同一 collection 在子节点、id/name mutation 后刷新，created wrapper 保持 identity，索引、`item()`、`namedItem()`、`entries()` 和结束标记保持一致；最多访问 256 个节点并返回 64 项，刷新超限保留最近成功结果。其他 collection 仍按各自合同使用 bounded snapshot；这不是完整浏览器 live collection。
 - TEST1298 覆盖 detached Browser-created Element 的 nested graph：最多 4 层、64 个 Element、每个 Element 64 个 child，所有 Element 需要唯一非空 id；递归 `parentNode`/`children`/`textContent`、`cloneNode(true)`、Core 物化、wrapper registry、remove/reinsert 和失败后的 detached owner 保持一致。循环、重复/缺失 id、超出预算和 nested Fragment 仍在 Core 触碰前拒绝。
@@ -261,9 +261,9 @@ tests=1-5 7b 13 20,999
 ### Media 回归与设备门
 
 `positron_media.dll` 的离线 fixture 应通过公开 source/output callback 验证：可 seek 与不可 seek
-输入、`WOULD_BLOCK`、EOF、read/seek error、损坏/截断输入、重复 close、非法状态和 16 MiB
-上限。WAV PCM/IMA ADPCM 还要断言 S16LE block 的 sample rate、声道、时间戳、暂停/恢复、seek
-和 EOF；host fixture 不得把媒体实现源文件编译进 `test_host.exe`。
+输入、`WOULD_BLOCK`、EOF、read/seek error、损坏/截断输入、重复 close、非法状态和默认内存模式 16 MiB
+上限（ABI 1.4+ `PMEDIA_OPEN_STREAMING_IO` 已解除整文件拷贝上限，支持 32 KiB AVIO + 64 KiB 滑窗、非零 seek 与流中 `WOULD_BLOCK` 无损挂起恢复）。WAV PCM/IMA ADPCM 还要断言 S16LE block 的 sample rate、声道、时间戳、暂停/恢复、seek
+和 EOF；host fixture 不得把媒体实现源文件编译进 `test_host.exe`。`TEST 1403–1408` 分别覆盖流式 AVIO、4 槽 WaveOut 硬件主时钟、RGB565 转换与音频主时钟 A/V 同步、HTTP Range/206 媒体直连、有界 HTML5 `<audio>`/`<video>` 及 Runtime API v4 `media.playback`。
 
 FFmpeg fixture 只使用仓库固定的 3.4.14 ARMV4I archive，覆盖 MP4/H.264/AAC、AVI/MJPEG/MP3、
 WAV/PCM、MPEG-PS/TS、AMR 及选定裸流，并断言 I420、S16LE、profile/layout 拒绝、640×480
@@ -303,7 +303,7 @@ scripts\build.bat Debug rebuild
 
 ## 自动设备门
 
-应用专项门从完整 stage 校验并回读 `positron.exe` 和十一个同配置公共 DLL，按文件名拒绝缺失或意外 DLL。CAB 验收使用独立的十 DLL 基线，排除 Media。
+应用专项门与统一产品 CAB 均校验并回读 `positron.exe`、十一个同配置公共 DLL（含按需懒加载的 `positron_media.dll`）与四枚可选 ARM 加速插件，按文件名拒绝缺失或意外 DLL。
 
 ### 前提与运行
 
@@ -336,9 +336,9 @@ scripts\device_gate.bat -Candidate feature-name -ForceTerminatePositron
 
 无论是否指定强制清理，设备门都会在启动 `test_host.exe` 前运行同一 helper 的只读
 `--audit-modules` 模式。该模式不加载任何 Positron DLL，而是通过设备端 Toolhelp
-枚举所有进程及其模块，检查本次 stage 中的 `positron_tls.dll`、`positron_json.dll`、
-`positron_media.dll`、`positron_http.dll`、`positron_core.dll`、`positron_image.dll`、
-`positron_script.dll`、`positron_browser.dll` 和 `positron_db.dll`。只有日志完整且
+枚举所有进程及其模块，检查本次 stage 中的全部十一个公共 DLL（`positron_tls.dll`、`positron_json.dll`、
+`positron_archive.dll`、`positron_runtime.dll`、`positron_media.dll`、`positron_http.dll`、
+`positron_core.dll`、`positron_image.dll`、`positron_script.dll`、`positron_browser.dll` 和 `positron_db.dll`）。只有日志完整且
 `module_audit holders=0 unavailable=0` 时才继续启动宿主；任一模块被持有、任一进程
 模块快照不可用或摘要缺失都会 fail closed。审计证据保存在本地 run 目录的
 `module-audit.log`，结果文件记录 `module_audit_check=PASS/FAIL`。因此模拟器进程是否存在

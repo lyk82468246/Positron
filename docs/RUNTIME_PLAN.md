@@ -6,16 +6,13 @@
 统一由 `positron.exe` 执行；它既是浏览器，也是资源应用的宿主。首版以独立的离线笔记示例
 验证运行时，再评估内置页面迁移，不先重写 settings/history/downloads。
 
-本文件记录已批准的设计和分工，不表示功能已经实现。动态进度、证据及唯一下一步归
-[HANDOFF](../.agents/HANDOFF.md)，公共所有权服从[架构](ARCHITECTURE.md)。
+本文件记录已批准的基础设计和分工。当前 v1–v4 已落地状态、最新设备证据及唯一下一步归
+[HANDOFF](../.agents/HANDOFF.md)，公共所有权服从[架构](ARCHITECTURE.md)；后续扩展以 `runtimeApiVersion: 2/3/4` 为准，见 [Runtime README](../positron_runtime/README.md) 与 [宿主合同](../positron_app/RUNTIME_HOST.md)。
 
-- 应用页面视作普通网页，复用现有窗口、地址栏、标签页、软键、native 控件、焦点、滚动和导航；
-  不建立无地址栏的第二套应用窗口，不自绘另一套控件或滚动条。
-- 同一 EXE 可用独立进程承载指定应用，但仍使用现有浏览器 UI；这不等于完整进程沙箱。
-- 首版支持解压目录和 `.pxi`（Positron eXtension Installer）包；先完成目录模式，再完成安装。
-- 首版为用户明确确认的可信应用，不做签名、不证明发布者身份、不宣称能安全执行恶意代码。
-- 首批只有离线资源和受限 SQL 存储；不开放网络服务、任意文件访问、进程启动、Node.js、
-  原生插件、worker/module、自动更新或热更新。现有普通 HTTP(S) 浏览不因此禁用。
+- `browser` 模式（v1–v4 默认）应用页面复用现有浏览器窗口、地址栏、标签页、软键、native 控件、焦点、滚动和导航；`runtimeApiVersion: 3/4` 新增 `standalone` 独立窗口模式（独立进程、per-app 单实例锁、隐藏地址栏、自定义图标与声明式 `ui.softkeys`）。
+- 支持解压目录和 `.pxi`（Positron eXtension Installer）包；目录模式、首次安装、同版本覆盖/资源更新、卸载与 `.ownership` 安全回收均已落地。
+- 全版本为用户明确确认的可信应用，不做签名、不证明发布者身份、不宣称能安全执行恶意代码。
+- v1 仅开放离线资源和受限 SQL；后续版本按需增量开放：`v2` 增加 `network.http`（流式 HTTP/SSE）与 `clipboard.write`；`v3` 增加 `launchMode: "standalone"`、`icon` 与 `ui.softkeys`；`v4` 增加 `media.playback`（最多 2 路并发音频槽）。不开放任意文件访问、进程启动、Node.js、原生插件、worker/module、自动更新或热更新。现有普通 HTTP(S) 浏览不因此禁用。
 
 ## 分层与工作分配
 
@@ -73,9 +70,9 @@ ID 是逻辑标识，不直接拼为设备文件路径；合法 ID 不因设备�
 | `id` | 上述应用 ID |
 | `name` | 应用显示名称，不替代规范身份 |
 | `version` | 应用版本，更新时递增，不使用文件时间代替 |
-| `runtimeApiVersion` | 请求的 SDK/Runtime API 版本；不支持则拒绝启动 |
+| `runtimeApiVersion` | 请求的 SDK/Runtime API 版本（当前支持 `1`–`4`）；不支持则拒绝启动 |
 | `entry` | 包内 HTML 相对路径，不接受设备绝对路径或远端 URL |
-| `permissions` | 首版仅接受 `storage.sql`；未知能力拒绝，不静默扩大授权 |
+| `permissions` | v1 接受 `storage.sql`；v2 追加 `network.http`/`clipboard.write`；v3 追加 `ui.softkeys`（仅 `standalone`）；v4 追加 `media.playback`。未知或重复能力拒绝，不静默扩大授权 |
 | `migrations` | 按递增 schema 版本登记的包内 SQL 文件 |
 
 最终 C 类型、manifest 字段容量/版本编码和 JS 消息形状由主线与DLL会话先固化为版本化公共

@@ -55,9 +55,11 @@ the ARM calling convention; regeneration enables C4013 at level 1 and treats
 it as an error. The bridge implementation remains private to Media.
 
 The public capability probe is backed by the linked decoder set, not by a
-desktop FFmpeg installation. The FFmpeg wrapper keeps the input in a bounded
-memory copy, emits only I420 video and interleaved S16LE audio synchronously,
-and enforces the public 640x480/default two-channel limits. H.264 profiles
+desktop FFmpeg installation. The FFmpeg wrapper supports both the legacy
+bounded memory copy (16 MiB) and ABI 1.4+ on-demand streaming AVIO
+(`PMEDIA_OPEN_STREAMING_IO`, 32 KiB AVIO + 64 KiB sliding window), emits only
+I420 video (plus `pm_convert_video_rgb565`) and interleaved S16LE audio
+synchronously, and enforces the public 640x480/default two-channel limits. H.264 profiles
 outside Baseline/Main, non-8-bit/non-4:2:0 video and unsupported sample
 layouts fail closed at open or decode time.
 

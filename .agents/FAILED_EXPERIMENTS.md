@@ -2,7 +2,7 @@
 
 更新时间：2026-09-11
 
-这里只保留未来可能重复踩坑的失败、环境陷阱和重启门槛。普通已修复 bug 由 Git 和测试保存；当前仍存在的能力缺口见 [`KNOWN_LIMITATIONS.md`](KNOWN_LIMITATIONS.md)。
+这里只保留未来可能重复踩坑的失败、环境陷阱和重启门槛。普通已修复 bug 由 Git 和测试保存；当前仍存在的能力缺口见 [`KNOWN_LIMITATIONS.md`](KNOWN_LIMITATIONS.md)。历史条目中出现的旧预算数字（如早期 `PSCRIPT_MAX_NATIVE_FUNCTIONS` 16–28 或 896 KiB/1 MiB heap 上限）仅代表**当时**上限；当前权威常量以各公共头文件为准（如 `PSCRIPT_MAX_NATIVE_FUNCTIONS=40`、应用 6 MiB/上限 8 MiB）。
 
 ## 状态
 

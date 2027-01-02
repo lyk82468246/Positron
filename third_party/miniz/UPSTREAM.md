@@ -19,4 +19,5 @@ miniz_zip.c 的两个 writer 局部默认 dos_date 从 0 改为 33（1980-01-01�
 
 消费者只链接 positron_archive.lib，不直接使用 mz_* 或依赖本目录布局。
 路径、容量、状态和宿主失败清理合同由 [Archive](../../positron_archive/README.md) 拥有。
-不能把保留的上游 ZIP64/追加代码当成 Positron 已支持的公共能力；HTTP 压缩亦未接线。
+不能把保留的上游 ZIP64/追加代码当成 Positron 已支持的公共能力。
+`positron_http.dll` 另外复用固定版本的 miniz 做有界 RFC 1952 `gzip` 解压（4 MiB 上限）。

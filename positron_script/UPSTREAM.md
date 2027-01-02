@@ -21,6 +21,7 @@ Duktape headers and do not free Duktape or DLL-owned memory directly.
 The current public ABI provides:
 
 - isolated persistent contexts with execution and heap budgets;
+- in-process trusted bytecode cache (64 entries, 384 KiB/entry, 2048 KiB total) and read-only static cache persistence (`PScript_LoadStaticCache` / `PScript_SaveStaticCache`);
 - UTF-8 evaluation, result and error retrieval;
 - CommonJS-style named modules and synchronous host source providers;
 - persistent primitive and JSON-compatible globals;
@@ -34,17 +35,20 @@ safe for concurrent calls and a host callback must not re-enter or destroy the
 context executing it.
 
 The WM6 port selects Duktape's no-DST Windows date provider because the Windows
-Mobile SDK does not provide `SystemTimeToTzSpecificLocalTime`.
+Mobile SDK does not provide `SystemTimeToTzSpecificLocalTime`, tightens Duktape
+recursion limits in `duk_custom.h` under `_WIN32_WCE` to protect ARM thread
+stacks, and trims unused empty `_Varmap`/`.prototype` objects in
+`duk__load_func` inside `duktape.c` to reduce heap footprint on reload.
 
 ## Browser relationship
 
 This DLL is a standalone JavaScript service. It does not create a window,
 fetch resources or own DOM objects.
 
-The experimental browser binding lives in the consumer layer: the host
-combines `positron_script.dll` with `positron_core.dll`, networking and WM
-input controls behind an explicit `javascript=1` switch. That binding uses the
-same Duktape engine; it is not a second JavaScript implementation.
+The browser binding lives in `positron_browser.dll` (and is consumed by
+`positron_app` / `positron.exe` and `test_host.exe` behind `javascript=1`). That
+binding uses the same Duktape engine; it is not a second JavaScript
+implementation.
 
 See [`../docs/ARCHITECTURE.md`](../docs/ARCHITECTURE.md) for the stable
 architecture and [`.agents/KNOWN_LIMITATIONS.md`](../.agents/KNOWN_LIMITATIONS.md)

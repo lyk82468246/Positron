@@ -160,11 +160,10 @@ Positron.db.execute(sql, typedParams, callback);
 Positron.db.transaction([{kind: 'execute', sql: sql, params: typedParams}], callback);
 ```
 
-声明 `runtimeApiVersion: 2` 或 `3` 的应用经同一显式原生确认后，宿主注册 Browser v2 服务桥
+`runtimeApiVersion: 2`、`3` 或 `4` 的应用经同一显式原生确认后，宿主注册 Browser v2 服务桥
 （`PBrowser_ScriptSessionRegisterServicesEx`）并按所授权限开放 `storage.sql`（64 KiB JSON 封装）、
-`network.http`（独立 4 槽并发流式 HTTP/SSE worker，支持跨块 UTF-8 与 Duktape CESU-8 代理对转义、24 事件背压与协作取消）及
-`clipboard.write`（原生 `CF_UNICODETEXT` 剪贴板写入）；`runtimeApiVersion: 2` 执行内嵌 `positron-sdk-v2.js`，
-`runtimeApiVersion: 3` 执行 `positron-sdk-v3.js`（`Positron.apiVersion === 3`）。
+`network.http`（独立 4 槽并发流式 HTTP/SSE worker，支持跨块 UTF-8 与 Duktape CESU-8 代理对转义、24 事件背压与协作取消）、
+`clipboard.write`（原生 `CF_UNICODETEXT` 剪贴板写入）及 v4 新增的 `media.playback`（最多 2 路并发音频槽，按需懒加载 `positron_media.dll` 并仅接受同 ID 包资源或经 `network.http` 许可的远端流）；对应分别执行内嵌 `positron-sdk-v2.js`、`positron-sdk-v3.js`、`positron-sdk-v4.js`。
 
 `runtimeApiVersion: 3` 支持两种启动模式：
 - **`browser`（默认，亦兼容 v1/v2）**：在普通浏览器单实例中以标签页运行，受 4 标签页上限约束；主浏览器运行时再次启动 `--app <id>` 通过 `WM_COPYDATA` 转发至主浏览器新标签页打开，不可使用 `ui.softkeys`。
@@ -172,7 +171,7 @@ Positron.db.transaction([{kind: 'execute', sql: sql, params: typedParams}], call
 
 callback 为 `(ok, result)`，不要求 Promise；同步参数/容量/队列拒绝抛错，不自动重试。
 SDK 只映射固定方法，不解析 SQL、不选择数据库或身份。Runtime/DB 拥有 JSON、authorizer、
-事务、预算及结果；请求/结果 4096 字节、八个未完成请求、每请求百万 VM 指令等限制不扩大。
+事务、预算及结果；v1 请求/结果 4096 字节、v2–v4 扩展至 64 KiB，八个未完成请求、每请求百万 VM 指令等限制不扩大。
 
 owner 使用 event 唤醒，每轮处理各队列一项；有进展再自唤醒，空闲不轮询。
 UI 的原脚本 timer 每次取一份结果，核对 tab/generation/token 后 Complete/Pump，才执行 callback；
@@ -181,7 +180,7 @@ UI 的原脚本 timer 每次取一份结果，核对 tab/generation/token 后 Co
 Browser 桥和 Runtime 队列，停止 UI 访问后由 worker 关闭队列，再关闭 storage/directory。
 取消与 COMMIT 竞争可能丢弃已提交结果，不能通过重放 SQL 恢复；普通页面失败不撤销已提交 SQL。
 
-[Notes 示例](examples/notes/README.md)（v1 标签模式）与[ChatBox 示例](examples/chatbox/README.md)（v3 独立窗口模式，含自定义图标与原生软键菜单的多供应商流式 AI 对话）均只包含作者资源，复用普通页面与 native 控件。
+[Notes 示例](examples/notes/README.md)（v1 标签模式）、[ChatBox 示例](examples/chatbox/README.md)（v3 独立窗口模式，含自定义图标与原生软键菜单的多供应商流式 AI 对话）与[Positron 2048 示例](examples/game2048/README.md)（v3 独立窗口模式，含页面级键盘/棋盘划屏覆写与 SQLite 存档）均只包含作者资源，复用普通页面与 native 控件。
 SDK 是内嵌资源，不需要额外 staging 语言或 JS 文件；示例须单独复制，不自动安装或扫描磁盘。
 
 ScriptSession 使用公开 DOM write Ex13 表：innerHTML、outerHTML、insertAdjacentHTML、前置 Text/CharacterData 写入及 `document.title` 写入均薄接对应 Core 原语，成功后请求既有延迟重排或实时刷新浏览器顶部地址/标题栏；Browser 负责 wrapper 失效与重建。
@@ -309,7 +308,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/app_runtime_plat
 拒绝、路径逃逸失败不改输出、无授权拒绝、显式 SQL grant、受限 SQL 和正常恢复。该重复实例检查
 发生在同进程，不冒充两个同时运行进程的 lease 验收；原生 mutex 的跨进程场景仍需专门组合门。
 
-包内 EXE/十个 DLL 必须回读哈希一致。终态后只允许精确测试 PID 在 30 秒内正常卸载，其他
+包内 EXE/十一个 DLL 必须回读哈希一致。终态后只允许精确测试 PID 在 30 秒内正常卸载，其他
 holder、不可用快照和超时均失败，最终要求零引用且无新 dump。测试证据不可覆盖；可用
 `-EvidenceName app-runtime-platform-<标识>` 保留新的尝试，已存在夹具只读核验，不覆盖旧数据。
 脚本只改变隔离部署目录与专用 Debug 日志，不强杀、不操作 WMDC、不改用户库；失败日志保留。

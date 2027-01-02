@@ -1,6 +1,6 @@
 # Positron 性能改进路线图
 
-本文件规划 Positron 在 Windows Mobile 6 / Windows CE 5.2 ARMV4I 上的分阶段性能优化路线、所有权分工、预算护栏与验收门槛。本计划记录尚未实施的阶段设计，不代表对应优化已完成；当前设备基线与最新证据见 [HANDOFF](../.agents/HANDOFF.md)，动态候选队列见 [ROADMAP](../.agents/ROADMAP.md)，全仓源码热点取证见 [全仓性能堵点只读审计](history/PERFORMANCE_BOTTLENECK_AUDIT.md)，既有脚本阻塞实测见 [脚本同步阻塞审查](history/SCRIPT_BLOCKING_REVIEW.md)。
+本文件规划 Positron 在 Windows Mobile 6 / Windows CE 5.2 ARMV4I 上的分阶段性能优化路线、所有权分工、预算护栏与验收门槛。**注：Phase 1–6 的核心纵切（含分步脚本时间片、SVG 光栅缓存与移位预乘、跨文档 CSS 解析缓存、Core ID 哈希索引、进程内与只读 `.pbc` 字节码缓存、HTTP gzip/6 槽 Keep-Alive/3 线程子资源并发、Media 流式 AVIO/4 槽 WaveOut/P4 多 ISA 汇编加速以及 Batch A–H 热点优化）均已陆续落地；**本文保留分阶段设计与硬约束供后续优化参考。当前设备基线与最新证据见 [HANDOFF](../.agents/HANDOFF.md)，动态候选队列见 [ROADMAP](../.agents/ROADMAP.md)，全仓源码热点取证见 [全仓性能堵点只读审计](history/PERFORMANCE_BOTTLENECK_AUDIT.md)，既有脚本阻塞实测见 [脚本同步阻塞审查](history/SCRIPT_BLOCKING_REVIEW.md)。
 
 ## 目标与硬约束
 

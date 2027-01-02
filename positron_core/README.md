@@ -57,9 +57,9 @@ fetch 后执行顺序仍应使用 `GetScript`，不按资源缓存下标猜 DOM 
 `len=0` 使用 strlen 的约定不变，本批不增加显式零长度主文档入口。使用新入口需匹配正式
 Core/Browser DLL、头文件和 import library。
 
-外部 CSS 原始字节按文档缓存：最多 32 项，每项 256 KiB、总计 512 KiB。完整解析且不含
+外部 CSS 原始字节按文档缓存：最多 64 项，每项 1 MiB、总计 3 MiB。完整解析且不含
 `@import` 的顶层样式表还可复用其 libcss 解析结果，累计保留量以 `css_stylesheet_size()` 报告
-值计，最多 1 MiB；它随 document 一起释放。缓存要求 URL、原始 bytes 和 resolver 身份一致，
+值计，最多 3 MiB；它随 document 一起释放。另有跨文档有界解析缓存（`pcore_css_cache.h`，最多 16 槽、单项 raw ≤512 KiB / parsed ≤1 MiB、总计 3 MiB），按 `(url, raw bytes)` 与已校验 `url(...)` 解析元组匹配。缓存要求 URL、原始 bytes 和 resolver 身份一致，
 不缓存 callback buffer 或借用其所有权。resolver 身份改变时先重新解析，完整结果符合预算后
 替换旧缓存，避免导航候选提交后的上下文切换永久失去复用；超出保留预算或含 import 时仍使用
 原有逐次解析路径，不丢弃样式。每次重排仍重算媒体条件、selector、继承和交互状态；缓存不是冻结

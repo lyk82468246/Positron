@@ -151,8 +151,7 @@ scripts\build.bat Debug rebuild
 scripts\stage.bat Debug C:\WMShare\Positron-app
 ```
 
-stage 目录中运行 `positron.exe`。同目录必须保留本次构建对应的十一个公共 DLL 和
-`fonts\`；不要把 `test_host.ini` 当作应用配置，也不要从不同 stage 目录混用 DLL。
+stage 目录中运行 `positron.exe`。同目录必须保留本次构建对应的十一个公共 DLL（含按需懒加载、常态零 Slot-0 占用的 `positron_media.dll`）、可选多 ISA 加速插件（ARMV4I 为 `positron_accel_{armv5te,armv6,armv6_vfp,armv7}.dll`）和 `fonts\`；不要把 `test_host.ini` 当作应用配置，也不要从不同 stage 目录混用 DLL。应用现已接入共享内存 HTTP Cookie jar、只读内置 Bootstrap 字节码缓存 `positron_bootstrap.pbc`、Runtime API v1–v4（含 `standalone` 独立窗口、`icon` 纯资源图标 DLL、声明式 `ui.softkeys`、`network.http`、`clipboard.write`、`media.playback`）、`--play <路径或URL>` 懒加载内置播放器以及 `--headless`/`--accel=`/`--force-ce5-shell` 等开关；详见 [Runtime 宿主](RUNTIME_HOST.md)。
 
 ### 启动参数与无人值守验收
 
@@ -160,6 +159,7 @@ stage 目录中运行 `positron.exe`。同目录必须保留本次构建对应�
 
 ```text
 positron.exe https://example.com/
+positron.exe --play "\Storage Card\video.mp4"
 positron.exe --url https://example.com/ --click "#menu"
 positron.exe --url https://example.com/ --eval "document.querySelector('#menu').click()"
 ```

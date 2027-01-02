@@ -13,7 +13,7 @@ Minimal Windows Mobile 6 consumer of the public `positron_image.dll` C API. It d
 - caller-buffer lifetime, stride and short-buffer validation;
 - repeated drawing after input and encoded buffers have been released.
 
-The project links `positron_image.lib` and the WM shell library `aygshell.lib`.
+The project links `positron_image.lib` and dynamically loads `aygshell.dll` at runtime when present.
 
 ## Build and stage
 

@@ -53,7 +53,7 @@ Debug|Windows Mobile 6 Professional SDK (ARMV4I)
 
 完整 VS2008 输出写入根目录 `vs2008-build.log`。构建失败时先查看该文件中最早的编译或链接错误，不要只处理末尾的连锁报错。
 
-正式工程配置是构建结果的权威来源。不要直接调用编译器拼接源文件，不要维护一个绕过 `Positron.sln` 的“临时可用”二进制路径。所有 ARMV4I 产物统一使用 `/subsystem:windowsce,5.00` 并不静态链接 `aygshell.lib`、`imaging.lib`、`wininet.lib`、`toolhelp.lib` 及 CE 5.0 缺失的 `coredll` 序号；`scripts\verify_arm_binaries.ps1` 在每次构建后自动校验上述兼容性门禁。
+正式工程配置是构建结果的权威来源。不要直接调用编译器拼接源文件，不要维护一个绕过 `Positron.sln` 的“临时可用”二进制路径。所有 ARMV4I 产物统一使用 `/subsystem:windowsce,5.00` 并不静态链接 `aygshell.lib`、`imaging.lib`、`wininet.lib`、`toolhelp.lib` 及 CE 5.0 缺失的 `coredll` 序号；`scripts\build.bat` 会联动构建/校验 `positron_accel_{armv5te,armv6,armv6_vfp,armv7}.dll`，`scripts\verify_arm_binaries.ps1` 在每次构建后自动校验上述 PE/反汇编兼容性门禁。桌面端同编译器（VC++ 9.0）双目标构建入口为 `scripts\build_win32.bat [Debug|Release] [build|rebuild|clean]`（拓扑顺序串行构建 21 个工程，含 `positron_accel_x86`），回归入口为 `scripts\run_win32_tests.ps1`。
 
 ## 主要输出
 
@@ -71,6 +71,10 @@ positron_core.dll
 positron_image.dll
 positron_script.dll
 positron_browser.dll
+positron_accel_armv5te.dll
+positron_accel_armv6.dll
+positron_accel_armv6_vfp.dll
+positron_accel_armv7.dll
 positron.exe
 test_host.exe
 ```
@@ -94,7 +98,7 @@ scripts\stage.bat Debug C:\WMShare\Positron-candidate
 
 `stage.bat` 会先调用同配置的增量构建。只有构建成功后才复制：
 
-- 上述十一个公共 DLL；
+- 上述十一个公共 DLL 及四枚可选 ARM 加速插件；
 - `positron.exe` 独立浏览器应用；
 - `test_host.exe` 回归宿主；
 - `test_host.ini` 及设备门辅助程序；
@@ -161,7 +165,7 @@ Release 包仍需通过与风险相称的设备测试。成功编译不代表网
 scripts\package_nightly.bat
 ```
 
-默认 `-Platform All` 同时为 ARMV4I 与 Win32 x86 各自选择 Debug / Release 中最近一次完整构建的一套（也可显式指定 `-Configuration Debug|Release` 与 `-Platform All|Armv4i|Win32`）。ARMV4I 测试清单从当前 `test_host/main.c` 的 `run_configured_tests` dispatch 动态生成并排除 `manual-only` 项；Win32 x86 默认写入已验证的 24 项桌面回归清单。随后脚本补入字体、fixtures、许可证、说明和 SHA-256 清单，在 `tmp\nightly\` 创建不压缩的 `positron-nightly-wm-ce5-armv4i.zip`、`positron-nightly-win32-x86.zip` 与顶层 `SHA256SUMS.txt`。可选参数：
+默认 `-Platform All` 同时为 ARMV4I 与 Win32 x86 各自选择 Debug / Release 中最近一次完整构建的一套（也可显式指定 `-Configuration Debug|Release` 与 `-Platform All|Armv4i|Win32`）。ARMV4I 测试清单从当前 `test_host/main.c` 的 `run_configured_tests` dispatch 动态生成并排除 `manual-only` 项；Win32 x86 默认写入已验证的 30 项桌面回归清单（`8,80-82,86,1314-1319,1325-1327,1336,1342,1350,1388,1390-1393,1396-1402,999`）。随后脚本补入加速插件、字体、fixtures、许可证（含 `COPYING.LGPLv2.1`）、说明和 SHA-256 清单，在 `tmp\nightly\` 创建不压缩的 `positron-nightly-wm-ce5-armv4i.zip`、`positron-nightly-win32-x86.zip` 与顶层 `SHA256SUMS.txt`。可选参数：
 
 ```bat
 scripts\package_nightly.bat -Configuration Release
@@ -177,7 +181,7 @@ scripts\package_nightly.bat -Repository owner/repo
 
 标准安装包由 VS2008 Smart Device CAB 项目产生，项目文件是 `positron_cab\positron_cab.vddproj`。只构建 `Release|Windows Mobile 6 Professional SDK (ARMV4I)`；不要构建 Debug CAB，也不要把 CAB 内容混入现有 ZIP 流程。
 
-产品 CAB 装入十个公共 DLL，排除 `positron_media.dll`。完整 stage 和 nightly ZIP 均保留 Media。
+产品 CAB 装入全部十一个公共 DLL（含按需懒加载、常态零 Slot-0 占用的 `positron_media.dll`）、四个可选 ARM 加速插件与 `COPYING.LGPLv2.1` 等许可证，共 25 个载荷文件；完整 stage 和 nightly ZIP 同样保留 Media 与加速插件。官方纯资源 `.pxi` 示例包（`positron-chatbox.pxi`、`positron-2048.pxi`）通过 `scripts\package_pxi_release.bat` 独立打包并发布到 `pxi` pre-release 通道。
 
 Release 配置的全解决方案构建包含 `positron_cab`；Debug 配置不生成 CAB。解决方案中的项目依赖按实际链接输入维护，顺序是基础静态库、公共 DLL、应用/测试宿主，最后是 CAB。这样 CAB 只能在它需要的 Release EXE/DLL 完成后启动。
 

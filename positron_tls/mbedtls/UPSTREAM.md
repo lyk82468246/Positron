@@ -19,5 +19,8 @@ referenced by `positron_tls.vcproj`. An audit against the official tag found no
 content changes; the pre-existing local copy differed only in line endings.
 
 Positron's Windows Mobile configuration and platform adapter live outside the
-upstream tree in `../mbedtls_config.h` and `../positron_tls.c`. No Mbed TLS
-source file is patched for this build.
+upstream tree in `../mbedtls_config.h` and `../positron_tls.c`. Minimal local
+dispatch hooks for optional P4 multi-ISA acceleration plugins are patched into
+`library/bignum.c`, `library/sha256.c`, `library/aes.c`, and `library/gcm.c`
+(with `library/positron_aes_dispatch.h`), falling back to the unmodified
+upstream C code when no plugin is active.

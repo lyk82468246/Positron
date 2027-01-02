@@ -1,6 +1,6 @@
 # `test_host.exe`
 
-`test_host.exe` 是 Positron 的回归宿主和示例消费者，不是公共 API，也不是业务语义的所有者。它把 `positron_tls.dll`、`positron_json.dll`、`positron_db.dll`、`positron_http.dll`、`positron_image.dll`、`positron_script.dll`、`positron_core.dll` 和 `positron_browser.dll` 接到 Windows Mobile 6 / Windows CE 的窗口、消息和测试 fixture 上。
+`test_host.exe` 是 Positron 的回归宿主和示例消费者，不是公共 API，也不是业务语义的所有者。它把十一个公共 DLL（`positron_tls.dll`、`positron_json.dll`、`positron_archive.dll`、`positron_runtime.dll`、`positron_db.dll`、`positron_media.dll`、`positron_http.dll`、`positron_image.dll`、`positron_script.dll`、`positron_core.dll` 和 `positron_browser.dll`）接到 Windows Mobile 5/6 / Windows CE 5.0（及 Win32 x86）的窗口、消息和测试 fixture 上。
 
 ## 硬性所有权边界
 

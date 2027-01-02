@@ -142,7 +142,7 @@ EXE 导航、子资源与 HTTP(S) `document.cookie` 共享内存 HTTP Cookie jar
     native file picker 已接到 Browser file-selection transaction 与 Core multipart file callback；脚本自行构造的
     File/Blob→Core multipart 转换仍无公共入口。native、implicit Enter 与脚本提交路径均待设备验收。
    内置离线页不创建 ScriptSession，inline script 不执行；脚本取消和 selection 示例须使用网络
-   ScriptSession 页面验收。阶段 4 的脚本提交设备门仍按用户决定等待 RAPI 恢复，不据此写入设备基线。
+   ScriptSession 页面验收。阶段 4 的脚本提交真实设备人工验收待集中复核。
 
    `positron.exe` 的顶层物理页面滚动现沿 `test_host` 的 retained-pixel 路径：纯滚动只更新系统
    滚动条位置、移动已有像素、补绘暴露条带并重定位 native 子控件；WM_SIZE、Core/DOM mutation
@@ -214,11 +214,11 @@ Browser 的默认页面 JS 预算维持 `1.5 MiB`，应用级/上限已借 `0x42
 
 #### Performance. 全栈性能改进纵切
 
-**状态：Waves 1–3、Phase 4–6、CSS 缓存（`TEST 1393`）、四大 `0x42000000+` 池、JS 6 MiB/加固、`WM_HIBERNATE`、现代布局/视觉批（`TEST 1396 doc16`）、页面级键盘/指针手势覆写（`TEST 1402`）及 ARM 热点八批优化（Batch A–H）均已过 Win32 53/53、ARMV4I 15+3 PE 门及 PA690（WM 6.5.3 ARMv7）真机 Release 实测（`TEST 1388/1392/1393/1396–1402/999` PASS、四档 `--accel` 8/8 全绿、0 dump；H-21 低频无 VFP 端到端耗时待连机实测）。** 下一步按需补齐 `TEST 1394/1395` WM 6.5.3 基线预热、连机实测 H-21 收益，并继续评估单边圆角/`box-shadow`/`position:sticky` 与真机触摸旋转，见 [性能路线图](../docs/PERFORMANCE_PLAN.md)。
+**状态：Waves 1–3、Phase 4–6、CSS 缓存（`TEST 1393`）、四大 `0x42000000+` 池、JS 6 MiB/加固、`WM_HIBERNATE`、现代布局/视觉批（`TEST 1396 doc16`）、页面级键盘/指针手势覆写（`TEST 1402`）及 ARM 热点八批优化（Batch A–H）均已过 Win32 双配置 62/62、ARMV4I 15+4 PE 门及 PA690（WM 6.5.3 ARMv7）真机 Release 实测（`TEST 1388/1392/1393/1396–1402/999` PASS、四档 `--accel` 8/8 全绿、0 dump；H-21 低频无 VFP 端到端耗时待连机实测）。** 下一步按需补齐 `TEST 1394/1395` WM 6.5.3 基线预热、连机实测 H-21 收益，并继续评估单边圆角/`box-shadow`/`position:sticky` 与真机触摸旋转，见 [性能路线图](../docs/PERFORMANCE_PLAN.md)。
 
 #### Engineering. WM/CE 工程基建与 VS2008 Win32 双目标敏捷迭代
 
-**状态：方法论与 P0–P4 路线见 [WM/CE 工程方法论与分步落地指南](../docs/WM_CE_ENGINEERING_PLAYBOOK.md)；P1（`dumpbin` PE/反汇编门禁与 32 位 RAPI 自举）、P2（21 工程 VS2008 `Win32` Debug/Release 双目标构建与 25 项宿主机回归）、P3B `--headless` 与 P3C（CE 5.0 / WM 5.0 单二进制 `5.00` 及动态壳/网络/选择器）均已落地。**
+**状态：方法论与 P0–P4 路线见 [WM/CE 工程方法论与分步落地指南](../docs/WM_CE_ENGINEERING_PLAYBOOK.md)；P1（`dumpbin` PE/反汇编门禁与 32 位 RAPI 自举）、P2（21 工程 VS2008 `Win32` Debug/Release 双目标构建与 62 项宿主机回归）、P3B `--headless` 与 P3C（CE 5.0 / WM 5.0 单二进制 `5.00` 及动态壳/网络/选择器）均已落地。**
 
 - **P3 余项**：3A 下载防休眠/写前空间守卫已由媒体源层落地 `AppMediaPower_KeepAwake` + `AppMediaStorage_HasFreeSpace`（8 MiB），下载层接线及 3B `wceload.exe` CAB 升级留存门待补。
 - **P4（5 档阶梯 `armv7 → armv6_vfp → armv6 → armv5te → armv4i`，10 核 + `PositronAccelMediaDsp` FFmpeg 解码汇编）**：ABI v1、SEH 加载器、4 枚 ARM 插件（ARMv6 编入 FFmpeg 官方 `simple_idct_armv6`/`idctdsp_armv6`/`mpegaudiodsp_fixed_armv6`；ARMv6+VFP11 新增 `positron_accel_armv6_vfp.dll` 叠加 RunFast VFPv2 `d0–d15` + FFmpeg `float_dsp_vfp.S` 并已过 EC T820 双配置真机门；ARMv7 增补仅 `d0–d15/q0–q7` NEON，CeGCC `objdump` + `dumpbin` 双门禁锁零 `d16–d31`）与 `TEST 1397` 均已过门；待 PA690 实测 ARMv7 NEON 及 H-21 复核无 VFP 回退 `armv6`。

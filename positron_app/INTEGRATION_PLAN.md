@@ -116,7 +116,7 @@ worker 只原子更新自身 request 的展示字段；只有当前 generation �
 callback；按文档顺序执行 inline/external classic script；接入 bootstrap、timer、microtask、
 message、visibility、focus、beforeunload 和 teardown。
 
-JavaScript 默认启用，使用 `PSCRIPT_DEFAULT_BUDGET_MS * 8` 的固定应用预算与现有 Browser 脚本堆上限。脚本
+JavaScript 默认启用，使用 `PSCRIPT_DEFAULT_BUDGET_MS * 8` 的固定应用预算与 6 MiB（`PBROWSER_SCRIPT_APPLICATION_MEMORY_LIMIT_BYTES`，上限 8 MiB，借 WinCE `0x42000000+` 大内存区）脚本堆上限。脚本
 异常不使已解析页面回滚；会话初始化、桥接、超时或超限失败时，该文档脚本能力关闭并 fail
 closed。
 
@@ -227,9 +227,8 @@ EXE 私有 `app_internal_pages.c/.h` 用固定注册表区分页面、别名和�
 paint 和统一 CSS，不请求外部资源。仅 EXE 构造的 settings 文档创建受控 ScriptSession，
 执行内嵌的设置代码；其他内部页不执行脚本。模板沿用 i18n 预算，动态 HTML
 不超过 128 KiB；调用方拥有生成缓冲区，按明确长度解析后释放。history 自身不展示；刷新/
-重新进入时重新读取快照，文本和链接属性均转义，只为受支持地址生成链接。点击按 URL 发起
-新导航，不依赖旧索引；持久记录的策略见下文，不提供逐条删除或搜索。新页链接使用 Core 焦点查询，
-固定最多 32 个焦点槽位，并在最终布局后设置焦点目录，容纳 16 条记录、页内操作及内部入口。
+重新进入时重新读取快照，文本和链接属性均转义，只为受支持地址生成链接。点击按 URL 发起新导航，不依赖旧索引；持久记录策略见应用数据设计（现已提供 128 字节文字搜索与确认单条删除）。新页链接使用 Core 焦点查询，
+固定最多 48 个焦点槽位（`APP_INTERNAL_FOCUS_MAX`），并在最终布局后设置焦点目录，容纳 16 条记录、页内操作及内部入口。
 
 历史与下载共用 Core 记录列表组件和 auto-width 条目容器，显式使用 `overflow-wrap:break-word`，
 对标题、URL、保存路径及会话栈文本执行紧急断行；不设置像素宽度、不插空格、不改 href 或隐藏横轴。
@@ -286,7 +285,7 @@ DB DLL 优先从同部署目录加载；该文件不存在时选择 CAB 的固�
 执行，仍消费原 CSS/图片事务。已接受候选及现存 session 不因保存而改变，可信设置代码不受此开关影响。
 
 设置接受 HTTP(S) 或 newtab、welcome、controls，不执行 quit、不储存任意 SQL 或恢复标签。
-共享schema v5保留设置、访问及v4下载表，新增独立安装登记表；应用拥有版本、
+共享 schema v5–v9 在设置、访问及 v4 下载表之上，新增安装登记（v5）、更新尝试快照（v6）、`app_preferences_ui`（v7 SIP 开关）、`app_preferences_viewport`（v8 视口倍率）与 `app_preferences_instance`（v9 单/多实例策略）；应用拥有版本、
 约束和绑定参数；迁移只消费 `PDb_ApplyMigration`，不读取 DLL 私有 metadata。不存在表时
 执行共享迁移，已有设置先验证版本/值，再用公开迁移接口检查版本；异常、缺行和未来版本均拒绝，
 不以默认值覆盖坏数据或重建数据库。
@@ -314,8 +313,8 @@ worker 关闭数据库后才释放服务，不阻塞窗口、不跨线程 Cancel
 须单独验收，不因此让所有内部页面执行脚本或请求外部资源。
 
 白名单只有 `settings.read({})` 与完整三个字段的 `settings.write`，参数/结果遵守 Browser
-4096 字节预算；旧单字段内部主页写入保持兼容，读取不接受额外字段。完整 URL 少于 1024
-UTF-8 字节且服从公开 URL 解析器。JSON 解析/生成消费公共 JSON DLL，不增加宿主解析器；
+4096 字节预算；旧单字段内部主页写入保持兼容，读取不接受额外字段。完整 URL 少于 2048
+UTF-8 字节（`APP_HOST_URL_MAX`）且服从公开 URL 解析器。JSON 解析/生成消费公共 JSON DLL，不增加宿主解析器；
 结果包括 `startupPage`、`language`、布尔 `javascriptEnabled` 或固定错误标识，不向页面暴露 SQL、文件路径
 及 DB 原始诊断。submit 只验证、复制有界数据并排队，不做 I/O 或同步完成。
 显式 Debug `--selftest-settings-services` 使用内存 DB 和独立裸 session 验证适配器，不冒充
@@ -377,7 +376,7 @@ Debug 私有自检使用独立 Browser history 验证路由来源、别名、16 
 同文档导航的 Debug 私有启动自检使用独立文档/history 和隐藏 native viewport，直接调用 EXE
 适配器验证会话保留、popstate/hashchange、双轴恢复、manual、空/缺失/legacy 锚点及 document
 identity 隔离。`scripts/app_history_gate.bat` 消费正式 module-audit 门保留的完整 Debug 包，
-重新检查 guest DLL holder、回读 EXE/十个 DLL 的 SHA256、启动自检并检查新增 crash dump；
+重新检查 guest DLL holder、回读 EXE/十一个 DLL 的 SHA256、启动自检并检查新增 crash dump；
 不构建、选择设备或强杀进程。它不替代真实 HTTP 跨页恢复、地址栏回车、native 焦点、旋转/DPI
 和人工滚动验收，测试夹具及诊断不编入 Release。
 多标签 Debug 自检使用生产菜单、页面子窗口和独立 history，覆盖四页容量、输入/选区/

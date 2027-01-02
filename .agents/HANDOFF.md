@@ -213,7 +213,7 @@ rebuild PASS。VS/msenv 异常日志保留，不使用 SafeMode 或绕过工程�
 
 ### 设备门 DLL 引用审计
 
-设备门以无产品 DLL 依赖的 guest helper/Toolhelp 枚举十个 DLL，仅
+设备门以无产品 DLL 依赖的 guest helper/Toolhelp 枚举全部十一个公共 DLL，仅
 `holders=0 unavailable=0` 允许继续；快照不可用仍 fail closed，空/部分日志有界等待。
 `TH32CS_SNAPNOHEAPS` 避免枚举 heap；只读审计不强杀，正常退出后须重新获取快照。
 本轮有效证据见上方 Core 双配置门，旧 device=126/零日志不能追认为测试通过。
@@ -240,7 +240,7 @@ TEST1321 的 local/sync、sticky 错误/事务状态及内存 FULL 仍通过；�
 
 独立 Probe 请求发送真实 GET，最终头完成后关闭，不等 GUI、不读完整正文、不调用 sink。
 UTF-8 建议 basename、验证器快照及真实 GET 的 header matching 由 HTTP 拥有；旧 Stream
-ABI/行为、完整正文 1 MiB 与 TLS 验证不变。合同、预算、示例及元数据匹配不等于字节身份的
+ABI/行为、完整正文 4 MiB（≥64 KiB 走 `0x42000000+` 大池）与 TLS 验证不变。合同、预算、示例及元数据匹配不等于字节身份的
 边界见 [HTTP README](../positron_http/README.md#先预检响应再确认下载)。EXE 自动接线门见上方。
 
 最终 Debug `tmp/device-runs/20261013-093436-http-probe-debug-accepted/`、Release
@@ -274,7 +274,7 @@ profile2 jQuery 超时仍为 FAIL（4649 ms、rc=-4）；隔离
 
 ### 脚本同步阻塞、内部可信字节码缓存与保留的交互基线
 
-有界初始化（Begin/Step/Cancel）与 EXE 16 ms 分批调度保持。`positron_script.dll` 进程内可信字节码缓存采用 ABI 版本 + 全源码 `memcmp` 精确匹配（48 项 / 384 KiB 单项 / 1536 KiB 合计，零新 ABI），含编译回退与状态恢复，见 [Script README](../positron_script/README.md#进程内可信字节码缓存)。
+有界初始化（Begin/Step/Cancel）与 EXE 16 ms 分批调度保持。`positron_script.dll` 进程内可信字节码缓存采用 ABI 版本 + 全源码 `memcmp` 精确匹配（64 项 / 384 KiB 单项 / 2048 KiB 合计，零新 ABI），含编译回退与状态恢复，见 [Script README](../positron_script/README.md#进程内可信字节码缓存)。
 
 384 KiB 单脚本上限后的三项稳定性加固已落位：`positron_app`/`test_host` ARMV4I 栈预留 64→256 KiB 且 `duk_custom.h` 在 `_WIN32_WCE` 下收紧 Duktape 递归上限（消除 346 KiB `gtag/js` 栈溢出 `Ce121326-01.kdmp`）；`app_script.c` 单脚本错误隔离（仅 `FATAL` 终止，非致命失败即 GC 并续跑，成功过半堆亦 GC）；`duktape.c` `duk__load_func` 省去空 `_Varmap` 与内层模板无用 `.prototype`（热加载省 112 KiB、修 `TEST 1323` OOM），补齐 `positron_script.c` 8 字节 ARM 对齐与 Win32 设置库路径守卫。Win32 Debug/Release 均 37/37 PASS；WM6 Rel `20261213-231609-next222` 9/9 TESTBENCH PASS（15 dump 经核全为仿真器 SD 驱动 `filesys.exe`/`vcefsd.dll`，0 Positron 崩溃）；WM6 实页 `winworldpc.com/home --click "button.navbar-toggler"` 0 新增 dump，jQuery/Bootstrap 正常执行（堆 3.70/峰 4.44 MiB），菜单展开至 `collapse show`（`extent 228x1634→228x2038`）。
 

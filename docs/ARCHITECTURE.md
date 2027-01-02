@@ -30,8 +30,10 @@ Positron 主线面向 Windows Mobile 6 / Windows CE 5.2 ARMV4I，同时通过 `/
     ├─ positron_script.dll    独立 Duktape 嵌入服务
     ├─ positron_core.dll      文档、CSS、布局、命中、资源与 Core mutation
     └─ positron_browser.dll   页面 session、有限 Web 对象、事件和队列
+可选多 ISA 加速插件（运行时 SEH 探针按需挂载、零泄漏回退纯 ARMV4I 基线）
+    └─ positron_accel_{armv5te,armv6,armv6_vfp,armv7}.dll / positron_accel_x86.dll
 内部静态库
-    └─ NetSurf/libcss/libdom/hubbub、Expat、libsvgtiny、libjpeg 等移植依赖
+    └─ NetSurf/libcss/libdom/hubbub、Expat、libsvgtiny、libjpeg、libwebp 等移植依赖
 ```
 
 宿主可以组合 DLL，但不能直接把内部静态库当作公共 ABI。Core 不访问窗口，Browser 不访问 HWND 或网络；宿主通过头文件中的 callback table 把两者与平台连接起来。
@@ -105,11 +107,11 @@ DB的`PDb_VerifyExistingLocalUtf8`以私有只读快照核验既有文件的真�
 
 ### `positron_http.dll`
 
-提供 request/response、header、body、状态码和 transport 结果的窄接口。HTTP 是消费者可观察的统一 transport owner：`PHttp_*Ex2` 按请求提供同步、有界、UTF-8 的阶段 observer，并把 TLS 的实际 DNS/TCP/handshake 通知转发给调用方；WinInet 无法区分的 DNS、代理和 socket 边界必须以合并阶段标明，不能伪造细分事件。重试时机、worker、缓存策略和页面提交仍由上层 Browser/宿主拥有；HTTP 层不执行页面脚本、布局或导航提交。旧 `PHttp_*`/`PHttp_*Ex` 与 `PHttpResponse` 布局保持不变。
+提供 request/response、header、body、状态码和 transport 结果的窄接口，包含完整正文 Keep-Alive 连接池、有界 RFC 1952 `gzip` 解压（miniz，4 MiB 上限）、显式内存 Cookie jar 以及有界单区间 `Range`/`206 Partial Content` 流式读取。HTTP 是消费者可观察的统一 transport owner：`PHttp_*Ex2` 按请求提供同步、有界、UTF-8 的阶段 observer，并把 TLS 的实际 DNS/TCP/handshake 通知转发给调用方；WinInet 无法区分的 DNS、代理和 socket 边界必须以合并阶段标明，不能伪造细分事件。重试时机、worker、缓存策略和页面提交仍由上层 Browser/宿主拥有；HTTP 层不执行页面脚本、布局或导航提交。旧 `PHttp_*`/`PHttp_*Ex` 与 `PHttpResponse` 布局保持不变。
 
 ### `positron_image.dll`
 
-提供有界图像解码和元数据读取。SVG 路径在不改变公共 ABI 的前提下支持简单 class paint、根
+提供有界图像解码和元数据读取（含 WM Imaging、libjpeg-turbo、libwebp 1.4.0 纯 C 解码子集及 libsvgtiny/NanoSVG）。SVG 路径在不改变公共 ABI 的前提下支持简单 class paint、根
 viewBox 固有尺寸以及 `rgba()` stroke 的 opacity 与 butt/round/square linecap，并由 Image
 自己的 raster adapter 完成 alpha 合成。Core 负责来源选择、资源状态、cache key 和 layout
 投影；图像 DLL 不决定 URL、CORS、页面事件或 native 绘制窗口，也不把 CSS data URI 或完整
@@ -118,16 +120,16 @@ CSS cascade 复制进 Image。
 ### `positron_media.dll`
 
 提供 decoder/playback-only 的媒体边界。宿主通过 source callback 提供字节，通过 `pm_pump()` 提供
-时钟和预算；媒体 DLL 自己拥有 session、探测结果、软解缓冲和回调生命周期，但不拥有 URL、HTTP、
+时钟和预算；媒体 DLL 自己拥有 session、探测结果、软解缓冲、流式按需 AVIO、4 槽 WaveOut S16LE 接收器、硬件主时钟、RGB565 转换与音画同步分级丢帧，但不拥有 URL、HTTP、
 直播协议或长期工作线程。`AUTO` 对 WAV PCM 先尝试设备 WaveOut，其他 native graph 能力只作为
-运行时探测，不等于固定 codec 保证；软解必须来自仓库固定的 ARMV4I 构建组件。首版公开输出为
-borrowed I420 视频帧和 S16LE 交错 PCM，关闭后不再回调；视频软解上限为 VGA，AV1/HEVC/VP9、
-编码、DRM 和字幕不属于公共边界。DirectShow callback source filter 与 native 视频 renderer
+运行时探测，不等于固定 codec 保证；软解必须来自仓库固定的 ARMV4I 构建组件（运行时可挂载经 SEH 验证的 P4 加速内核）。公开输出为
+borrowed I420 视频帧（含 `pm_convert_video_rgb565`）和 S16LE 交错 PCM，关闭后不再回调；视频软解上限为 VGA，AV1/HEVC/VP9、
+编码、DRM 和字幕不属于公共边界。`positron.exe` 通过 `LoadLibraryW` 按需懒加载本 DLL（常态零 Slot-0 占用），DirectShow callback source filter 与 native 视频 renderer
 生命周期尚未进入公共承诺。
 
 ### `positron_script.dll`
 
-是独立的 Duktape 嵌入服务，负责 context、注册 native function、值转换、任务执行和错误边界。它不拥有 DOM、URL、窗口或设备消息循环。`positron_browser.dll` 可以复用同一引擎，但浏览器对象、事件、导航和宿主 pump 仍属于 Browser session。
+是独立的 Duktape 嵌入服务，负责 context、注册 native function、值转换、进程内可信字节码缓存与内置静态源码只读持久化缓存（`PScript_LoadStaticCache`/`SaveStaticCache`）、任务执行和错误边界。它不拥有 DOM、URL、窗口或设备消息循环。`positron_browser.dll` 可以复用同一引擎，但浏览器对象、事件、导航和宿主 pump 仍属于 Browser session。
 
 ### `positron_core.dll`
 
@@ -139,7 +141,10 @@ Core 是文档和渲染的产品边界，内部使用移植后的 NetSurf 组件
   Core 复用 Image DLL 与既有 background-position/size/repeat 绘制，宿主不接收 `data:` 网络请求；
 - page extent、元素几何、overflow retained scroll、form owner、validation、successful controls、submission/reset 和 modal paint；
 - successful-control snapshot 的有界 multipart/form-data wire encoding；Core 为默认 form submission 与独立 `FormData` snapshot 生成 boundary、字段/文件顺序、quoted metadata、binary file bytes 和完整 Content-Type，宿主只提供同步文件读取/释放 callback；
-- 以 ID 或受控 child index 执行有界 DOM mutation，并在成功变化后使 retained layout 失效。
+- 以 ID 或受控 child index 执行有界 DOM mutation，并在成功变化后使 retained layout 失效；
+- 有界 HTML5 `<audio>`/`<video>` 元素枚举/几何与 Browser `HTMLMediaElement` 脚本桥（单文档最多 8 项，宿主 `app_page_media` 限制全进程 1 路活跃视频 + 2 路音频）。
+
+`positron.exe` 现支持 Runtime API v1–v4：`browser` 标签模式、`standalone` 独立窗口模式（含自定义图标、`<exe_dir>\icons\<id>.dll` 纯资源图标 DLL 与声明式 `ui.softkeys`）、`network.http`、`clipboard.write` 与 `media.playback`（v4）。
 
 图片资源的同步消费者继续使用 `PCore_FetchImageResources()`；异步消费者使用 additive 的
 `PCore_FetchImageResourcesEx()`，以 READY/PENDING/TERMINAL_FAIL 区分已取得、已排队和终态
