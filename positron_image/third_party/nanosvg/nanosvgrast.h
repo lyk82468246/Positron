@@ -1364,9 +1364,9 @@ static void dumpEdges(NSVGrasterizer* r, const char* name)
 }
 */
 
-void nsvgRasterize(NSVGrasterizer* r,
+static void nsvg__rasterizeOutput(NSVGrasterizer* r,
 				   NSVGimage* image, float tx, float ty, float scale,
-				   unsigned char* dst, int w, int h, int stride)
+				   unsigned char* dst, int w, int h, int stride, int premul)
 {
 	NSVGshape *shape = NULL;
 	NSVGedge *e = NULL;
@@ -1445,12 +1445,31 @@ void nsvgRasterize(NSVGrasterizer* r,
 		}
 	}
 
-	nsvg__unpremultiplyAlpha(dst, w, h, stride);
+	/* Solid, linear and radial scanlines all blend premultiplied RGBA over
+	 * a zeroed bitmap. Alpha-zero RGB stays zero; defringing is only needed
+	 * for the original straight-alpha output, never for premultiplied output. */
+	if (!premul)
+		nsvg__unpremultiplyAlpha(dst, w, h, stride);
 
 	r->bitmap = NULL;
 	r->width = 0;
 	r->height = 0;
 	r->stride = 0;
+}
+
+void nsvgRasterize(NSVGrasterizer* r,
+				   NSVGimage* image, float tx, float ty, float scale,
+				   unsigned char* dst, int w, int h, int stride)
+{
+	nsvg__rasterizeOutput(r, image, tx, ty, scale, dst, w, h, stride, 0);
+}
+
+/* Private adapter entry point; not declared in the public NanoSVG header. */
+static void nsvgRasterizePremul(NSVGrasterizer* r,
+				   NSVGimage* image, float tx, float ty, float scale,
+				   unsigned char* dst, int w, int h, int stride)
+{
+	nsvg__rasterizeOutput(r, image, tx, ty, scale, dst, w, h, stride, 1);
 }
 
 #endif // NANOSVGRAST_IMPLEMENTATION

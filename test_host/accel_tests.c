@@ -531,6 +531,70 @@ static void ref_blend_premul_bgra_over(unsigned char *dst,
     }
 }
 
+static int accel_verify_pixel_edges(const PositronAccelVTable *vt)
+{
+    static const int lengths[] = { 1, 3, 4, 5, 7, 8, 15, 64 };
+    static const unsigned char alphas[] = { 0, 1, 127, 128, 254, 255 };
+    unsigned char src[264];
+    unsigned char ref[264];
+    unsigned char opt[264];
+    unsigned int l;
+    unsigned int a;
+    int so;
+    int d;
+    int color;
+    int i;
+    int n;
+
+    for (so = 0; so < 4; ++so) {
+        for (d = 0; d < 4; ++d) {
+            for (l = 0; l < sizeof(lengths) / sizeof(lengths[0]); ++l) {
+                n = lengths[l];
+                for (a = 0; a < sizeof(alphas); ++a) {
+                    for (color = 0; color < 256; ++color) {
+                        memset(src, 0xA5, sizeof(src));
+                        for (i = 0; i < n; ++i) {
+                            src[4 + so + i * 4] = (unsigned char) color;
+                            src[5 + so + i * 4] = (unsigned char) (255 - color);
+                            src[6 + so + i * 4] = (unsigned char) (color + i);
+                            src[7 + so + i * 4] = alphas[(a + i) % sizeof(alphas)];
+                        }
+                        if (vt->premultiply_rgba_to_bgra != NULL) {
+                            memset(ref, 0xCC, sizeof(ref));
+                            memcpy(opt, ref, sizeof(ref));
+                            ref_premultiply_rgba_to_bgra(ref + 4 + d,
+                                    src + 4 + so, n);
+                            vt->premultiply_rgba_to_bgra(opt + 4 + d,
+                                    src + 4 + so, n);
+                            if (memcmp(ref, opt, sizeof(ref)) != 0) {
+                                accel_set_err("pixel edges: premultiply or guard mismatch");
+                                return 0;
+                            }
+                        }
+                        if (vt->blend_premul_bgra_over != NULL) {
+                            for (i = 0; i < (int) sizeof(ref); ++i) {
+                                ref[i] = (unsigned char) (i * 37 + color);
+                            }
+                            memcpy(opt, ref, sizeof(ref));
+                            /* Also exercise saturation and nonzero RGB at A=0.
+                             * The C contract must preserve every dst byte then. */
+                            ref_blend_premul_bgra_over(ref + 4 + d,
+                                    src + 4 + so, n);
+                            vt->blend_premul_bgra_over(opt + 4 + d,
+                                    src + 4 + so, n);
+                            if (memcmp(ref, opt, sizeof(ref)) != 0) {
+                                accel_set_err("pixel edges: blend or guard mismatch");
+                                return 0;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    return 1;
+}
+
 static unsigned int ref_crc32_update(unsigned int crc,
         const unsigned char *buf, size_t len)
 {
@@ -734,6 +798,8 @@ static int verify_vtable_bit_exact(const PositronAccelVTable *vt,
             }
         }
     }
+
+    if (!accel_verify_pixel_edges(vt)) return 0;
 
     /* 3 & 4. premultiply_rgba_to_bgra and blend_premul_bgra_over (all 256 alphas + odd counts) */
     if (vt->premultiply_rgba_to_bgra != NULL ||

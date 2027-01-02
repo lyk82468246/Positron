@@ -14,6 +14,86 @@
     .fpu neon
     .text
 
+/* Four lane structure loads/stores touch exactly 16 bytes, at any alignment.
+ * Full-register vld4.8 would touch 32 bytes (eight pixels). */
+    .macro pacc_load4 a, b, c, d, ptr
+    vld4.8      {\a[0], \b[0], \c[0], \d[0]}, [\ptr]!
+    vld4.8      {\a[1], \b[1], \c[1], \d[1]}, [\ptr]!
+    vld4.8      {\a[2], \b[2], \c[2], \d[2]}, [\ptr]!
+    vld4.8      {\a[3], \b[3], \c[3], \d[3]}, [\ptr]!
+    .endm
+
+    .macro pacc_store4 a, b, c, d, ptr
+    vst4.8      {\a[0], \b[0], \c[0], \d[0]}, [\ptr]!
+    vst4.8      {\a[1], \b[1], \c[1], \d[1]}, [\ptr]!
+    vst4.8      {\a[2], \b[2], \c[2], \d[2]}, [\ptr]!
+    vst4.8      {\a[3], \b[3], \c[3], \d[3]}, [\ptr]!
+    .endm
+
+    .macro pacc_premul_channel channel
+    vmull.u8    q2, \channel, d3
+    vmov.i16    q3, #128
+    vadd.i16    q2, q2, q3
+    vshr.u16    q3, q2, #8
+    vadd.i16    q2, q2, q3
+    vshrn.u16   \channel, q2, #8
+    .endm
+
+/* r0=dst BGRA, r1=src RGBA, r2=four-pixel groups. Only d0-d7. */
+    .align 2
+    .global pacc_v7_neon_premultiply_rgba_to_bgra_4
+pacc_v7_neon_premultiply_rgba_to_bgra_4:
+    cmp         r2, #0
+    bxle        lr
+.Lpremul4:
+    pacc_load4  d0, d1, d2, d3, r1
+    pacc_premul_channel d0
+    pacc_premul_channel d1
+    pacc_premul_channel d2
+    /* Structure stores require an ascending register list. Swap R/B first. */
+    vswp        d0, d2
+    pacc_store4 d0, d1, d2, d3, r0
+    subs        r2, r2, #1
+    bne         .Lpremul4
+    bx          lr
+
+    .macro pacc_blend_channel dst, src
+    vmull.u8    q4, \dst, d10
+    vadd.i16    q4, q4, q6
+    vshr.u16    q7, q4, #8
+    vadd.i16    q4, q4, q7
+    vshrn.u16   d8, q4, #8
+    vqadd.u8    d8, d8, \src
+    /* C leaves the entire destination unchanged when source alpha is zero. */
+    vbif        \dst, d8, d11
+    .endm
+
+/* r0=dst BGRA, r1=src BGRA, r2=four-pixel groups. Only d0-d15.
+ * Match the opaque-target C contract: nonzero source alpha sets dst A=255. */
+    .align 2
+    .global pacc_v7_neon_blend_premul_bgra_over_4
+pacc_v7_neon_blend_premul_bgra_over_4:
+    cmp         r2, #0
+    bxle        lr
+    vpush       {d8-d15}
+    vmov.i16    q6, #128
+.Lblend4:
+    pacc_load4  d0, d1, d2, d3, r1
+    mov         r3, r0
+    pacc_load4  d4, d5, d6, d7, r3
+    vmvn        d10, d3
+    vceq.i8     d11, d3, #0
+    pacc_blend_channel d4, d0
+    pacc_blend_channel d5, d1
+    pacc_blend_channel d6, d2
+    vmov.i8     d8, #255
+    vbif        d7, d8, d11
+    pacc_store4 d4, d5, d6, d7, r0
+    subs        r2, r2, #1
+    bne         .Lblend4
+    vpop        {d8-d15}
+    bx          lr
+
 /* -------------------------------------------------------------------------
  * int pacc_v7_neon_probe_asm(void)
  *

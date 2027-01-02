@@ -196,6 +196,72 @@ static int test1314_color_close(COLORREF actual, COLORREF expected)
             abs((int) GetBValue(actual) - (int) GetBValue(expected)) <= 16;
 }
 
+static int test1314_premul_color(COLORREF actual, COLORREF expected)
+{
+    return actual != CLR_INVALID &&
+            abs((int) GetRValue(actual) - (int) GetRValue(expected)) <= 2 &&
+            abs((int) GetGValue(actual) - (int) GetGValue(expected)) <= 2 &&
+            abs((int) GetBValue(actual) - (int) GetBValue(expected)) <= 2;
+}
+
+static BOOL test1314_premul_render(HDC dc)
+{
+    static const char SVG[] =
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"64\" height=\"32\">"
+            "<defs><linearGradient id=\"l\" gradientUnits=\"userSpaceOnUse\" "
+            "x1=\"20\" y1=\"0\" x2=\"36\" y2=\"0\">"
+            "<stop offset=\"0\" stop-color=\"#c80000\" stop-opacity=\"0.5\"/>"
+            "<stop offset=\"1\" stop-color=\"#0000c8\" stop-opacity=\"0.5\"/>"
+            "</linearGradient><radialGradient id=\"r\">"
+            "<stop offset=\"0\" stop-color=\"#00c800\" stop-opacity=\"0.5\"/>"
+            "<stop offset=\"1\" stop-color=\"#00c800\" stop-opacity=\"0.5\"/>"
+            "</radialGradient></defs>"
+            "<path fill=\"#c86432\" d=\"M2 2h6v6H2z\"/>"
+            "<path fill=\"#c86432\" opacity=\"0.5\" d=\"M10 2h6v6H10z\"/>"
+            "<path fill=\"url(#l)\" d=\"M20 2h16v6H20z\"/>"
+            "<path fill=\"url(#r)\" d=\"M40 2h8v8H40z\"/>"
+            "</svg>";
+    PIMAGE_SVG svg = NULL;
+    RECT rect;
+    int bg;
+    int bias;
+    BOOL ok = TRUE;
+
+    if (PImage_CreateSvgFromMemory(SVG, (int) sizeof(SVG) - 1,
+            64, 32, &svg) != PIMAGE_OK || svg == NULL) {
+        strcpy(g_test1314_failure, "premultiplied SVG create failed");
+        return FALSE;
+    }
+    SetRect(&rect, 0, 0, 64, 32);
+    for (bg = 0; bg < 2; ++bg) {
+        /* The second draw reuses the retained DIB over a different background. */
+        FillRect(dc, &rect, (HBRUSH) GetStockObject(bg ? WHITE_BRUSH : BLACK_BRUSH));
+        bias = bg ? 128 : 0;
+        if (PImage_DrawSvg(svg, dc, 0, 0, 64, 32) != PIMAGE_OK ||
+                !test1314_premul_color(GetPixel(dc, 4, 4), RGB(200, 100, 50)) ||
+                !test1314_premul_color(GetPixel(dc, 12, 4),
+                        RGB(99 + bias, 49 + bias, 24 + bias)) ||
+                !test1314_premul_color(GetPixel(dc, 28, 4),
+                        RGB(49 + bias, bias, 49 + bias)) ||
+                !test1314_premul_color(GetPixel(dc, 44, 4),
+                        RGB(bias, 99 + bias, bias)) ||
+                GetPixel(dc, 0, 0) != (bg ? RGB(255, 255, 255) : RGB(0, 0, 0)) ||
+                GetPixel(dc, 4, 28) != (bg ? RGB(255, 255, 255) : RGB(0, 0, 0))) {
+            ok = FALSE;
+            _snprintf(g_test1314_failure, sizeof(g_test1314_failure) - 1,
+                    "premul bg=%d solid=%08lx half=%08lx linear=%08lx radial=%08lx",
+                    bg, (unsigned long) GetPixel(dc, 4, 4),
+                    (unsigned long) GetPixel(dc, 12, 4),
+                    (unsigned long) GetPixel(dc, 28, 4),
+                    (unsigned long) GetPixel(dc, 44, 4));
+            g_test1314_failure[sizeof(g_test1314_failure) - 1] = '\0';
+            break;
+        }
+    }
+    PImage_FreeSvg(svg);
+    return ok;
+}
+
 /* TEST 1314 - direct positron_image SVG style/class and gradient probe.
  * These are minimized offline fixtures derived from the current IANA
  * homepage/header SVGs (the snapshots are kept locally under tmp/). They
@@ -329,6 +395,7 @@ BOOL test1314_iana_svg_direct_render(void)
                     (unsigned long) header_blue);
             g_test1314_failure[sizeof(g_test1314_failure) - 1] = '\0';
         }
+        if (ok && !test1314_premul_render(memory_dc)) ok = FALSE;
         SelectObject(memory_dc, old_bitmap);
         old_bitmap = NULL;
     }

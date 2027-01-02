@@ -26,6 +26,10 @@ typedef struct pimage_bitmap {
     int height;
     DWORD owner_thread;
     BOOL did_com_init;
+    unsigned char *scaled_pixels;
+    int scaled_width;
+    int scaled_height;
+    LONG scaled_bytes;
 } pimage_bitmap;
 
 static const CLSID PIMAGE_CLSID_ImagingFactory =
@@ -58,6 +62,50 @@ static const GUID PIMAGE_FORMAT_GIF =
 
 static HRESULT g_bitmap_last_hr = S_OK;
 static int g_bitmap_last_stage = PIMAGE_BITMAP_STAGE_NONE;
+static LONG g_scaled_cache_bytes = 0;
+
+/* Handles are owner-thread-only; atomics bound the DLL total even when
+ * independent handles belong to different UI threads. Cache pixels only,
+ * never a COM object that might retain an additional full-size allocation. */
+static void pimage_wm_clear_scaled_cache(pimage_bitmap *bitmap)
+{
+    pimage_large_free(bitmap->scaled_pixels);
+    bitmap->scaled_pixels = NULL;
+    if (bitmap->scaled_bytes != 0) {
+        InterlockedExchangeAdd(&g_scaled_cache_bytes, -bitmap->scaled_bytes);
+    }
+    bitmap->scaled_bytes = 0;
+    bitmap->scaled_width = 0;
+    bitmap->scaled_height = 0;
+}
+
+static LONG pimage_wm_scaled_cache_size(int width, int height)
+{
+    if (width <= 0 || height <= 0 || width > 65536 / height) return 0;
+    return (LONG) (width * height * 4);
+}
+
+static int pimage_wm_reserve_scaled_cache(LONG bytes)
+{
+    LONG total;
+
+    if (bytes <= 0 || bytes > 262144L) return 0;
+    do {
+        total = InterlockedCompareExchange(&g_scaled_cache_bytes, 0, 0);
+        if (total > 1048576L - bytes) return 0;
+    } while (InterlockedCompareExchange(&g_scaled_cache_bytes,
+            total + bytes, total) != total);
+    return 1;
+}
+
+static void pimage_wm_set_scaled_cache(pimage_bitmap *bitmap,
+        unsigned char *pixels, int width, int height, LONG bytes)
+{
+    bitmap->scaled_pixels = pixels;
+    bitmap->scaled_width = width;
+    bitmap->scaled_height = height;
+    bitmap->scaled_bytes = bytes;
+}
 
 static void pimage_bitmap_set_error(int stage, HRESULT hr)
 {
@@ -392,16 +440,85 @@ extern "C" PIMAGE_API int PImage_BitmapGetInfo(PIMAGE_BITMAP handle,
     return PIMAGE_OK;
 }
 
+static HRESULT pimage_wm_draw_scaled_pixels(IImagingFactory *factory,
+        unsigned char *pixels, int width, int height, HDC hdc, const RECT *dst)
+{
+    BitmapData data;
+    IBitmapImage *bmp = NULL;
+    IImage *image = NULL;
+    HRESULT hr;
+
+    memset(&data, 0, sizeof(data));
+    data.Width = (UINT) width;
+    data.Height = (UINT) height;
+    data.Stride = width * 4;
+    data.PixelFormat = PIXFMT_32BPP_ARGB;
+    data.Scan0 = pixels;
+    hr = factory->CreateBitmapFromBuffer(&data, &bmp);
+    if (SUCCEEDED(hr) && bmp != NULL) {
+        hr = bmp->QueryInterface(PIMAGE_IID_IImage, (void **) &image);
+        if (SUCCEEDED(hr) && image != NULL) {
+            hr = image->Draw(hdc, dst, NULL);
+        } else if (SUCCEEDED(hr)) {
+            hr = E_FAIL;
+        }
+    } else if (SUCCEEDED(hr)) {
+        hr = E_FAIL;
+    }
+    if (image != NULL) image->Release();
+    if (bmp != NULL) bmp->Release();
+    return hr;
+}
+
+static void pimage_wm_cache_scaled_bitmap(pimage_bitmap *bitmap,
+        IBitmapImage *scaled, int width, int height)
+{
+    LONG bytes = pimage_wm_scaled_cache_size(width, height);
+    unsigned char *pixels;
+    BitmapData data;
+    RECT rect;
+    HRESULT hr;
+    int row;
+
+    if (!pimage_wm_reserve_scaled_cache(bytes)) return;
+    pixels = (unsigned char *) pimage_large_alloc((size_t) bytes);
+    if (pixels == NULL) {
+        InterlockedExchangeAdd(&g_scaled_cache_bytes, -bytes);
+        return;
+    }
+    SetRect(&rect, 0, 0, width, height);
+    memset(&data, 0, sizeof(data));
+    hr = scaled->LockBits(&rect, IMGLOCK_READ, PIXFMT_32BPP_ARGB, &data);
+    if (SUCCEEDED(hr)) {
+        if (data.Scan0 != NULL &&
+                (data.Stride >= width * 4 || data.Stride <= -width * 4)) {
+            for (row = 0; row < height; ++row) {
+                memcpy(pixels + (size_t) row * (size_t) width * 4U,
+                        (const unsigned char *) data.Scan0 +
+                        (ptrdiff_t) row * (ptrdiff_t) data.Stride,
+                        (size_t) width * 4U);
+            }
+        } else {
+            hr = E_FAIL;
+        }
+        if (FAILED(scaled->UnlockBits(&data))) hr = E_FAIL;
+    }
+    if (SUCCEEDED(hr)) {
+        pimage_wm_set_scaled_cache(bitmap, pixels, width, height, bytes);
+    } else {
+        pimage_large_free(pixels);
+        InterlockedExchangeAdd(&g_scaled_cache_bytes, -bytes);
+    }
+}
+
 static HRESULT pimage_wm_draw_scaled_fallback(pimage_bitmap *bitmap, HDC hdc,
         const RECT *dst, int width, int height)
 {
     IImagingFactory *factory;
     IBitmapImage *scaled_bmp;
     IBitmapImage *full_bmp;
-    IBitmapImage *dst_bmp;
     IImage *tmp_image;
     BitmapData src_bits;
-    BitmapData dst_data;
     RECT full_rect;
     unsigned char *dst_pixels;
     HRESULT hr;
@@ -409,11 +526,17 @@ static HRESULT pimage_wm_draw_scaled_fallback(pimage_bitmap *bitmap, HDC hdc,
     int src_h;
     int dx;
     int dy;
+    LONG cache_bytes;
 
     if (bitmap == NULL || bitmap->image == NULL || hdc == NULL || dst == NULL ||
             width <= 0 || height <= 0 || width > 4096 || height > 4096 ||
             bitmap->width <= 0 || bitmap->height <= 0) {
         return E_INVALIDARG;
+    }
+    if (bitmap->owner_thread != GetCurrentThreadId()) return RPC_E_WRONG_THREAD;
+    if (bitmap->scaled_pixels != NULL &&
+            (bitmap->scaled_width != width || bitmap->scaled_height != height)) {
+        pimage_wm_clear_scaled_cache(bitmap);
     }
 
     factory = NULL;
@@ -422,6 +545,16 @@ static HRESULT pimage_wm_draw_scaled_fallback(pimage_bitmap *bitmap, HDC hdc,
             (void **) &factory);
     if (FAILED(hr) || factory == NULL) {
         return FAILED(hr) ? hr : E_FAIL;
+    }
+    if (bitmap->scaled_pixels != NULL) {
+        hr = pimage_wm_draw_scaled_pixels(factory, bitmap->scaled_pixels,
+                width, height, hdc, dst);
+        if (SUCCEEDED(hr)) {
+            factory->Release();
+            return S_OK;
+        }
+        /* A cache draw failure must not replace the original fallback. */
+        pimage_wm_clear_scaled_cache(bitmap);
     }
 
     /* Try direct factory-scaled bitmap first; some WM6 codecs reject
@@ -434,16 +567,18 @@ static HRESULT pimage_wm_draw_scaled_fallback(pimage_bitmap *bitmap, HDC hdc,
         tmp_image = NULL;
         hr = scaled_bmp->QueryInterface(PIMAGE_IID_IImage,
                 (void **) &tmp_image);
-        scaled_bmp->Release();
         if (SUCCEEDED(hr) && tmp_image != NULL) {
             hr = tmp_image->Draw(hdc, dst, NULL);
             tmp_image->Release();
             if (SUCCEEDED(hr)) {
+                pimage_wm_cache_scaled_bitmap(bitmap, scaled_bmp, width, height);
+                scaled_bmp->Release();
                 factory->Release();
                 return S_OK;
             }
         }
     }
+    if (scaled_bmp != NULL) scaled_bmp->Release();
 
     /* WinCE imaging.dll can also fail scaled CreateBitmapFromImage when the
      * downscale factor exceeds ~4x (for example 550x176 PNG -> 91x29 at 2x
@@ -547,23 +682,13 @@ static HRESULT pimage_wm_draw_scaled_fallback(pimage_bitmap *bitmap, HDC hdc,
     full_bmp->UnlockBits(&src_bits);
     full_bmp->Release();
 
-    memset(&dst_data, 0, sizeof(dst_data));
-    dst_data.Width = (UINT) width;
-    dst_data.Height = (UINT) height;
-    dst_data.Stride = width * 4;
-    dst_data.PixelFormat = PIXFMT_32BPP_ARGB;
-    dst_data.Scan0 = dst_pixels;
-    dst_bmp = NULL;
-    hr = factory->CreateBitmapFromBuffer(&dst_data, &dst_bmp);
+    hr = pimage_wm_draw_scaled_pixels(factory, dst_pixels, width, height,
+            hdc, dst);
     factory->Release();
-    if (SUCCEEDED(hr) && dst_bmp != NULL) {
-        tmp_image = NULL;
-        hr = dst_bmp->QueryInterface(PIMAGE_IID_IImage, (void **) &tmp_image);
-        dst_bmp->Release();
-        if (SUCCEEDED(hr) && tmp_image != NULL) {
-            hr = tmp_image->Draw(hdc, dst, NULL);
-            tmp_image->Release();
-        }
+    cache_bytes = pimage_wm_scaled_cache_size(width, height);
+    if (SUCCEEDED(hr) && pimage_wm_reserve_scaled_cache(cache_bytes)) {
+        pimage_wm_set_scaled_cache(bitmap, dst_pixels, width, height, cache_bytes);
+        dst_pixels = NULL;
     }
     pimage_large_free(dst_pixels);
     return hr;
@@ -600,6 +725,10 @@ extern "C" PIMAGE_API int PImage_DrawBitmap(PIMAGE_BITMAP handle, HDC hdc,
     dst.top = y;
     dst.right = x + width;
     dst.bottom = y + height;
+    if (bitmap->scaled_pixels != NULL &&
+            (bitmap->scaled_width != width || bitmap->scaled_height != height)) {
+        pimage_wm_clear_scaled_cache(bitmap);
+    }
     hr = bitmap->image->Draw(hdc, &dst, NULL);
     if (FAILED(hr)) {
         hr = pimage_wm_draw_scaled_fallback(bitmap, hdc, &dst, width, height);
@@ -627,6 +756,7 @@ extern "C" PIMAGE_API void PImage_FreeBitmap(PIMAGE_BITMAP handle)
     if (bitmap->image != NULL) {
         bitmap->image->Release();
     }
+    pimage_wm_clear_scaled_cache(bitmap);
     pimage_large_free(bitmap->encoded);
     if (bitmap->did_com_init) {
         CoUninitialize();

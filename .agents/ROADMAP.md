@@ -221,7 +221,7 @@ Browser 的默认页面 JS 预算维持 `1.5 MiB`，应用级/上限已借 `0x42
 **状态：方法论与 P0–P4 路线见 [WM/CE 工程方法论与分步落地指南](../docs/WM_CE_ENGINEERING_PLAYBOOK.md)；P1（`dumpbin` PE/反汇编门禁与 32 位 RAPI 自举）、P2（21 工程 VS2008 `Win32` Debug/Release 双目标构建与 62 项宿主机回归）、P3B `--headless` 与 P3C（CE 5.0 / WM 5.0 单二进制 `5.00` 及动态壳/网络/选择器）均已落地。**
 
 - **P3 余项**：3A 下载防休眠/写前空间守卫已由媒体源层落地 `AppMediaPower_KeepAwake` + `AppMediaStorage_HasFreeSpace`（8 MiB），下载层接线及 3B `wceload.exe` CAB 升级留存门待补。
-- **P4（5 档阶梯 `armv7 → armv6_vfp → armv6 → armv5te → armv4i`，10 核 + `PositronAccelMediaDsp` FFmpeg 解码汇编）**：ABI v1、SEH 加载器、4 枚 ARM 插件（ARMv6 编入 FFmpeg 官方 `simple_idct_armv6`/`idctdsp_armv6`/`mpegaudiodsp_fixed_armv6`；ARMv6+VFP11 新增 `positron_accel_armv6_vfp.dll` 叠加 RunFast VFPv2 `d0–d15` + FFmpeg `float_dsp_vfp.S` 并已过 EC T820 双配置真机门；ARMv7 增补仅 `d0–d15/q0–q7` NEON，CeGCC `objdump` + `dumpbin` 双门禁锁零 `d16–d31`）与 `TEST 1397` 均已过门；待 PA690 实测 ARMv7 NEON 及 H-21 复核无 VFP 回退 `armv6`。
+- **P4（5 档阶梯 `armv7 → armv6_vfp → armv6 → armv5te → armv4i`，10 核 + `PositronAccelMediaDsp` FFmpeg 解码汇编）**：ABI v1（含 `POSITRON_MEDIA_DSP_FLAG_IDCT_PERM_NONE`）、SEH 加载器、4 枚 ARM 插件（ARMv5TE 增补 `yuv420_to_rgb565`/`add_pixels_clamped`/`simple_idct*` 汇编；ARMv6 编入 FFmpeg 官方 `simple_idct_armv6`/`idctdsp_armv6`/`mpegaudiodsp_fixed_armv6`；ARMv6+VFP11 新增 `positron_accel_armv6_vfp.dll` 叠加 RunFast VFPv2 `d0–d15` + FFmpeg `float_dsp_vfp.S` 并已过 EC T820 双配置真机门；ARMv7 增补仅 `d0–d15/q0–q7` NEON 像素/音频/视频核，CeGCC `objdump` + `dumpbin` 双门禁锁零 `d16–d31`）、NanoSVG 预乘直出与 WM 下采样缓存、`TEST 1314/1397` 均已过构建与 PE 门；待 PA690 实测 ARMv7 NEON、H-21 复核无 VFP 回退 `armv6` 及 ARMv5TE 真机实测，并继续补齐 ARMv6 纯整数 H.264 4×4 IDCT/Chroma MC。
 
 #### Runtime. 纯资源应用与隔离存储
 

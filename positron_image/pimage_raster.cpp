@@ -758,7 +758,7 @@ static int pimage_make_raster_size(const pimage_raster_image *image,
     return 1;
 }
 
-static void pimage_premultiply_rows(const unsigned char *rgba,
+static void pimage_swizzle_premul_rows(const unsigned char *rgba,
         unsigned char *dib_bits, int raster_width, int row_start,
         int row_count, int stride)
 {
@@ -767,20 +767,8 @@ static void pimage_premultiply_rows(const unsigned char *rgba,
     int alpha;
     const unsigned char *source;
     unsigned char *target;
-    const PositronAccelVTable *vt;
 
-    vt = PositronAccel_GetVTable();
-    if (vt != NULL && vt->premultiply_rgba_to_bgra != NULL) {
-        for (r = 0; r < row_count; r++) {
-            source = rgba + (size_t) (row_start + r) * (size_t) stride;
-            target = dib_bits + (size_t) (row_count - 1 - r) * (size_t) stride;
-            vt->premultiply_rgba_to_bgra(target, source, raster_width);
-        }
-        return;
-    }
-
-    /* Exact division-free premultiply: ((c * a + 128) + ((c * a + 128) >> 8)) >> 8
-     * is bit-for-bit identical to (c * a + 127) / 255 for all 0..255 inputs. */
+    /* NanoSVG already premultiplied. Swizzle and reverse rows for the DIB. */
     for (r = 0; r < row_count; r++) {
         source = rgba + (size_t) (row_start + r) * (size_t) stride;
         target = dib_bits + (size_t) (row_count - 1 - r) * (size_t) stride;
@@ -791,18 +779,10 @@ static void pimage_premultiply_rows(const unsigned char *rgba,
                 target[1] = 0;
                 target[2] = 0;
                 target[3] = 0;
-            } else if (alpha == 255) {
+            } else {
                 target[0] = source[2];
                 target[1] = source[1];
                 target[2] = source[0];
-                target[3] = 255;
-            } else {
-                int tb = source[2] * alpha + 128;
-                int tg = source[1] * alpha + 128;
-                int tr = source[0] * alpha + 128;
-                target[0] = (unsigned char) ((tb + (tb >> 8)) >> 8);
-                target[1] = (unsigned char) ((tg + (tg >> 8)) >> 8);
-                target[2] = (unsigned char) ((tr + (tr >> 8)) >> 8);
                 target[3] = (unsigned char) alpha;
             }
             source += 4;
@@ -883,7 +863,7 @@ static int pimage_draw_rgba_banded(const unsigned char *rgba, HDC hdc,
         }
         /* Bottom-up DIB of height band_rows: place cur_rows at top rows
          * [band_rows - cur_rows .. band_rows) so src_y_top = 0 works cleanly. */
-        pimage_premultiply_rows(rgba,
+        pimage_swizzle_premul_rows(rgba,
                 dib_bits + (size_t) (band_rows - cur_rows) * (size_t) stride,
                 raster_width, y0, cur_rows, stride);
         src_y_top = 0;
@@ -951,7 +931,7 @@ static int pimage_draw_path_batch(pimage_raster_image *image,
         if (rgba == NULL) {
             return 0;
         }
-        nsvgRasterize(image->rasterizer, &nsvg_image, 0.0f, 0.0f, scale,
+        nsvgRasterizePremul(image->rasterizer, &nsvg_image, 0.0f, 0.0f, scale,
                 rgba, raster_width, raster_height, stride);
 
         /* Non-cacheable large rasters (> 2 MiB) skip full-size CreateDIBSection
@@ -980,7 +960,7 @@ static int pimage_draw_path_batch(pimage_raster_image *image,
             pimage_large_free(rgba);
             return ok;
         }
-        pimage_premultiply_rows(rgba, dib_bits, raster_width, 0,
+        pimage_swizzle_premul_rows(rgba, dib_bits, raster_width, 0,
                 raster_height, stride);
         pimage_large_free(rgba);
     }

@@ -13,6 +13,42 @@
 #include "accel_armv6_core.h"
 
 extern int pacc_v7_neon_probe_asm(void);
+extern void pacc_v7_neon_premultiply_rgba_to_bgra_4(unsigned char *dst,
+        const unsigned char *src, int count4);
+extern void pacc_v7_neon_blend_premul_bgra_over_4(unsigned char *dst,
+        const unsigned char *src, int count4);
+
+static void pacc_v7_premultiply_rgba_to_bgra(unsigned char *dst,
+        const unsigned char *src, int pixel_count)
+{
+    int bulk;
+
+    if (dst == NULL || src == NULL || pixel_count <= 0) return;
+    bulk = pixel_count & ~3;
+    if (bulk != 0) {
+        pacc_v7_neon_premultiply_rgba_to_bgra_4(dst, src, bulk / 4);
+    }
+    if (bulk != pixel_count) {
+        pacc_v6_premultiply_rgba_to_bgra(dst + (size_t) bulk * 4U,
+                src + (size_t) bulk * 4U, pixel_count - bulk);
+    }
+}
+
+static void pacc_v7_blend_premul_bgra_over(unsigned char *dst,
+        const unsigned char *src, int pixel_count)
+{
+    int bulk;
+
+    if (dst == NULL || src == NULL || pixel_count <= 0) return;
+    bulk = pixel_count & ~3;
+    if (bulk != 0) {
+        pacc_v7_neon_blend_premul_bgra_over_4(dst, src, bulk / 4);
+    }
+    if (bulk != pixel_count) {
+        pacc_v6_blend_premul_bgra_over(dst + (size_t) bulk * 4U,
+                src + (size_t) bulk * 4U, pixel_count - bulk);
+    }
+}
 extern void pacc_v7_neon_pcm_fltp_to_s16le_4(
         short *dst_interleaved,
         const float *left_plane,
@@ -323,8 +359,8 @@ int positron_accel_query(PositronAccelPluginInfo *out_info)
     g_v7_vtable.sha256_process           = pacc_v6_sha256_process;
     g_v7_vtable.aes_ecb_encrypt          = pacc_c_aes_ecb_encrypt;
     g_v7_vtable.gcm_mult                 = pacc_v6_gcm_mult;
-    g_v7_vtable.premultiply_rgba_to_bgra = pacc_v6_premultiply_rgba_to_bgra;
-    g_v7_vtable.blend_premul_bgra_over   = pacc_v6_blend_premul_bgra_over;
+    g_v7_vtable.premultiply_rgba_to_bgra = pacc_v7_premultiply_rgba_to_bgra;
+    g_v7_vtable.blend_premul_bgra_over   = pacc_v7_blend_premul_bgra_over;
     g_v7_vtable.crc32_update             = pacc_c_crc32_update;
     g_v7_vtable.adler32_update           = pacc_v6_adler32_update;
     g_v7_vtable.pcm_fltp_to_s16le        = pacc_v7_pcm_fltp_to_s16le;
