@@ -2,7 +2,7 @@
 
 这条发布通道生成主线面向 Windows Mobile 6、同时兼容 WM5 / CE 5.0（ARMV4I）的标准 Smart Device CAB。它与现有的 nightly ZIP 独立：使用滚动 `nightly-cab` tag/release，不修改 `nightly`，也不上传 ZIP。
 
-产品 CAB 包含全部十一个公共 DLL（含 DB、Archive、Runtime 与按需懒加载、常态零 Slot-0 占用的 `positron_media.dll`）以及四个可选 ARM 多 ISA 加速插件（`positron_accel_{armv5te,armv6,armv6_vfp,armv7}.dll`，安装于应用目录，按 CPU SEH 实测自动启用、ARMv4I 零泄漏回退），并附带 `COPYING.LGPLv2.1` 等许可证。完整 stage 与 nightly ZIP 同样包含十一个公共 DLL 与四个加速插件。
+产品 CAB 包含全部十一个公共 DLL（含 DB、Archive、Runtime 与按需懒加载、常态零 Slot-0 占用的 `positron_media.dll`）、原生 CE Setup DLL（`positron_setup.dll`）以及四个可选 ARM 多 ISA 加速插件（`positron_accel_{armv5te,armv6,armv6_vfp,armv7}.dll`，安装于应用目录，按 CPU SEH 实测自动启用、ARMv4I 零泄漏回退），并附带 `COPYING.LGPLv2.1` 等许可证。完整 stage 与 nightly ZIP 同样包含十一个公共 DLL 与四个加速插件。
 
 ## 构建入口
 
@@ -11,7 +11,7 @@
 - `ProductName = Positron`；`Manufacturer = Positron`；
 - `OSVersionMin = 5.00`，`OSVersionMax = 6.99`；允许在 CE 5.0 / WM5 / WM6 上安装，VS2008 不接受空的上限值，`6.99` 是合法有效上界；
 - `Compress = true`，允许卸载；
-- 不使用 `Setup.dll`、`CESetupDLL`、自注册、COM 注册或数字签名；
+- 启用原生 ARMV4I `CESetupDLL`（`positron_setup\positron_setup.dll`，仅导入 `COREDLL.dll`、零 CE 5.0 缺失序数、无产品 DLL 依赖），负责安装/升级/卸载前优雅关闭运行中的 Positron 浏览器/独立应用/播放器实例、安装前预检 `\Windows` 与目标卷可用空间、安装后立即注册回退 TTF 字体免重启（卸载前先注销防锁死）、释放失败自动回滚（`codeINSTALL_EXIT_UNINSTALL`），以及仅在手动交互式卸载时可选清理用户数据与归属 PXI 快捷方式（默认保留，覆盖升级时静默跳过）；不使用自注册、COM 注册或数字签名；
 - Debug 配置不参与发布，发布只使用 `Release|Windows Mobile 6 Professional SDK (ARMV4I)`。
 
 解决方案的 Release 配置包含 CAB 的 `Build.0`，Debug 不生成 CAB。项目依赖按实际链接输入维护，基础静态库先于公共 DLL，公共 DLL 先于应用/测试宿主，应用/测试宿主完成后才构建 CAB；因此普通 `scripts\build.bat Release build` 会包含 CAB，且不会在输入 DLL/EXE 完成前抢跑。现有 nightly ZIP 脚本不调用该 Release CAB 构建，ZIP 行为保持不变。
@@ -32,8 +32,8 @@ scripts\package_nightly_cab.bat -SkipSourceBuild -SkipUpload
 
 1. 核对版本库中的唯一命名许可证、字体和 Release 源码输出是否完整，防止把缺失输入交给部署项目后才得到模糊的 CabWiz 错误；
 2. 临时把 `__POSITRON_CAB_VERSION__` 替换为 `YYYY.MM.DD.NN`（未显式传 `-BuildNumber` 时，脚本自动查询本地输出/`positron_cab\Release` 中的 INF 与远端 `nightly-cab` Release 正文，当天首次从 `01` 开始，之后每次自动 `+1`，最大 `99`），把 `__POSITRON_CAB_BUILD_DATE__` 替换为 `YYYY-MM-DD`，再通过 VS2008 `devenv.com` 增量构建全解决方案或单独的 `positron_cab` 项目；
-3. 恢复未写入版本值的 `.vddproj`，读取 VS2008 生成的 INF/CAB，并核对 `VersionMin=5.00`、安装目录、11 个公共 DLL（含 `positron_media.dll`）、4 个 ARM 加速插件、3 个字体、`COPYING.LGPLv2.1` 等许可证、快捷方式、HKLM 注册表和值类型；
-4. 检查 CAB 的 `MSCF` 标识和禁止文件，解包读取 `_setup.xml`，核对 25 个载荷文件及 EXE、11 个公共 DLL、4 个 ARM 加速插件和 `COPYING.LGPLv2.1` 的目标目录与 Release 输出 SHA-256，再生成清单；解包证据保留在输出目录的唯一 payload 子目录。
+3. 恢复未写入版本值的 `.vddproj`，读取 VS2008 生成的 INF/CAB，并核对 `VersionMin=5.00`、`CESetupDLL="positron_setup.dll"`、安装目录、11 个公共 DLL（含 `positron_media.dll`）、4 个 ARM 加速插件、3 个字体、`COPYING.LGPLv2.1` 等许可证、快捷方式、HKLM 注册表（含 `%InstallDir%`）和值类型；
+4. 检查 CAB 的 `MSCF` 标识和禁止文件，解包读取 `_setup.xml`，核对 `SetupDLL=1`、`InstallDir=%InstallDir%`（`translation="install"`）、`.999` Setup DLL、26 个载荷文件及 EXE、Setup DLL、11 个公共 DLL、4 个 ARM 加速插件和 `COPYING.LGPLv2.1` 的目标目录与 Release 输出 SHA-256，再生成清单；解包证据保留在输出目录的唯一 payload 子目录。
 
 输出默认位于 `tmp\nightly-cab\`：
 
@@ -73,8 +73,8 @@ scripts\package_nightly_cab.bat
 
 | 设备路径 | 内容 |
 |---|---|
-| `\Program Files\Positron` | `positron.exe`、`positron_accel_armv5te.dll`、`positron_accel_armv6.dll`、`positron_accel_armv6_vfp.dll`、`positron_accel_armv7.dll` |
-| `\Program Files\Positron\licenses` | `LICENSE`、`THIRD_PARTY.md`、`COPYING.LGPLv2.1`、三个 Noto 字体许可证 |
+| `%InstallDir%`（默认 `\Program Files\Positron`） | `positron.exe`、`positron_setup.dll`、`positron_accel_armv5te.dll`、`positron_accel_armv6.dll`、`positron_accel_armv6_vfp.dll`、`positron_accel_armv7.dll` |
+| `%InstallDir%\licenses` | `LICENSE`、`THIRD_PARTY.md`、`COPYING.LGPLv2.1`、三个 Noto 字体许可证 |
 | `\Windows` | `positron_tls.dll`、`positron_json.dll`、`positron_db.dll`、`positron_archive.dll`、`positron_runtime.dll`、`positron_http.dll`、`positron_core.dll`、`positron_image.dll`、`positron_media.dll`、`positron_script.dll`、`positron_browser.dll` |
 | `\Windows\fonts` | `PositronSymbolsBasic.ttf`、`PositronSymbols.ttf`、`PositronEmoji.ttf` |
 | `\Windows\Start Menu\Programs` | `Positron.lnk`，目标为 `positron.exe` |
@@ -92,7 +92,7 @@ CAB 在 `HKLM\Software\Positron` 写入以下 `REG_SZ` 元数据：
 | `Version` | `YYYY.MM.DD.NN` |
 | `BuildDate` | `YYYY-MM-DD` |
 | `Channel` | `nightly-cab` |
-| `InstallDir` | `\Program Files\Positron` |
+| `InstallDir` | `%InstallDir%`（安装时由 `wceload` 展开为实际路径，并由 `positron_setup.dll` 在 `Install_Exit` 复核） |
 
 `Version` 和 `BuildDate` 是 Positron 自定义元数据，不是 Windows CE 官方 OS 版本字段。快捷方式由 CAB 项目的 Programs Folder 生成，不手写 `.lnk` 文件内容；CAB 还将 `HKCR\.pxi` 关联到 `Positron.PXI`。打开命令将文件路径传给 `positron.exe --install`，进入安装或更新确认。CAB 不注册 `Run`、`Startup` 或服务。
 
@@ -103,7 +103,7 @@ CAB 在 `HKLM\Software\Positron` 写入以下 `REG_SZ` 元数据：
 - 安装后确认目录、11 个 DLL（含 `positron_media.dll`）、4 个 ARM 加速插件、3 个字体、`COPYING.LGPLv2.1`、注册表值和 Programs 快捷方式；
 - 从 Programs 菜单启动应用，确认字体加载和核心运行；
 - 关闭应用后再次安装较新的 CAB，确认升级成功且没有旧 DLL/字体混用；
-- 应用运行时尝试升级，必须得到可解释的失败或要求先退出，不得产生半更新状态；
+- 应用运行时尝试升级，`positron_setup.dll` 会优雅关闭运行中的 Positron 窗口后继续升级（交互模式超时无法关闭则提示重试/取消），不得产生半更新状态，且原有 `positron.db` 与已安装 PXI 应用保留；
 - 卸载后确认 EXE、DLL、字体、快捷方式和 `HKLM\Software\Positron` 值都被移除；
 - 解包或审查 CAB 清单，确认没有 `test_host`、fixtures、PDB、LIB 或源码。
 

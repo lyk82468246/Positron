@@ -43,7 +43,8 @@ $targets = @(
     @{ Path = "positron_app\bin\$Configuration\positron.exe";                   Kind = "app" },
     @{ Path = "test_host\bin\$Configuration\test_host.exe";                     Kind = "app" },
     @{ Path = "device_tools\bin\$Configuration\positron_process_cleanup.exe";   Kind = "cleanup" },
-    @{ Path = "device_tools\db_file_probe\bin\$Configuration\positron_db_file_probe.exe"; Kind = "tool" }
+    @{ Path = "device_tools\db_file_probe\bin\$Configuration\positron_db_file_probe.exe"; Kind = "tool" },
+    @{ Path = "positron_cab\bin\$Configuration\positron_setup.dll";             Kind = "cleanup" }
 )
 
 $forbiddenGlobal = @(

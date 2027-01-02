@@ -70,7 +70,7 @@ function Assert-InfFile([string]$infPath, [string]$version, [string]$buildDate) 
         "positron_archive\.dll", "positron_runtime\.dll",
         "positron_core\.dll", "positron_image\.dll", "positron_media\.dll",
         "positron_script\.dll",
-        "positron_browser\.dll", "positron_accel_armv5te\.dll",
+        "positron_browser\.dll", "positron_setup\.dll", "positron_accel_armv5te\.dll",
         "positron_accel_armv6\.dll", "positron_accel_armv6_vfp\.dll", "positron_accel_armv7\.dll",
         "PositronSymbolsBasic\.ttf",
         "PositronSymbols\.ttf", "PositronEmoji\.ttf", "LICENSE",
@@ -80,6 +80,7 @@ function Assert-InfFile([string]$infPath, [string]$version, [string]$buildDate) 
         Assert-InfContains $text $name $name
     }
 
+    Assert-InfContains $text '(?m)^\s*CESetupDLL\s*=\s*"?positron_setup\.dll"?\s*$' "CESetupDLL=positron_setup.dll"
     Assert-InfContains $text "(?m)^\s*\[Shortcuts\]\s*$" "CEShortcuts 快捷方式段"
     Assert-InfContains $text '(?m)^\s*"Positron",0,"positron\.exe","%CE11%"\s*$' "Positron 快捷方式"
     Assert-InfContains $text '(?m)^\s*"HKLM","Software\\Positron"' 'HKLM\Software\Positron'
@@ -87,7 +88,7 @@ function Assert-InfFile([string]$infPath, [string]$version, [string]$buildDate) 
     Assert-InfContains $text "Version.*$([regex]::Escape($version))" "Version=$version"
     Assert-InfContains $text "BuildDate.*$([regex]::Escape($buildDate))" "BuildDate=$buildDate"
     Assert-InfContains $text "Channel.*nightly-cab" "Channel=nightly-cab"
-    Assert-InfContains $text "InstallDir.*Program Files\\Positron" "InstallDir"
+    Assert-InfContains $text 'InstallDir.*%InstallDir%' "InstallDir=%InstallDir%"
 
     foreach ($forbidden in @("test_host", "fixtures", "\.pdb", "\.lib")) {
         if ([regex]::IsMatch($text, $forbidden, [Text.RegularExpressions.RegexOptions]::IgnoreCase)) {
@@ -105,6 +106,23 @@ function Assert-CabPayload([string]$cab, [string]$evidenceRoot) {
     & $expand '-F:*' $cab $directory | Out-Null
     if ($LASTEXITCODE -ne 0) { Fail "CAB payload extraction failed" }
     [xml]$setup = [IO.File]::ReadAllText((Join-Path $directory '_setup.xml'))
+    $setupDllParm = $setup.SelectSingleNode('/wap-provisioningdoc/characteristic[@type="Install"]/parm[@name="SetupDLL"]')
+    if ($null -eq $setupDllParm -or $setupDllParm.GetAttribute('value') -cne '1') {
+        Fail "CAB _setup.xml missing SetupDLL=1"
+    }
+    $installDirParm = $setup.SelectSingleNode('/wap-provisioningdoc/characteristic[@type="Registry"]/characteristic[@type="HKLM\Software\Positron"]/parm[@name="InstallDir"]')
+    if ($null -eq $installDirParm -or $installDirParm.GetAttribute('value') -cne '%InstallDir%' -or
+        $installDirParm.GetAttribute('translation') -cne 'install') {
+        Fail "CAB HKLM\\Software\\Positron\\InstallDir must use %InstallDir% with translation=install"
+    }
+    $setup999 = @(Get-ChildItem -LiteralPath $directory -Filter "*.999" -File)
+    if ($setup999.Count -ne 1) {
+        Fail "Expected exactly 1 Setup DLL (.999) inside CAB (got $($setup999.Count))"
+    }
+    $setupInputPath = Join-Path $root 'positron_cab\bin\Release\positron_setup.dll'
+    if ((Get-Sha256Hex $setupInputPath) -cne (Get-Sha256Hex $setup999[0].FullName)) {
+        Fail "CAB Setup DLL (.999) does not match Release positron_setup.dll"
+    }
     $extension = $setup.SelectSingleNode('/wap-provisioningdoc/characteristic[@type="Registry"]/characteristic[@type="HKCR\.pxi"]/parm[@name=""]')
     $command = $setup.SelectSingleNode('/wap-provisioningdoc/characteristic[@type="Registry"]/characteristic[@type="HKCR\Positron.PXI\shell\open\command"]/parm[@name=""]')
     if ($null -eq $extension -or $extension.GetAttribute('value') -cne 'Positron.PXI' -or
@@ -123,9 +141,10 @@ function Assert-CabPayload([string]$cab, [string]$evidenceRoot) {
             $files[$name] = @($folder.GetAttribute('type'), (Join-Path $directory $source))
         }
     }
-    if ($files.Count -ne 25) { Fail "Expected exactly 25 CAB payload files (got $($files.Count))" }
+    if ($files.Count -ne 26) { Fail "Expected exactly 26 CAB payload files (got $($files.Count))" }
     $expected = @{
         'positron.exe' = @('%InstallDir%', 'positron_app\bin\Release\positron.exe')
+        'positron_setup.dll' = @('%InstallDir%', 'positron_cab\bin\Release\positron_setup.dll')
         'positron_accel_armv5te.dll' = @('%InstallDir%', 'positron_accel\bin\Release\positron_accel_armv5te.dll')
         'positron_accel_armv6.dll' = @('%InstallDir%', 'positron_accel\bin\Release\positron_accel_armv6.dll')
         'positron_accel_armv6_vfp.dll' = @('%InstallDir%', 'positron_accel\bin\Release\positron_accel_armv6_vfp.dll')
@@ -145,7 +164,7 @@ function Assert-CabPayload([string]$cab, [string]$evidenceRoot) {
             Fail "CAB payload does not match Release output: $name"
         }
     }
-    Write-Host "CAB payload verified: EXE, 11 public DLLs (incl. positron_media.dll), LGPLv2.1 license, and 4 ARM accel DLLs match Release outputs."
+    Write-Host "CAB payload verified: EXE, Setup DLL (.999 + payload), 11 public DLLs (incl. positron_media.dll), LGPLv2.1 license, and 4 ARM accel DLLs match Release outputs."
 }
 
 function Get-Sha256Hex([string]$path) {
@@ -186,6 +205,7 @@ function Assert-CabInputs {
         (Join-Path $root "assets\fonts\PositronSymbols.ttf"),
         (Join-Path $root "assets\fonts\PositronEmoji.ttf"),
         (Join-Path $root "positron_app\bin\Release\positron.exe"),
+        (Join-Path $root "positron_cab\bin\Release\positron_setup.dll"),
         (Join-Path $root "positron_tls\bin\Release\positron_tls.dll"),
         (Join-Path $root "positron_json\bin\Release\positron_json.dll"),
         (Join-Path $root "positron_db\bin\Release\positron_db.dll"),
@@ -439,7 +459,8 @@ $releaseNotes = @(
     '- 硬件 Back 键（非编辑文字时）：用于在方向键「焦点模式 / 四向滚动模式」间切换（不触发历史后退），快速连按 3 次退出程序；编辑文字时保留删字/取消行为。',
     '',
     '### 安装布局',
-    '- 应用与加速插件：`\Program Files\Positron\positron.exe`、`positron_accel_{armv5te,armv6,armv6_vfp,armv7}.dll`（许可证含 `COPYING.LGPLv2.1` 位于 `\Program Files\Positron\licenses`）',
+    '- 应用、Setup DLL 与加速插件：`%InstallDir%\positron.exe`、`positron_setup.dll`、`positron_accel_{armv5te,armv6,armv6_vfp,armv7}.dll`（默认 `\Program Files\Positron`，支持存储卡安装并自动同步 `HKLM\Software\Positron\InstallDir`；许可证含 `COPYING.LGPLv2.1` 位于 `%InstallDir%\licenses`）',
+    '- 原生安装钩子（`positron_setup.dll`）：安装/升级/卸载前自动优雅关闭运行中的 Positron 浏览器、独立应用与播放器实例；安装前预检 `\Windows` 与目标卷可用空间；安装后即时注册回退 TTF 字体免重启（卸载前先注销防锁死）；文件释放失败自动回滚防混版本；仅在手动交互式卸载时提示是否清理用户数据与已安装 PXI 应用（默认保留，覆盖升级不弹窗）。',
     '- 公共 DLL（11 个，含按需懒加载、常态 0 B Slot-0 开销的 `positron_media.dll`）：`\Windows\positron_*.dll`',
     '- 回退字体（3 个）：`\Windows\fonts\Positron*.ttf`',
     '- 快捷方式与关联：`\Windows\Start Menu\Programs\Positron.lnk` 及 `.pxi` 文件关联',

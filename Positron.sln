@@ -119,6 +119,7 @@ Project("{B900F1C2-3D47-4FEC-85B3-04AAF18C3634}") = "positron_cab", "positron_ca
 		{D4B7E3A1-8D10-4C1E-9A6B-0F2E3D4C5B6A} = {D4B7E3A1-8D10-4C1E-9A6B-0F2E3D4C5B6A}
 		{F2C4A1B3-6D7E-4F80-91A2-B3C4D5E6F708} = {F2C4A1B3-6D7E-4F80-91A2-B3C4D5E6F708}
 		{7E9A1B2C-3D4E-4F50-A617-8B9C0D1E2F55} = {7E9A1B2C-3D4E-4F50-A617-8B9C0D1E2F55}
+		{9A2C4E6F-81B3-4D57-A9E1-3C5B7D9F1024} = {9A2C4E6F-81B3-4D57-A9E1-3C5B7D9F1024}
 	EndProjectSection
 EndProject
 Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "positron_db_file_probe", "device_tools\db_file_probe\db_file_probe.vcproj", "{D8C04756-1F83-4A30-9C18-F6E7A49F3120}"
@@ -131,6 +132,8 @@ EndProject
 Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "positron_accel_armv5te", "positron_accel\armv5te\positron_accel_armv5te.vcproj", "{7E9A1B2C-3D4E-4F50-A617-8B9C0D1E2F55}"
 EndProject
 Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "positron_accel_x86", "positron_accel\x86\positron_accel_x86.vcproj", "{8F1B2C3D-4E5F-4061-B728-9C0D1E2F3A66}"
+EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "positron_setup", "positron_cab\setup_dll\positron_setup.vcproj", "{9A2C4E6F-81B3-4D57-A9E1-3C5B7D9F1024}"
 EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
@@ -349,6 +352,10 @@ Global
 		{8F1B2C3D-4E5F-4061-B728-9C0D1E2F3A66}.Debug|Win32.Build.0 = Debug|Win32
 		{8F1B2C3D-4E5F-4061-B728-9C0D1E2F3A66}.Release|Win32.ActiveCfg = Release|Win32
 		{8F1B2C3D-4E5F-4061-B728-9C0D1E2F3A66}.Release|Win32.Build.0 = Release|Win32
+		{9A2C4E6F-81B3-4D57-A9E1-3C5B7D9F1024}.Debug|Windows Mobile 6 Professional SDK (ARMV4I).ActiveCfg = Debug|Windows Mobile 6 Professional SDK (ARMV4I)
+		{9A2C4E6F-81B3-4D57-A9E1-3C5B7D9F1024}.Debug|Windows Mobile 6 Professional SDK (ARMV4I).Build.0 = Debug|Windows Mobile 6 Professional SDK (ARMV4I)
+		{9A2C4E6F-81B3-4D57-A9E1-3C5B7D9F1024}.Release|Windows Mobile 6 Professional SDK (ARMV4I).ActiveCfg = Release|Windows Mobile 6 Professional SDK (ARMV4I)
+		{9A2C4E6F-81B3-4D57-A9E1-3C5B7D9F1024}.Release|Windows Mobile 6 Professional SDK (ARMV4I).Build.0 = Release|Windows Mobile 6 Professional SDK (ARMV4I)
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

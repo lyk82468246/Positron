@@ -252,6 +252,12 @@
         "OwnerKey" = "8:_UNDEFINED"
         "MsmSig" = "8:_UNDEFINED"
         }
+        "Entry"
+        {
+        "MsmKey" = "8:_POSITRON_SETUP_DLL"
+        "OwnerKey" = "8:_UNDEFINED"
+        "MsmSig" = "8:_UNDEFINED"
+        }
     }
     "Configurations"
     {
@@ -568,7 +574,7 @@
         "OSVersionMax" = "8:6.99"
         "NoUninstall" = "11:FALSE"
         "Compress" = "11:TRUE"
-        "CESetupDLL" = "8:"
+        "CESetupDLL" = "8:_POSITRON_SETUP_DLL"
         }
         "ProjectOutput"
         {
@@ -909,6 +915,32 @@
                 {
                 }
             }
+            "{605BE39E-5046-48BD-AEC0-63C3A46626D5}:_POSITRON_SETUP_DLL"
+            {
+            "SourcePath" = "8:bin\\Release\\positron_setup.dll"
+            "TargetName" = "8:positron_setup.dll"
+            "Tag" = "8:"
+            "Folder" = "8:_B699A17CEB3C49F4954EB8EB97D4BE77"
+            "Condition" = "8:"
+            "Vital" = "11:TRUE"
+            "ReadOnly" = "11:FALSE"
+            "Hidden" = "11:FALSE"
+            "System" = "11:FALSE"
+            "Permanent" = "11:FALSE"
+            "SharedLegacy" = "11:FALSE"
+            "Register" = "3:0"
+            "Exclude" = "11:FALSE"
+            "IsDependency" = "11:FALSE"
+            "IsolateTo" = "8:"
+            "ProjectOutputGroupRegister" = "3:0"
+            "OutputConfiguration" = "8:"
+            "OutputGroupCanonicalName" = "8:Built"
+            "OutputProjectGuid" = "8:{9A2C4E6F-81B3-4D57-A9E1-3C5B7D9F1024}"
+            "ShowKeyOutput" = "11:TRUE"
+                "ExcludeFilters"
+                {
+                }
+            }
         }
         "Registry"
         {
@@ -952,7 +984,7 @@
                             "{C3684F64-58E2-4092-8E3C-D7483080DE5A}:_POSITRON_REGISTRY_INSTALL_DIR"
                             {
                             "Name" = "8:InstallDir"
-                            "Value" = "8:\\Program Files\\Positron"
+                            "Value" = "8:%InstallDir%"
                             "ValueType" = "3:1"
                             }
                                 }
