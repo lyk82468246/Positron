@@ -267,6 +267,7 @@ if ($Platform -eq "Armv4i") {
 
 $assetSpecs = @(
     @{ Relative = "third_party\miniz\LICENSE"; Archive = "licenses\miniz-LICENSE.txt" },
+    @{ Relative = "third_party\ffmpeg-3.4.14\COPYING.LGPLv2.1"; Archive = "licenses\COPYING.LGPLv2.1" },
     @{ Relative = "assets\fonts\PositronSymbolsBasic.ttf"; Archive = "fonts\PositronSymbolsBasic.ttf" },
     @{ Relative = "assets\fonts\PositronSymbols.ttf"; Archive = "fonts\PositronSymbols.ttf" },
     @{ Relative = "assets\fonts\PositronEmoji.ttf"; Archive = "fonts\PositronEmoji.ttf" },

@@ -68,12 +68,13 @@ function Assert-InfFile([string]$infPath, [string]$version, [string]$buildDate) 
     foreach ($name in @(
         "positron_tls\.dll", "positron_json\.dll", "positron_db\.dll", "positron_http\.dll",
         "positron_archive\.dll", "positron_runtime\.dll",
-        "positron_core\.dll", "positron_image\.dll", "positron_script\.dll",
+        "positron_core\.dll", "positron_image\.dll", "positron_media\.dll",
+        "positron_script\.dll",
         "positron_browser\.dll", "positron_accel_armv5te\.dll",
         "positron_accel_armv6\.dll", "positron_accel_armv7\.dll",
         "PositronSymbolsBasic\.ttf",
         "PositronSymbols\.ttf", "PositronEmoji\.ttf", "LICENSE",
-        "THIRD_PARTY\.md", "OFL-NotoSymbols\.txt", "OFL-NotoSymbols2\.txt",
+        "THIRD_PARTY\.md", "COPYING\.LGPLv2\.1", "OFL-NotoSymbols\.txt", "OFL-NotoSymbols2\.txt",
         "OFL-NotoEmoji\.txt"
     )) {
         Assert-InfContains $text $name $name
@@ -88,7 +89,7 @@ function Assert-InfFile([string]$infPath, [string]$version, [string]$buildDate) 
     Assert-InfContains $text "Channel.*nightly-cab" "Channel=nightly-cab"
     Assert-InfContains $text "InstallDir.*Program Files\\Positron" "InstallDir"
 
-    foreach ($forbidden in @("test_host", "positron_media\.dll", "fixtures", "\.pdb", "\.lib")) {
+    foreach ($forbidden in @("test_host", "fixtures", "\.pdb", "\.lib")) {
         if ([regex]::IsMatch($text, $forbidden, [Text.RegularExpressions.RegexOptions]::IgnoreCase)) {
             Fail "CAB INF 包含禁止内容：$forbidden"
         }
@@ -122,14 +123,15 @@ function Assert-CabPayload([string]$cab, [string]$evidenceRoot) {
             $files[$name] = @($folder.GetAttribute('type'), (Join-Path $directory $source))
         }
     }
-    if ($files.Count -ne 22) { Fail "Expected exactly 22 CAB payload files (got $($files.Count))" }
+    if ($files.Count -ne 24) { Fail "Expected exactly 24 CAB payload files (got $($files.Count))" }
     $expected = @{
         'positron.exe' = @('%InstallDir%', 'positron_app\bin\Release\positron.exe')
         'positron_accel_armv5te.dll' = @('%InstallDir%', 'positron_accel\bin\Release\positron_accel_armv5te.dll')
         'positron_accel_armv6.dll' = @('%InstallDir%', 'positron_accel\bin\Release\positron_accel_armv6.dll')
         'positron_accel_armv7.dll' = @('%InstallDir%', 'positron_accel\bin\Release\positron_accel_armv7.dll')
+        'COPYING.LGPLv2.1' = @('%InstallDir%\licenses', 'third_party\ffmpeg-3.4.14\COPYING.LGPLv2.1')
     }
-    foreach ($component in @('archive','runtime','browser','core','db','http','image','json','script','tls')) {
+    foreach ($component in @('archive','runtime','browser','core','db','http','image','json','media','script','tls')) {
         $name = 'positron_' + $component
         $expected[$name + '.dll'] = @('%CE2%', ($name + '\bin\Release\' + $name + '.dll'))
     }
@@ -142,7 +144,7 @@ function Assert-CabPayload([string]$cab, [string]$evidenceRoot) {
             Fail "CAB payload does not match Release output: $name"
         }
     }
-    Write-Host "CAB payload verified: EXE, 10 public DLLs, and 3 ARM accel DLLs match Release outputs."
+    Write-Host "CAB payload verified: EXE, 11 public DLLs (incl. positron_media.dll), LGPLv2.1 license, and 3 ARM accel DLLs match Release outputs."
 }
 
 function Get-Sha256Hex([string]$path) {
@@ -175,6 +177,7 @@ function Assert-CabInputs {
     $required = @(
         (Join-Path $root "LICENSE"),
         (Join-Path $root "THIRD_PARTY.md"),
+        (Join-Path $root "third_party\ffmpeg-3.4.14\COPYING.LGPLv2.1"),
         (Join-Path $cabSource "OFL-NotoSymbols.txt"),
         (Join-Path $cabSource "OFL-NotoSymbols2.txt"),
         (Join-Path $cabSource "OFL-NotoEmoji.txt"),
@@ -190,6 +193,7 @@ function Assert-CabInputs {
         (Join-Path $root "positron_http\bin\Release\positron_http.dll"),
         (Join-Path $root "positron_core\bin\Release\positron_core.dll"),
         (Join-Path $root "positron_image\bin\Release\positron_image.dll"),
+        (Join-Path $root "positron_media\bin\Release\positron_media.dll"),
         (Join-Path $root "positron_script\bin\Release\positron_script.dll"),
         (Join-Path $root "positron_browser\bin\Release\positron_browser.dll"),
         (Join-Path $root "positron_accel\bin\Release\positron_accel_armv5te.dll"),
@@ -385,7 +389,7 @@ if (Test-Path -LiteralPath $expand) {
     if ($LASTEXITCODE -ne 0) {
         Fail "expand.exe 无法读取 CAB 内容"
     }
-    foreach ($forbidden in @("test_host", "positron_media\.dll", "fixtures", "\.pdb", "\.lib")) {
+    foreach ($forbidden in @("test_host", "fixtures", "\.pdb", "\.lib")) {
         if ([regex]::IsMatch(($listing -join [Environment]::NewLine), $forbidden, [Text.RegularExpressions.RegexOptions]::IgnoreCase)) {
             Fail "CAB 内容包含禁止文件：$forbidden"
         }
@@ -433,13 +437,14 @@ $releaseNotes = @(
     '- 硬件 Back 键（非编辑文字时）：用于在方向键「焦点模式 / 四向滚动模式」间切换（不触发历史后退），快速连按 3 次退出程序；编辑文字时保留删字/取消行为。',
     '',
     '### 安装布局',
-    '- 应用与加速插件：`\Program Files\Positron\positron.exe`、`positron_accel_{armv5te,armv6,armv7}.dll`（许可证位于 `\Program Files\Positron\licenses`）',
-    '- 公共 DLL（10 个）：`\Windows\positron_*.dll`',
+    '- 应用与加速插件：`\Program Files\Positron\positron.exe`、`positron_accel_{armv5te,armv6,armv7}.dll`（许可证含 `COPYING.LGPLv2.1` 位于 `\Program Files\Positron\licenses`）',
+    '- 公共 DLL（11 个，含按需懒加载、常态 0 B Slot-0 开销的 `positron_media.dll`）：`\Windows\positron_*.dll`',
     '- 回退字体（3 个）：`\Windows\fonts\Positron*.ttf`',
     '- 快捷方式与关联：`\Windows\Start Menu\Programs\Positron.lnk` 及 `.pxi` 文件关联',
     '',
     '### 边界与配套包',
-    '- CAB 不包含 `positron_media.dll`、`test_host.exe`、fixtures、PDB、LIB 或源码。如需包含 Media 与 `test_host.exe` 的 ARMV4I 绿色 ZIP，或桌面 Windows 便携版（`positron-nightly-win32-x86.zip`），请见 `nightly` 预发布通道。',
+    '- 音视频软解基于 FFmpeg 3.4.14 LGPLv2.1-or-later 子集（`CONFIG_GPL=0`、`CONFIG_NONFREE=0`、无编码器）及 P4 ARMv6/ARMv7 NEON 汇编加速，支持本地/HTTP Range 媒体直链、`--play`、Runtime v4 `media.playback` 与有界 HTML5 `<audio>`/`<video>`；H.264/MPEG-4/AAC 专利条款由分发方按适用法域自行评估。',
+    '- CAB 不包含 `test_host.exe`、fixtures、PDB、LIB 或源码。如需包含 `test_host.exe` 的 ARMV4I 绿色 ZIP，或桌面 Windows 便携版（`positron-nightly-win32-x86.zip`），请见 `nightly` 预发布通道。',
     '- 安装、升级和卸载仍需在干净的 WM6 ARMV4I 设备上完成验收，WM5 / 纯 CE 5.0 实体交互按人工矩阵复核。'
 ) -join [Environment]::NewLine
 

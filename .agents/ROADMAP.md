@@ -241,15 +241,11 @@ Browser 的默认页面 JS 预算维持 `1.5 MiB`，应用级/上限已借 `0x42
 
 #### Media. 完整音视频接入路线（Stage M0–M5）
 
-**状态：短媒体解码与旧内存调度基线保持（见 [能力矩阵](../docs/CAPABILITIES.md)）；Stage M0–M4C（Media ABI 1.6、P4 FFmpeg ARMv6/ARMv7 `d0–d15` NEON 汇编、`positron_http` Range/206、`app_media_source`、`positron.exe` 懒加载 `positron_media.dll` + 内置播放器、Runtime API v4 `media.playback` + `app_runtime_media` + SDK v4、有界 HTML5 `<audio>`/`<video>` Core/Browser/`app_page_media`、`TEST 1403–1408`）已过 Win32 62/62、CeGCC 双反汇编门与 ARMV4I 构建/PE 门，待 ARMV4I 设备门。**
+**状态：短媒体解码与旧调度基线保持（见 [能力矩阵](../docs/CAPABILITIES.md)）；Stage M0–M5 已全部通过本地验证（Win32 62/62、CeGCC 双反汇编、ARMV4I 15+3 PE、VS2008 统一 CAB 24 文件 SHA-256 与 `positron.exe` 零静态 `positron_media.dll` 导入），待连机完成真机设备门。**
 
-分阶段纵切（软解 + P4 多 ISA 加速 + 通用 WaveOut 统一基线，不以 DirectShow source filter 为阻塞前置）：
-
-- **Stage M0–M4C（已本地实现，待 ARMV4I 设备门）**：M0–M2.5 落地 Media ABI 1.6（流式 AVIO/512 KiB/非零 seek/`WOULD_BLOCK`、4 槽 WaveOut S16LE 硬件主时钟与软件音量/静音、P4 `yuv420_to_rgb565` + `pm_convert_video_rgb565` + `SYNC_AV` 音频主时钟分级丢帧、P4 `PositronAccelMediaDsp` 挂载 FFmpeg 3.4 ARMv6 整数与 ARMv7 仅 `d0–d15` NEON H.264/AAC 核）；M3 落地 `positron_http` Range/206（`PHttp_StreamCreateRangeGet`/`ParseRangeHeaders`/`StreamGetRangeInfo`、`TEST 1406`）与 `app_media_source`（本地/256 KiB 滑动窗/8 MiB `GetDiskFreeSpaceExW`/P3A `SystemIdleTimerReset`）；M4A 落地 `app_media_loader`（按需 `LoadLibraryW("positron_media.dll")`、常态 0 B Slot-0 开销）与 `app_media_player`（双缓冲 RGB565 DIB + 独立解码泵线程 + `--play`/直链/本地媒体）；M4B 落地 Runtime API v4（`PRUNTIME_API_VERSION_4`、`PRUNTIME_PERMISSION_MEDIA` `"media.playback"`、`TEST 1408`）、`app_runtime_media`（双槽有界音频桥，同 ID 包资源或 `network.http` 许可远端流）与 `positron-sdk-v4.js`；M4C 落地有界 HTML5 `<audio>`/`<video>`（Core replaced-box/UA CSS/`PCore_MediaElement*` 硬顶 8 项、Browser `PBrowser_ScriptSessionRegisterMediaCallbacks`/`DispatchMediaEvent` 仅含媒体页占用 1 个 native 槽、EXE `app_page_media` 全进程 1 视频 + 2 音频，`TEST 1407`）。
-- **Stage M5（下一步）**：CAB 打包策略定型、FFmpeg LGPLv2.1/专利合规审计与真机验收。
-
-- **Owner & 边界：** `positron_media` 拥有解码/流式 AVIO/WaveOut/同步/RGB565；`positron_http` 拥有 Range/206；`core`/`browser`/`runtime` 拥有排版/DOM/PXI 权限；宿主只拥有线程/调度/窗口/防休眠。软解视频限 640×480、8-bit 4:2:0 渐进，不含 AV1/HEVC/VP9/编码/DRM/字幕。
-- **门：** `test_c89ize.py`、`audit_repo.py`、Win32/ARMV4I 构建、PE `5.00` 门、`TEST 1403–1408` 设备门与 PA690/H-21 真机验收。
+- **已本地落地（M0–M5）**：M0–M2.5 落地 Media ABI 1.6（流式 AVIO/512 KiB/非零 seek、4 槽 WaveOut S16LE 主时钟与音量静音、P4 `yuv420_to_rgb565` + `SYNC_AV` 分级丢帧、P4 `PositronAccelMediaDsp` FFmpeg ARMv6 + ARMv7 仅 `d0–d15` NEON）；M3 落地 `positron_http` Range/206（`TEST 1406`）与 `app_media_source`（滑动窗/8 MiB 空间守卫/`SystemIdleTimerReset`）；M4A–M4C 落地 `positron.exe` 懒加载播放器（`--play`/直链/本地）、Runtime API v4 `media.playback` + SDK v4（`TEST 1408`）与有界 HTML5 `<audio>`/`<video>`（Core 8 项/Browser 1 槽/EXE 1 视频+2 音频，`TEST 1407`）；M5 完成 FFmpeg 255 C + 3 ARMv6 `.S` LGPLv2.1-or-later 审计（`CONFIG_GPL=0`/`CONFIG_NONFREE=0`/更新 `THIRD_PARTY.md` 与专利声明）并将 `positron_media.dll`（`%CE2%`）+ `COPYING.LGPLv2.1` 纳入统一 CAB 与 nightly ZIP。
+- **Owner & 边界：** `positron_media`/`positron_http`/`core`/`browser`/`runtime` 各自拥有对应公共语义，宿主只拥有线程/窗口/防休眠；软解限 640×480、8-bit 4:2:0 渐进，不含 AV1/HEVC/VP9/编码/DRM/字幕。
+- **待运行真机门：** PA690（ARMv7 NEON）与 H-21（ARMv6 无 VFP）实机跑 `TEST 1397` 与 `TEST 1403–1408`，并人工验证真实本地/HTTP Range 音视频回放、WaveOut/音量/防休眠、PXI v4 音频、HTML5 媒体页及统一 CAB 安装升级卸载。
 
 #### DB. REST fixture 与宿主同步 worker 集成
 
