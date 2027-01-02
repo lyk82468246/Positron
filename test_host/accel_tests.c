@@ -1216,11 +1216,13 @@ static int verify_vtable_bit_exact(const PositronAccelVTable *vt,
                 r[1] = (z1 + z2) >> 6;
                 r[2] = (z1 - z2) >> 6;
                 r[3] = (z0 - z3) >> 6;
+                /* FFmpeg h264idct_template.c stores coefficients transposed, so
+                 * pass 2 writes column i across rows j=0..3: dst[j*stride + i]. */
                 for (j = 0; j < 4; ++j) {
-                    int v = (int) dst_ref[i * 8 + j] + r[j];
+                    int v = (int) dst_ref[j * 8 + i] + r[j];
                     if (v < 0) v = 0;
                     else if (v > 255) v = 255;
-                    dst_ref[i * 8 + j] = (unsigned char) v;
+                    dst_ref[j * 8 + i] = (unsigned char) v;
                 }
             }
             md->h264_idct_add(dst_opt, blk_opt, 8);

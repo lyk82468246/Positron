@@ -196,12 +196,12 @@ static int test1314_color_close(COLORREF actual, COLORREF expected)
             abs((int) GetBValue(actual) - (int) GetBValue(expected)) <= 16;
 }
 
-static int test1314_premul_color(COLORREF actual, COLORREF expected)
+static int test1314_premul_color(COLORREF actual, COLORREF expected, int tol)
 {
     return actual != CLR_INVALID &&
-            abs((int) GetRValue(actual) - (int) GetRValue(expected)) <= 2 &&
-            abs((int) GetGValue(actual) - (int) GetGValue(expected)) <= 2 &&
-            abs((int) GetBValue(actual) - (int) GetBValue(expected)) <= 2;
+            abs((int) GetRValue(actual) - (int) GetRValue(expected)) <= tol &&
+            abs((int) GetGValue(actual) - (int) GetGValue(expected)) <= tol &&
+            abs((int) GetBValue(actual) - (int) GetBValue(expected)) <= tol;
 }
 
 static BOOL test1314_premul_render(HDC dc)
@@ -225,6 +225,7 @@ static BOOL test1314_premul_render(HDC dc)
     RECT rect;
     int bg;
     int bias;
+    int tol = GetDeviceCaps(dc, BITSPIXEL) <= 16 ? 8 : 2;
     BOOL ok = TRUE;
 
     if (PImage_CreateSvgFromMemory(SVG, (int) sizeof(SVG) - 1,
@@ -238,13 +239,13 @@ static BOOL test1314_premul_render(HDC dc)
         FillRect(dc, &rect, (HBRUSH) GetStockObject(bg ? WHITE_BRUSH : BLACK_BRUSH));
         bias = bg ? 128 : 0;
         if (PImage_DrawSvg(svg, dc, 0, 0, 64, 32) != PIMAGE_OK ||
-                !test1314_premul_color(GetPixel(dc, 4, 4), RGB(200, 100, 50)) ||
+                !test1314_premul_color(GetPixel(dc, 4, 4), RGB(200, 100, 50), tol) ||
                 !test1314_premul_color(GetPixel(dc, 12, 4),
-                        RGB(99 + bias, 49 + bias, 24 + bias)) ||
+                        RGB(99 + bias, 49 + bias, 24 + bias), tol) ||
                 !test1314_premul_color(GetPixel(dc, 28, 4),
-                        RGB(49 + bias, bias, 49 + bias)) ||
+                        RGB(49 + bias, bias, 49 + bias), tol) ||
                 !test1314_premul_color(GetPixel(dc, 44, 4),
-                        RGB(bias, 99 + bias, bias)) ||
+                        RGB(bias, 99 + bias, bias), tol) ||
                 GetPixel(dc, 0, 0) != (bg ? RGB(255, 255, 255) : RGB(0, 0, 0)) ||
                 GetPixel(dc, 4, 28) != (bg ? RGB(255, 255, 255) : RGB(0, 0, 0))) {
             ok = FALSE;
