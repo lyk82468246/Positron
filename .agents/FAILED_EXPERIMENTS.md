@@ -13,6 +13,18 @@
 
 ## 失败与暂挂
 
+### P4 加速插件跨 DLL 无引用计数复用与 VFP11 非 RunFast 陷阱 — 已替代，禁止恢复
+
+问题一（EC T820 `TEST 1405` `0xC0000005`）：`compat/positron_accel_loader.c` 静态编入多个产品 DLL，早期通过 `GetModuleHandleW` 复用常驻插件时设 `owns_mod = 0` 且未递增模块引用计数。当宿主调用 `PositronAccel_SelectMode(NONE)` 触发 `FreeLibrary`（引用计数 1→0 卸载代码段）后，`positron_media.dll` 仍持有已卸载 DLL 的 vtable/FFmpeg DSP 函数指针，下一次调用即崩溃。
+
+问题二（EC T820 S3C6410 `TEST 1397` 静默终止）：ARM11 VFP11 在 WinCE 默认非 RunFast 模式下对 `NaN`/次正规数执行 `vcmp`/`vcmpe` 会向内核触发支持码回弹异常，而漏报 VFP 的 WM6.1 OEM ROM 未挂载相应支持码处理；加之 CeGCC DLL 无 `.pdata`，2 层以上深栈异常会绕过调用方 `__try / __except` 直接杀进程。
+
+处置：
+1. `accel_pin_resident_module()` 对 `GetModuleHandleW` 命中的常驻插件再做一次 `LoadLibraryW` 钉住独立引用计数（零额外 Slot-0、零磁盘 I/O），并导出 `PositronAccel_IsProcessDisabled()` 跨 DLL 遵守 `--accel=off`；
+2. `positron_accel_armv6_vfp.dll` 所有 VFP11 入口保存 `FPSCR`、开启 RunFast（`DN=1, FZ=1 = 0x03000000`）并在返回前恢复，`pcm_fltp_to_s16le` 先用整型位操作筛选 `NaN`/`±Inf`/次正规数/`|x|>=1.0f`，`self_test()` 实测覆盖 `qNaN`、最小次正规数及 4/8 字节对齐。
+
+决定：禁止恢复不递增 `LoadLibraryW` 引用计数的跨 DLL 常驻复用路径；禁止移除 ARM11 VFP11 入口的 `RunFast` 保护或整型位预筛。
+
 ### next787 首轮设备门：Browser bootstrap 触及旧 heap ceiling — 已替代
 
 问题：`20260911-191458-next787-relative-text-list-retry` 及后续压缩 probe 在

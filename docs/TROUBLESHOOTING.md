@@ -7,7 +7,7 @@
 1. 查看当前 Git 分支、未提交 diff 和候选目录。
 2. 确认使用 `scripts\build.bat` 或 `scripts\stage.bat` 的正式配置。
 3. 确认旧 `test_host.exe` 已真正退出，而不是 Smart Minimize。
-4. 完整 stage 或 nightly ZIP 应有十一个同次构建的公共 DLL。产品 CAB 使用十个同配置 DLL，排除 Media。
+4. 完整 stage、nightly ZIP 与统一产品 CAB 均包含十一个同次构建的公共 DLL（含按需懒加载的 `positron_media.dll`）与四枚可选 ARM 加速插件 DLL。
 5. 读取完整 `test_host.log`，不要只依赖弹窗、提示音或截图。
 6. 记录设备 screen、DPI、方向、系统时间和操作步骤。
 
@@ -24,6 +24,10 @@ Windows CE 可能在系统范围继续复用已加载 DLL。只替换一个文�
 - 大量类型或语法错误从某个 NetSurf 文件开始：先检查缺少的前置头和 C99 声明位置，不要逐条修复后续连锁错误。
 - unresolved external：核对 vcproj 是否包含对应转换后源文件、静态库和 WinCE shim。
 - 中间块声明或 C99 初始化：修改对应移植脚本并运行 `python scripts\test_c89ize.py`。
+- Win32 Debug 增量链接报 `LNK1000: Internal error during IncrBuildImage`：删除对应目标目录过期的 `.ilk` 文件后重试增量构建即可。
+- 并行构建 `Positron.sln` 时 `positron_cab` 报某个刚在链接的 DLL“无法找到”：待 DLL 链接完成后重新执行一次增量构建即可。
+- CeGCC 加速插件 `objdump` 反汇编审计误报 `d16–d31`：PE/COFF 无 ELF `$a`/`$d` 映射符号，ARMv6 下 `.text` 文字池中的 32 位常量（如 SHA-256 末尾字 `0xF20015AD`）会被反汇编为假 NEON 指令；应将自检常量数组保持在 `.rdata`（通过 `const volatile` 读取），不得放宽审计正则。
+- 桌面 Win32 回环 TLS 测试报 `PTls_ServerListen failed`：先检查 `netsh interface ipv4 show excludedportrange protocol=tcp`，Windows Hyper-V 常保留 100 端口连续段，回环测试端口试探必须跨段步进。
 
 不要用现代桌面编译器“证明”VS2008 工程可以工作；目标编译器本身就是兼容性边界。
 
@@ -189,6 +193,14 @@ scripts\debug_capture.bat -PullOnly -RemoteRoot "\Storage Card\Temp\Positron-dev
 如果 Release 宿主只记录了 INI 选择而尚未执行任何测试，也要检查 `run_configured_tests` 的正式 ARM 反汇编。VS2008 `/O2` 可能把不同 fixture 内联到分发器，使其入口栈帧超过宿主的 64 KiB 栈；此时选一个小测试也无法避开。分发器单独关闭优化以隔离 fixture 栈帧，测试函数与 DLL 仍按正式 Release 配置优化；不能通过提高全局栈预算掩盖该问题。零字节日志还需独立检查加载、目录与二进制身份，不能自动归为同一栈问题。
 
 设备门在启动前记录 `\Windows\System\DumpFiles` 的 `.kdmp` 清单，完整日志回收后等待短暂的转储落盘窗口，再比较路径、大小和修改时间。新增或变化的转储令 `crash_check=NEW_DUMPS`，检查失败为 `UNAVAILABLE`；两者都阻止 PASS、保留当前部署，并尽力回收新转储。结果中的 `new_crash_dump_count=0` 仅表示观察窗口内没有新增转储，不能保证未启用错误报告的设备无崩溃，也不能代替用户报告的真实异常。
+
+### 加速插件静默崩溃或绕过 `__try / __except`
+
+CeGCC 编译的加速插件 DLL 没有 WinCE ARM `.pdata` 异常展开表。如果在插件内部 2 层以上函数栈帧发生异常（例如：ARM11 VFP11 未开启 `FPSCR RunFast` 时遇到 `NaN`/次正规数触发内核支持码回弹，或另一 DLL `FreeLibrary` 卸载了未钉住引用计数的常驻插件），WinCE 无法展开回调用方的 `__try / __except`，进程会直接静默退出且不会写出 `TESTBENCH FAIL`。排查这类问题时：
+
+1. 先用 `positron.exe --headless --accel=<mode> --dump-metrics=<out> positron://about#system` 验证插件加载与 `self_test`（单层栈帧可被加载器 SEH 捕获并报告 `SEH_*` 偏移）；
+2. 确认所有 VFP11 入口已保存/开启 `RunFast (DN=1, FZ=1)` 并恢复 `FPSCR`，以及 `positron_accel_loader.c` 对常驻模块已通过 `LoadLibraryW` 独立钉住引用计数；
+3. 核对单测是否在高 DPI 设备（如 192 DPI）上漏设 `PCore_SetDeviceViewport(480, 640, 96)`。
 
 ## 网络和证书
 

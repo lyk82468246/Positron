@@ -14,11 +14,8 @@
 
 ## Media
 
-- `positron_media.dll` 输入上限 16 MiB；FFmpeg ARMV4I 集合及 I420/S16LE、640x480、双声道和
-  fail-closed 边界见 [`docs/CAPABILITIES.md`](../docs/CAPABILITIES.md)。
-- DirectShow 只有 graph 创建探测，缺少 callback source/full graph/native video renderer。WAV PCM
-  WaveOut，Native 非 PCM fail closed，`AUTO` 可回退软解；AV1/HEVC/VP9、软编码、DRM、
-  字幕等也不保证
+- `positron_media.dll` 默认内存模式输入上限 16 MiB；ABI 1.4+ `PMEDIA_OPEN_STREAMING_IO` 已解除整文件拷贝上限（32 KiB AVIO + 64 KiB 滑窗、单压缩包 512 KiB）；FFmpeg ARMV4I 集合及 I420/RGB565/S16LE、640x480、双声道与 fail-closed 边界见 [`docs/CAPABILITIES.md`](../docs/CAPABILITIES.md)。
+- DirectShow 只有 graph 创建探测，缺少 callback source/full graph/native video renderer；通用软解播放已通过 ABI 1.5 `PMEDIA_OPEN_AUDIO_WAVEOUT` 接入 4 槽 `WAVEHDR` 硬件主时钟，`PMEDIA_BACKEND_NATIVE` 非 PCM 仍 fail closed（`AUTO` 可回退软解）；不含 AV1/HEVC/VP9、软编码、DRM、字幕或直播协议；ARMv7 NEON 实机门与真机听感/视频/CAB 安装升级仍待验收。
 
 ## TLS 与 HTTP
 
@@ -30,7 +27,7 @@
 - HTTP 完整正文已有 gzip/Keep-Alive 与显式 Cookie jar；HTTP/2/3、缓存、Cookie 持久化、完整公共后缀数据及 EXE 会话接线待完成。流式入口不消费 jar；旧 Browser Cookie 仅内存。
 - URL reference resolver 是保守的 HTTP(S) 子集，不是完整 WHATWG URL 实现；userinfo、IPv6、非 HTTP(S) scheme 和异常 authority 会 fail closed。
 - 真实网络测试仍受设备时钟、DNS、TLS、代理和外部站点变化影响，离线契约不能替代网络哨兵。
-- 流式请求（`StreamGet` 及 `PHttp_StreamCreateRequest` 六方法/256 KiB 正文/300 s 超时）仅直连 IPv4 TCP/TLS、identity Content-Encoding 和有界 ASCII/UTF-8 headers；无 WinInet 代理/cache、Range、压缩或完整文件名编码解释。完整正文上限 4 MiB（≥64 KiB 走 `0x42000000+` 池），stream 1 GiB；EXE 预算见应用数据设计。
+- 流式请求（`StreamGet`、`PHttp_StreamCreateRangeGet` 单区间 `206` 及 `PHttp_StreamCreateRequest` 六方法/256 KiB 正文/300 s 超时）仅直连 IPv4 TCP/TLS、identity Content-Encoding 和有界 ASCII/UTF-8 headers；无 WinInet 代理/cache、多区间 Range、压缩或完整文件名编码解释。完整正文上限 4 MiB（≥64 KiB 走 `0x42000000+` 池），stream 1 GiB；EXE 预算见应用数据设计。
 - 新 transport 的取消/期限控制非阻塞 I/O 等待，不实时抢占 TLS crypto 或宿主 callback。
   同步 OS DNS 被最多四个复制数据 job 隔离，取消可返回但 OS job 不保证已结束；饱和返回
   LIMIT。四项长期挂起/saturation、真实慢 DNS 与低资源峰值仍需专门门，不能从一次取消
