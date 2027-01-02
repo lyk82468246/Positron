@@ -129,7 +129,7 @@ if ! printf '%s\n' "$DIS_V6" | grep -Eqi '\bsmlsd\b'; then
     exit 3
 fi
 DIS_V6VFP="$("$OBJDUMP" -d "$OBJ_V6VFP_C" "$OBJ_FF_IDCT" "$OBJ_FF_IDCTDSP" "$OBJ_FF_MPA" "$OBJ_FF_VFP" | awk -F'\t' 'NF>=3 { print $3 "\t" $4 }' | grep -v '<UNPREDICTABLE>')"
-if printf '%s\n' "$DIS_V6VFP" | grep -Eqi '\b(d1[6-9]|d2[0-9]|d3[01]|q[89]|q1[0-5]|setend|rbit|vqshrun|vrshrn|vst2|vld1|vst1)\b'; then
+if printf '%s\n' "$DIS_V6VFP" | grep -Evi '^\s*b(l|lx|eq|ne|cs|hs|cc|lo|mi|pl|vs|vc|hi|ls|ge|lt|gt|le)?\s' | grep -Eqi '\b(d1[6-9]|d2[0-9]|d3[01]|q[89]|q1[0-5]|setend|rbit|vqshrun|vrshrn|vst2|vld1|vst1)\b'; then
     echo "ERROR: FORBIDDEN d16-d31 / q8-q15 / setend / rbit / NEON usage detected in ARMv6+VFP objects!" >&2
     exit 3
 fi
@@ -142,7 +142,7 @@ if ! printf '%s\n' "$DIS_V6VFP" | grep -Eqi '\b(fmrx|vmrs)\b'; then
     exit 3
 fi
 DIS_V7="$("$OBJDUMP" -d "$OBJ_V7_C" "$OBJ_V7_ASM" "$OBJ_V7_FF_NEON" "$OBJ_FF_IDCT" "$OBJ_FF_IDCTDSP" "$OBJ_FF_MPA" | awk -F'\t' 'NF>=3 { print $3 "\t" $4 }' | grep -v '<UNPREDICTABLE>')"
-if printf '%s\n' "$DIS_V7" | grep -Eqi '\b(d1[6-9]|d2[0-9]|d3[01]|q[89]|q1[0-5]|setend)\b'; then
+if printf '%s\n' "$DIS_V7" | grep -Evi '^\s*b(l|lx|eq|ne|cs|hs|cc|lo|mi|pl|vs|vc|hi|ls|ge|lt|gt|le)?\s' | grep -Eqi '\b(d1[6-9]|d2[0-9]|d3[01]|q[89]|q1[0-5]|setend)\b'; then
     echo "ERROR: FORBIDDEN d16-d31 / q8-q15 / setend usage detected in ARMv7 objects!" >&2
     exit 3
 fi

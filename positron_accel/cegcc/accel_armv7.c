@@ -294,6 +294,7 @@ int positron_accel_query(PositronAccelPluginInfo *out_info)
         return 0;
     }
     g_v7_media_dsp.struct_size               = (unsigned int) sizeof(PositronAccelMediaDsp);
+    g_v7_media_dsp.flags                     = 0U;
     g_v7_media_dsp.simple_idct               = ff_simple_idct_armv6;
     g_v7_media_dsp.simple_idct_put           = ff_simple_idct_put_armv6;
     g_v7_media_dsp.simple_idct_add           = ff_simple_idct_add_armv6;

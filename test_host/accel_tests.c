@@ -36,6 +36,157 @@ static void accel_set_err(const char *msg)
 
 /* ---------------- Independent scalar reference kernels ---------------- */
 
+/* Integer-basis oracle for the FFmpeg 8-bit simple IDCT. Unsigned sums model
+ * ARM's 32-bit wrap; the row stores model short truncation. No product code
+ * is compiled into this host. Both plugins' column rounding are explicit. */
+static void ref_simple_idct(short *block, int perm_none)
+{
+    static const short basis[8][8] = {
+        { 16383, 22725, 21407, 19266, 16383, 12873, 8867, 4520 },
+        { 16383, 19266, 8867, -4520, -16383, -22725, -21407, -12873 },
+        { 16383, 12873, -8867, -22725, -16383, 4520, 21407, 19266 },
+        { 16383, 4520, -21407, -12873, 16383, 19266, -8867, -22725 },
+        { 16383, -4520, -21407, 12873, 16383, -19266, -8867, 22725 },
+        { 16383, -12873, -8867, 22725, -16383, -4520, 21407, -19266 },
+        { 16383, -19266, 8867, 4520, -16383, 22725, -21407, 12873 },
+        { 16383, -22725, 21407, -19266, 16383, -12873, 8867, -4520 }
+    };
+    short tmp[64];
+    unsigned int sum;
+    int row;
+    int col;
+    int k;
+    int dc;
+
+    for (row = 0; row < 8; ++row) {
+        dc = 1;
+        for (k = 1; k < 8; ++k) {
+            if (block[row * 8 + k] != 0) dc = 0;
+        }
+        for (col = 0; col < 8; ++col) {
+            sum = 1024U;
+            for (k = 0; k < 8; ++k) {
+                sum += (unsigned int) ((int) basis[col][k] * block[row * 8 + k]);
+            }
+            tmp[row * 8 + col] = dc ? (short) (block[row * 8] * 8) :
+                    (short) (((int) sum) >> 11);
+        }
+    }
+    for (row = 0; row < 8; ++row) {
+        for (col = 0; col < 8; ++col) {
+            sum = perm_none ? 524256U : 524288U;
+            for (k = 0; k < 8; ++k) {
+                sum += (unsigned int) ((int) basis[row][k] * tmp[k * 8 + col]);
+            }
+            block[row * 8 + col] = (short) (((int) sum) >> 20);
+        }
+    }
+}
+
+static int accel_check_idct_reference(void)
+{
+    static const short expected[8] = { 117, 114, 109, 103, 97, 91, 86, 83 };
+    short block[64];
+    int i;
+    int perm_none;
+
+    for (perm_none = 0; perm_none <= 1; ++perm_none) {
+        for (i = 0; i < 64; ++i) block[i] = 0;
+        block[0] = 800;
+        block[1] = 96;
+        ref_simple_idct(block, perm_none);
+        for (i = 0; i < 64; ++i) {
+            if (block[i] != expected[i & 7]) {
+                accel_set_err("IDCT AC reference golden mismatch");
+                return 0;
+            }
+        }
+    }
+    return 1;
+}
+
+static int accel_check_idct(const PositronAccelMediaDsp *md)
+{
+    short natural[64];
+    short expected[64];
+    short work_raw[68];
+    short *work;
+    unsigned char got[128];
+    unsigned char want[128];
+    unsigned int seed;
+    int n;
+    int i;
+    int j;
+    int mode;
+    int off;
+    int stride;
+    int base;
+    int perm_none;
+    int value;
+
+    perm_none = (md->flags & POSITRON_MEDIA_DSP_FLAG_IDCT_PERM_NONE) != 0U;
+    seed = 0x12345678U;
+    /* 128 signed single-frequency blocks, then 16 dense/overflow blocks.
+     * These cover dequantized MPEG-4/H.263/MJPEG coefficient math, not a
+     * claim that a real compressed-stream device gate has been run. */
+    for (n = 0; n < 144; ++n) {
+        for (i = 0; i < 64; ++i) natural[i] = 0;
+        if (n < 128) {
+            natural[0] = 800;
+            natural[n >> 1] = (short) ((n & 1) ? -193 : 193);
+        } else {
+            for (i = 0; i < 64; ++i) {
+                seed = seed * 1664525U + 1013904223U;
+                natural[i] = (short) (((seed >> 16) & 1023U) - 512);
+                if (n >= 142) natural[i] = (short) ((i & 1) ? -32768 : 32767);
+            }
+        }
+        for (i = 0; i < 64; ++i) expected[i] = natural[i];
+        ref_simple_idct(expected, perm_none);
+        off = n & 3;
+        stride = 9 + ((n >> 2) & 3);
+        base = off;
+        if ((n & 8) != 0) { base += 7 * stride; stride = -stride; }
+        /* NONE routines promise short alignment, not word/double alignment.
+         * The upstream ARMv6 routines retain their original block contract. */
+        work = work_raw + (perm_none ? (n & 3) : 0);
+        for (mode = 0; mode < 3; ++mode) {
+            if ((mode == 0 && md->simple_idct == NULL) ||
+                (mode == 1 && md->simple_idct_put == NULL) ||
+                (mode == 2 && md->simple_idct_add == NULL)) continue;
+            for (i = 0; i < 64; ++i) {
+                j = perm_none ? i : (i & 56) | ((i & 6) >> 1) | ((i & 1) << 2);
+                work[j] = natural[i];
+            }
+            for (i = 0; i < 128; ++i) {
+                got[i] = want[i] = (unsigned char) ((i * 29 + n * 17) & 255);
+            }
+            if (mode == 0) {
+                md->simple_idct(work);
+                if (memcmp(work, expected, sizeof(expected)) != 0) {
+                    accel_set_err("simple_idct signed AC/overflow mismatch");
+                    return 0;
+                }
+                continue;
+            }
+            for (i = 0; i < 64; ++i) {
+                j = base + (i >> 3) * stride + (i & 7);
+                value = expected[i] + ((mode == 2) ? want[j] : 0);
+                if (value < 0) value = 0;
+                if (value > 255) value = 255;
+                want[j] = (unsigned char) value;
+            }
+            if (mode == 1) md->simple_idct_put(got + base, stride, work);
+            else md->simple_idct_add(got + base, stride, work);
+            if (memcmp(got, want, sizeof(got)) != 0) {
+                accel_set_err("simple_idct put/add AC, clipping, stride or guard mismatch");
+                return 0;
+            }
+        }
+    }
+    return 1;
+}
+
 static unsigned int ref_rotr32(unsigned int x, unsigned int n)
 {
     return (x >> n) | (x << (32U - n));
@@ -928,6 +1079,7 @@ static int verify_vtable_bit_exact(const PositronAccelVTable *vt,
             accel_set_err("media_dsp struct_size mismatch");
             return 0;
         }
+        if (!accel_check_idct(md)) return 0;
         /* 11a. add_pixels_clamped (8-byte aligned + unaligned offsets 0..3) */
         if (md->add_pixels_clamped != NULL) {
             short blk[64];
@@ -1529,6 +1681,7 @@ static BOOL test1397_accel_plugins_inner(void)
     g_test1397_phase = 1;
     g_accel_err[0] = '\0';
     g_accel_summary[0] = '\0';
+    if (!accel_check_idct_reference()) return FALSE;
     if (!verify_gzip_crc_parity()) return FALSE;
     g_test1397_phase = 2;
 #ifndef _WIN32_WCE

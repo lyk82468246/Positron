@@ -710,6 +710,142 @@ static void pacc_c_yuv420_to_rgb565(unsigned short *dst_rgb565,
     }
 }
 
+#if defined(_MSC_VER)
+#define PACC_TEST_NOINLINE __declspec(noinline)
+#elif defined(__GNUC__)
+#define PACC_TEST_NOINLINE __attribute__((noinline))
+#else
+#define PACC_TEST_NOINLINE
+#endif
+
+/* Small, non-inlined media probes keep the main verifier's stack bounded.
+ * All seven horizontal/vertical AC frequencies plus mixed AC are present.
+ * Expected pixels use FFmpeg's integer W1..W7 transform, not floating IDCT. */
+static PACC_TEST_NOINLINE int pacc_verify_idct_ac_golden(const PositronAccelMediaDsp *md)
+{
+    static const short input[64] = {
+        800, 96, -32, 24, 16, -12, 8, -4,
+        -64, 17, 0, 0, 0, 0, 0, 0,
+        32, 0, -9, 0, 0, 0, 0, 0,
+        -16, 0, 0, 5, 0, 0, 0, 0,
+        8, 0, 0, 0, -3, 0, 0, 0,
+        -4, 0, 0, 0, 0, 2, 0, 0,
+        2, 0, 0, 0, 0, 0, -1, 0,
+        -1, 0, 0, 0, 0, 0, 0, 1
+    };
+    static const unsigned char expected[64] = {
+        111, 105, 101, 101, 100, 89, 68, 63,
+        112, 106, 101, 101, 100, 88, 67, 68,
+        112, 106, 101, 101, 99, 87, 70, 72,
+        113, 106, 101, 100, 98, 90, 74, 74,
+        114, 107, 101, 100, 102, 95, 77, 77,
+        117, 109, 103, 106, 108, 100, 82, 82,
+        122, 115, 113, 116, 117, 108, 90, 90,
+        129, 127, 126, 128, 129, 120, 102, 101
+    };
+    short block[64];
+    unsigned char pixels[96];
+    int mode;
+    int i;
+    int j;
+    int perm_none;
+    int value;
+
+    perm_none = (md->flags & POSITRON_MEDIA_DSP_FLAG_IDCT_PERM_NONE) != 0U;
+    for (mode = 0; mode < 3; ++mode) {
+        if ((mode == 0 && md->simple_idct == NULL) ||
+            (mode == 1 && md->simple_idct_put == NULL) ||
+            (mode == 2 && md->simple_idct_add == NULL)) continue;
+        for (i = 0; i < 64; ++i) {
+            j = perm_none ? i : (i & 56) | ((i & 6) >> 1) | ((i & 1) << 2);
+            block[j] = input[i];
+        }
+        for (i = 0; i < 96; ++i) pixels[i] = 151;
+        if (mode == 0) md->simple_idct(block);
+        else if (mode == 1) md->simple_idct_put(pixels + 1, 11, block);
+        else md->simple_idct_add(pixels + 1, 11, block);
+        for (i = 0; i < 64; ++i) {
+            value = expected[i];
+            if (mode == 0) {
+                if (block[i] != value) return 125;
+            } else {
+                if (mode == 2) {
+                    value += 151;
+                    if (value > 255) value = 255;
+                }
+                if (pixels[1 + (i >> 3) * 11 + (i & 7)] != value) return 125;
+            }
+        }
+        if (mode != 0) {
+            for (i = 0; i < 96; ++i) {
+                j = i - 1;
+                if (j >= 0 && j / 11 < 8 && j % 11 < 8) continue;
+                if (pixels[i] != 151) return 125;
+            }
+        }
+    }
+    return 1;
+}
+
+/* FFmpeg apply_window_fixed golden: OUT_SHIFT=24, carry is masked after
+ * each sample (including clipped samples). Two calls verify dither carry.
+ * Static, fixed input avoids a >2 KiB stack and any CRT/heap dependency.
+ * The only input write is FFmpeg's identical 32-word wrap copy each call. */
+static PACC_TEST_NOINLINE int pacc_verify_mpa_window_golden(const PositronAccelMediaDsp *md)
+{
+    static int synth[544] = {
+        -33554395, -33449666, -33344937, -33240208, -33135479, -33030750, -32926021, -32821292,
+        -32716563, -32611834, -32507105, -32402376, -32297647, -32192918, -32088189, -31983460,
+        2147483647, -2147483647, -31669273, -31564544, -31459815, -31355086, -31250357, -31145628,
+        -31040899, -30936170, -30831441, -30726712, -30621983, -30517254, -30412525, -30307796,
+        -30203067, -30098338, -29993609, -29888880, -29784151, -29679422, -29574693, -29469964,
+        -29365235, -29260506, -29155777, -29051048, -28946319, -28841590, -28736861, 2147483647,
+        -2147483647, -28422674, -28317945, -28213216, -28108487, -28003758, -27899029, -27794300,
+        -27689571, -27584842, -27480113, -27375384, -27270655, -27165926, -27061197, -26956468
+    };
+    static int window[512] = {
+        -524277, -458740, -393203, -327666, -262129, -196592, -131055, -65518,
+        19, 65556, 131093, 196630, 262167, 327704, 393241, 458778,
+        -524261, -458724, -393187, -327650, -262113, -196576, -131039, -65502,
+        35, 65572, 131109, 196646, 262183, 327720, 393257, 458794,
+        -524245, -458708, -393171, -327634, -262097, -196560, -131023, -65486,
+        51, 65588, 131125, 196662, 262199, 327736, 393273, 458810,
+        -524229, -458692, -393155, -327618, -262081, -196544, -131007, -65470,
+        67, 65604, 131141, 196678, 262215, 327752, 393289, 458826
+    };
+    static const short expected[2][32] = {
+        { -32768, 32767, 32767, 32767, 32767, 27054, 16417, 7417,
+          54, -5673, -9764, -12217, -13035, -12217, -9762, -5670,
+          -32768, -32768, -32768, -32768, -32768, -32768, -32768, -32768,
+          182, 32767, 32767, 32767, 32767, 32767, 32767, -4096 },
+        { -32768, 32767, 32767, 32767, 32767, 27054, 16418, 7418,
+          54, -5673, -9763, -12218, -13036, -12217, -9762, -5670,
+          -32768, -32768, -32768, -32768, -32768, -32768, -32768, -32768,
+          182, 32767, 32767, 32767, 32767, 32767, 32767, -4096 }
+    };
+    static const int expected_dither[2] = { 13206060, 8400337 };
+    short samples[65];
+    int dither;
+    int pass;
+    int i;
+
+    if (md->mpadsp_apply_window_fixed == NULL) return 1;
+    dither = 1234567;
+    for (pass = 0; pass < 2; ++pass) {
+        for (i = 0; i < 65; ++i) samples[i] = 12345;
+        md->mpadsp_apply_window_fixed(synth, window, &dither, samples, 2);
+        if (dither != expected_dither[pass]) return 126;
+        for (i = 0; i < 32; ++i) {
+            if (samples[2 * i] != expected[pass][i] ||
+                samples[2 * i + 1] != 12345 || synth[512 + i] != synth[i]) return 126;
+        }
+        if (samples[64] != 12345) return 126;
+    }
+    return 1;
+}
+
+#undef PACC_TEST_NOINLINE
+
 /* Golden-vector self-test executed inside SEH by every plugin.
  * Returns 1 iff every populated kernel in vt matches known golden vectors. */
 static int pacc_verify_vtable_golden(const PositronAccelVTable *vt)
@@ -936,18 +1072,24 @@ static int pacc_verify_vtable_golden(const PositronAccelVTable *vt)
         };
         static const unsigned char u_vec[4] = { 128, 90, 240, 54 };
         static const unsigned char v_vec[4] = { 128, 240, 110, 34 };
-        unsigned short got[16];
-        unsigned short ref[16];
+        unsigned short got[20];
+        unsigned short ref[20];
         int fr;
         int i;
+        int width;
+        int height;
 
         for (fr = 0; fr <= 1; ++fr) {
-            for (i = 0; i < 16; ++i) { got[i] = 0; ref[i] = 0; }
-            pacc_c_yuv420_to_rgb565(ref, 4, y_vec, 4, u_vec, 2, v_vec, 2, 4, 4, fr);
-            vt->yuv420_to_rgb565(got, 4, y_vec, 4, u_vec, 2, v_vec, 2, 4, 4, fr);
-            for (i = 0; i < 16; ++i) {
-                if (got[i] != ref[i]) {
-                    return 111;
+            for (height = 1; height <= 4; ++height) {
+                for (width = 1; width <= 4; ++width) {
+                    for (i = 0; i < 20; ++i) { got[i] = 0x5a5a; ref[i] = 0x5a5a; }
+                    pacc_c_yuv420_to_rgb565(ref, 5, y_vec, 4, u_vec, 2, v_vec, 2,
+                            width, height, fr);
+                    vt->yuv420_to_rgb565(got, 5, y_vec, 4, u_vec, 2, v_vec, 2,
+                            width, height, fr);
+                    for (i = 0; i < 20; ++i) {
+                        if (got[i] != ref[i]) return 111;
+                    }
                 }
             }
         }
@@ -955,9 +1097,14 @@ static int pacc_verify_vtable_golden(const PositronAccelVTable *vt)
 
     if (vt->media_dsp != NULL) {
         const PositronAccelMediaDsp *md = vt->media_dsp;
+        int result;
         if (md->struct_size != (unsigned int) sizeof(PositronAccelMediaDsp)) {
             return 112;
         }
+        result = pacc_verify_idct_ac_golden(md);
+        if (result != 1) return result;
+        result = pacc_verify_mpa_window_golden(md);
+        if (result != 1) return result;
         /* #113: simple_idct DC-only (block[0]=800 -> every pixel = 100) + add_pixels_clamped */
         if (md->simple_idct_put != NULL && md->simple_idct_add != NULL) {
             short blk[64];

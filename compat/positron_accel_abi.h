@@ -100,9 +100,11 @@ typedef void (*positron_yuv420_to_rgb565_fn)(
  * Any member may be NULL to retain the built-in ARMV4I C implementation.
  * All float-by-value parameters use ARM softfp integer register passing
  * (r2 = IEEE-754 float bits), matching VS2008 ARMV4I and CeGCC softfp. */
+#define POSITRON_MEDIA_DSP_FLAG_IDCT_PERM_NONE (1U << 0)
+
 typedef struct PositronAccelMediaDsp {
     unsigned int struct_size;
-    /* MPEG-1/2/4, H.263, MJPEG 8x8 IDCT (uses FF_IDCT_PERM_LIBMPEG2) */
+    /* MPEG-1/2/4, H.263, MJPEG 8x8 IDCT (LIBMPEG2 unless flags say NONE) */
     void (*simple_idct)(short *block);
     void (*simple_idct_put)(unsigned char *dest, ptrdiff_t line_size, short *block);
     void (*simple_idct_add)(unsigned char *dest, ptrdiff_t line_size, short *block);
@@ -139,6 +141,7 @@ typedef struct PositronAccelMediaDsp {
                             const float *src2, int len);
     void (*vector_fmul_reverse)(float *dst, const float *src0, const float *src1, int len);
     void (*butterflies_float)(float *v1, float *v2, int len);
+    unsigned int flags;
 } PositronAccelMediaDsp;
 
 /* Self-test probe run inside Win32 SEH (__try / __except).

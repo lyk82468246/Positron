@@ -60,17 +60,23 @@ void positron_ff_idctdsp_init(IDCTDSPContext *c, AVCodecContext *avctx,
                               unsigned high_bit_depth)
 {
     const PositronAccelMediaDsp *md;
+    int perm_none;
     md = pm_ff_get_media_dsp();
     if (md == NULL || c == NULL || avctx == NULL) return;
+    perm_none = (md->flags & POSITRON_MEDIA_DSP_FLAG_IDCT_PERM_NONE) != 0U;
     if (!avctx->lowres && !high_bit_depth &&
-        ((avctx->idct_algo == FF_IDCT_AUTO && !(avctx->flags & AV_CODEC_FLAG_BITEXACT)) ||
-         avctx->idct_algo == FF_IDCT_SIMPLEARMV6) &&
+        ((perm_none && (avctx->idct_algo == FF_IDCT_AUTO ||
+                       avctx->idct_algo == FF_IDCT_SIMPLEAUTO ||
+                       avctx->idct_algo == FF_IDCT_SIMPLEARMV5TE)) ||
+         (!perm_none &&
+          ((avctx->idct_algo == FF_IDCT_AUTO && !(avctx->flags & AV_CODEC_FLAG_BITEXACT)) ||
+           avctx->idct_algo == FF_IDCT_SIMPLEARMV6))) &&
         md->simple_idct != NULL && md->simple_idct_put != NULL &&
         md->simple_idct_add != NULL) {
         c->idct      = md->simple_idct;
         c->idct_put  = md->simple_idct_put;
         c->idct_add  = md->simple_idct_add;
-        c->perm_type = FF_IDCT_PERM_LIBMPEG2;
+        c->perm_type = perm_none ? FF_IDCT_PERM_NONE : FF_IDCT_PERM_LIBMPEG2;
     }
     if (md->add_pixels_clamped != NULL) {
         c->add_pixels_clamped = md->add_pixels_clamped;
